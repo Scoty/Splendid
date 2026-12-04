@@ -69,7 +69,7 @@ jobs:
       - name: Upload release files
         uses: actions/upload-artifact@v7
         with:
-          name: luma-release
+          name: splendid-release
           if-no-files-found: error
           path: |
             dist/*.ipk
@@ -91,6 +91,26 @@ jobs:
             .build/*.png
             .build/*-render.json
 
+  server-image:
+    name: Server image (build and smoke test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the amd64 image as release-server.yml does
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: server/Dockerfile
+          load: true
+          tags: splendid-server:ci
+          cache-from: type=gha,scope=server
+      - name: Run it as compose.yaml does and check the basics
+        run: sh server/scripts/docker-smoke.sh splendid-server:ci
+
   release:
     name: Publish release and Homebrew feed
     # Normal pushes and pull requests only run checks. Publish by a v* tag
@@ -106,7 +126,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: luma-release
+          name: splendid-release
           path: release
       - name: Publish tested release files
         env:
@@ -145,5 +165,5 @@ jobs:
             gh release create "$RELEASE_TAG" "${files[@]}" \
               --target "$COMMIT_SHA" \
               --generate-notes \
-              --title "Luma ${RELEASE_TAG#v}"
+              --title "Splendid ${RELEASE_TAG#v}"
           fi

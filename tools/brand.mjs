@@ -37,6 +37,8 @@ async function splash(svg, out) {
 await fs.copyFile(brand('splendid'), path.join(root, 'assets/app-icon.svg'));
 await fs.copyFile(brand('splendid'), path.join(root, 'assets/mark.svg'));
 
+// The Homebrew Channel listing shows this one (tools/repository.mjs links it from main).
+await png(brand('splendid'), 130, path.join(root, 'assets/app-icon-large.png'));
 await png(brand('player'), 80, path.join(root, 'extras/player/app/icon.png'));
 await png(brand('aerials'), 80, path.join(root, 'extras/aerials/icon.png'));
 await png(brand('aerials'), 130, path.join(root, 'extras/aerials/largeIcon.png'));

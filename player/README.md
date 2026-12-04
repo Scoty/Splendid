@@ -87,5 +87,7 @@ Splendid's `native_player_params` (`src/main.rs`) builds them:
 Each Splendid Player release must ship its complete corresponding source next to the `.ipk`:
 `upstream.env`, `patches/` and the build scripts (or the patched tree itself), together with
 JellyRust's own release duties (FFmpeg's source and build script; see JellyRust's `LICENSING.md`).
-The release workflow attaches `splendid-player-source.tar.gz`, made from `work/jellyrust` after
-`fetch.sh`.
+`.github/workflows/player.yml` does this on a `player-vX.Y.Z` tag: it builds the `.ipk` and,
+with JellyRust's own `ci/prepare-source-release.py`, the complete source of that exact build (the
+patched tree, the locked crates and FFmpeg), plus FFmpeg's tarball, its build script and the
+patch series.
