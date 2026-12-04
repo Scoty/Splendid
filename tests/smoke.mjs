@@ -165,7 +165,9 @@ try {
       fixedTime,
     );
     assert.equal(named.preferences.greeting_name, name);
-    assert.ok(named.ui_text.includes(`Good evening, ${name}.`));
+    // The greeting is drawn word by word once it wraps, which it does beside the TV status
+    // widget (on the TV, Luma's crypto widget took the same place).
+    assert.ok(named.ui_text.join('').includes(`Good evening, ${name}.`));
     assert.equal(
       JSON.parse(await fs.readFile(preferences, 'utf8')).greeting_name,
       name,
@@ -226,7 +228,11 @@ try {
     'system-settings',
     'settings,down,down,down,down,down,down,down,down,enter,down',
   );
-  assert.deepEqual(system.focus, { Setting: 5 });
+  // Splendid's rows lead the System page: Add-ons, Splendid as Home, TV controls, Playback.
+  assert.deepEqual(system.focus, { Setting: 12 });
+  for (const title of ['Add-ons', 'Splendid as Home', 'TV controls', 'Playback']) {
+    assert.ok(system.ui_text.includes(title), title);
+  }
   assert.ok(system.ui_text.includes('Refresh apps & inputs'));
   assert.ok(system.ui_text.includes('Quit app'));
   console.log(

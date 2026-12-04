@@ -103,7 +103,9 @@ function contains(state, key, language) {
       (label) =>
         label === expected ||
         (label.endsWith('…') && label.length >= 9 && expected.startsWith(label.slice(0, -1))),
-    ),
+    ) ||
+      // The Home greeting is a headline, drawn word by word.
+      state.ui_text.join('').includes(expected),
     `Missing rendered ${key}/${language}`,
   );
 }
