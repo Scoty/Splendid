@@ -1,14 +1,12 @@
-# Luma: LG webOS TV Launcher
+# Splendid
 
-**A fast, remote-first launcher and home screen for LG webOS TVs, with an Apple TV feel.**
+**A fast, calm home screen for LG webOS TVs.** Your apps, live video wallpapers, widgets, Jellyfin
+and Plex, Home Assistant and a native player, in one remote-first launcher written in Rust and drawn
+with OpenGL ES.
 
-Luma replaces the cluttered LG Home with one calm screen: your favorite apps, live video wallpapers, widgets, your Jellyfin library, your PC games over Moonlight and your Home Assistant devices. It's a native Rust app drawn with OpenGL ES, so it stays smooth on TV hardware.
-
-Free and open source (MIT). Fork it, change it, ship it.
-
-<a href="https://github.com/funnymataleao/luma-webos-launcher/releases/download/v2.2.160/Luma-promo.mp4"><img src="docs/promo-preview.webp" width="100%" alt="Luma promo video"></a>
-
-▶ [Watch the full promo video (1 min)](https://github.com/funnymataleao/luma-webos-launcher/releases/download/v2.2.160/Luma-promo.mp4)
+Splendid is built on [Luma](https://github.com/funnymataleao/luma-webos-launcher) and keeps its look
+and its calm motion. On top of it come a safety net that makes it safe to use as the TV's real Home,
+an add-on system, a TV status widget, TV controls, a remote debugging server and Splendid Player.
 
 ![Home](docs/screenshots/home.jpg)
 
@@ -16,142 +14,72 @@ Free and open source (MIT). Fork it, change it, ship it.
 
 **Home**
 
-- Favorite apps row and "stacks": rows of content from Jellyfin, Moonlight and more, each capped at 20 cards with a **View Library** page behind it.
-- Live video wallpapers: Apple and Amazon aerials, played in hardware. Pick whole collections or single clips.
-- Frosted-glass UI with one accent gradient, adjustable colors, heading and text fonts, and UI resolution (Auto / 4K / 1440p / 1080p).
-- A headline that comments on the weather, plus a clock and date.
+- Favorite apps and media rows ("stacks") from Jellyfin and Plex, each with a library page.
+- Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
+- One accent colour or gradient across the launcher and both players; fonts and UI resolution.
+- A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
+  temperature, OLED panel hours, uptime, storage wear), Home Assistant, HDMI preview, crypto.
 
-**Widgets**
+**Movies and series**
 
-- Weather (Open-Meteo, no API key), with hourly and 10-day forecasts.
-- Crypto prices with charts (Binance, Coinbase, Kraken and others; public endpoints only).
-- HDMI input preview and Home Assistant status line.
-- Small, medium, large and text-line sizes, laid out on a grid.
+- Sign in with Quick Connect, a Plex link code or a QR code: no typing with the remote.
+- Title pages with **MDBList ratings** (IMDb, Rotten Tomatoes, Metacritic, Letterboxd, Trakt and
+  more) from the MDBList Ratings plugin on your Jellyfin server, and episode ratings.
+- **Splendid Player**, a native Jellyfin player (Dolby Vision, HDR10, Atmos where the TV has them),
+  or the web player on any TV.
+- **Skip Intro and Skip Credits** the way Litefin does them: Media Segments, Intro Skipper and
+  chapter names; recaps and previews too; ask, skip automatically or ignore, per type.
 
-**Movies, series and music (Jellyfin, Plex)**
+**Splendid as Home** (rooted webOS 10/25 and 11/26)
 
-- Sign in with a code or a QR code on your phone: no typing with the remote.
-- Movie and series pages with backdrop, cast, seasons, episodes and "More like this".
-- A built-in HTML5 player (`com.denisefremov.luma.player`) with audio and subtitle track selection, quality and seek previews. Playback progress syncs back to your server.
-- Music: albums, songs and a now-playing screen.
-- Plex support is new and less tested than Jellyfin.
+- Replaces LG's Home: the Home button and Back out of the last app land on Splendid (and power-on,
+  when the TV's Home Auto Launch is on).
+- A safety net under it: crash-loop detection, automatic rollback to the last build that worked,
+  safe mode, and several ways back to LG's Home that work even when Splendid does not start. See
+  [Switching back to LG](#switching-back-to-lg).
 
-**Games (Moonlight)**
+**Add-ons**
 
-- Your Steam library from a PC running Sunshine or Apollo, shown as a stack with Steam artwork.
-- Game pages work like movie pages. **Play** opens the stream in Moonlight.
+Video wallpapers, Home Assistant, Jellyfin, Plex, weather, TV status, crypto and HDMI preview are
+add-ons: switch off what you do not use and Splendid stops starting, polling and drawing it.
 
-**Smart Home (Home Assistant)**
+![Add-ons](docs/screenshots/addons.jpg)
 
-- Pair by scanning a QR code with your phone. Your token never has to be typed on the TV.
-- Status chips (climate, alarm, lights, doors), scenes, live cameras and device tiles you can toggle with the remote.
-- Hide any camera or device from the TV.
+**TV controls** (from GlassHouse, in Splendid's style)
 
-**Remote and pointer**
+Picture mode, OLED light, energy saving, sound output, sleep timer, screen shift and logo luminance
+(OLED care), panel hours, Quick Start+, LG's ads and promotions, blocking firmware updates, screen
+off, the screen saver, restart and power off, under Settings › System › TV controls.
 
-- Built for the D-pad: Back always steps one level out.
-- The Magic Remote pointer works everywhere, including drag-to-scroll.
+**Remote debugging**
+
+A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net
+on one page, with restart, roll back, remote keys and build installs. See
+[docs/REMOTE.md](docs/REMOTE.md).
+
+![Server](docs/screenshots/server.jpg)
 
 ## Screenshots
 
-### Home and apps
-
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/home-2.jpg" alt="Home with widgets"></td>
-    <td width="50%"><img src="docs/screenshots/home-3.jpg" alt="Home, morning mist wallpaper"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/home-jellyfin.jpg" alt="Jellyfin rows on Home"></td>
-    <td width="50%"><img src="docs/screenshots/apps.jpg" alt="All apps"></td>
+    <td width="50%"><img src="docs/screenshots/title-ratings.jpg" alt="Title page with MDBList ratings"></td>
+    <td width="50%"><img src="docs/screenshots/playback.jpg" alt="Settings › System › Playback"></td>
   </tr>
 </table>
 
-### Movies, series and music
+## Which TVs
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/movie.jpg" alt="Movie page"></td>
-    <td width="50%"><img src="docs/screenshots/series.jpg" alt="Series page with episodes"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/music.jpg" alt="Now playing"></td>
-    <td width="50%"><img src="docs/screenshots/album.jpg" alt="Album"></td>
-  </tr>
-</table>
+| webOS                        | Splendid as an app | Splendid as Home | Splendid Player | Web player |
+| ---------------------------- | ------------------ | ---------------- | --------------- | ---------- |
+| 10 (webOS 25), 11 (webOS 26) | yes                | yes (root)       | yes             | yes        |
+| 6 – 9 (2021 – 2024)          | yes                | no               | yes             | yes        |
+| 5 and older                  | no                 | no               | –               | no         |
 
-### Games (Moonlight)
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/game.jpg" alt="007 First Light"></td>
-    <td width="50%"><img src="docs/screenshots/game-2.jpg" alt="Cyberpunk 2077"></td>
-  </tr>
-</table>
-
-### Smart Home
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/smart-home.jpg" alt="Smart Home tab with cameras"></td>
-    <td width="50%"><img src="docs/screenshots/settings-smart-home.jpg" alt="Home Assistant settings"></td>
-  </tr>
-</table>
-
-### Widgets
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/weather.jpg" alt="Weather"></td>
-    <td width="50%"><img src="docs/screenshots/crypto.jpg" alt="Crypto"></td>
-  </tr>
-</table>
-
-### Settings
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/settings-general.jpg" alt="General: language, clock, motion"></td>
-    <td width="50%"><img src="docs/screenshots/wallpaper-sources.jpg" alt="Wallpaper sources"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/wallpapers.jpg" alt="Pick wallpaper clips"></td>
-    <td width="50%"><img src="docs/screenshots/settings-appearance.jpg" alt="Appearance"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/appearance-colors.jpg" alt="Accent colors"></td>
-    <td width="50%"><img src="docs/screenshots/settings-stacks.jpg" alt="Stacks"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/settings-inputs.jpg" alt="HDMI inputs"></td>
-    <td width="50%"><img src="docs/screenshots/settings-system.jpg" alt="System and root features"></td>
-  </tr>
-</table>
-
-## Support Luma
-
-Luma is built and maintained by one person in their free time. It's free and will stay free. Donations decide how much time goes into it: they keep updates coming, pay for test hardware and move the roadmap forward (Plex, more TV models, new widgets). If Luma makes your TV better, a coffee helps keep it alive.
-
-Made by [Denis Efremov](https://denisefremov.com), an interface designer with 16+ years of experience and the maker of Luma and Rift, two free open-source launchers. Read the design story in the [Luma case study](https://denisefremov.com/work/luma.html).
-
-- ☕ **Ko-fi:** [ko-fi.com/dennis_oizo](https://ko-fi.com/dennis_oizo)
-- 🍵 **Buy Me a Coffee:** [buymeacoffee.com/denisefremov](https://buymeacoffee.com/denisefremov)
-- 💖 **GitHub Sponsors:** [github.com/sponsors/funnymataleao](https://github.com/sponsors/funnymataleao)
-- 🪙 **USDT (TRC20):** `TKPVRy9oYjLsbQMtbDzvkXDu73mg7tLN5u`
-
-## Root features
-
-Luma runs as a normal app without root. On a rooted TV (Homebrew Channel, elevated), **Settings › System › Root features** appears with extras:
-
-| Feature                                                    | Without root | With root       |
-| ---------------------------------------------------------- | ------------ | --------------- |
-| Open Luma when the TV turns on                             | —            | ✓               |
-| Turn LG Home "Auto Launch" off from Luma                   | —            | ✓               |
-| Leave a Moonlight stream with Start + Select pressed twice | —            | ✓               |
-| Full app and HDMI input list, app icons                    | basic        | ✓ more reliable |
-| Detect whether an HDMI input has a signal                  | —            | ✓               |
-
-Without root the Root features section is hidden, and Luma never tries to change system files.
+Home takeover needs SAM's `releaseBlockSystemApp`, which only webOS 10 and newer have; on older
+TVs, Splendid runs as an app you open from LG's launcher. webOS 5 and older are not supported:
+supporting them would cost speed on every TV. Root (via the Homebrew Channel) is needed for
+Splendid as Home and for some TV controls; everything else works on developer-mode TVs too.
 
 ## Install
 
@@ -160,18 +88,41 @@ Without root the Root features section is hidden, and Luma never tries to change
 Add this repository in Homebrew Channel › Settings › Repositories:
 
 ```text
-https://github.com/funnymataleao/luma-webos-launcher/releases/latest/download/repo.json
+https://github.com/Scoty/Splendid/releases/latest/download/repo.json
 ```
 
-Then install **Luma** and **Luma Player** from the list. The companion player is required for Jellyfin and Plex video playback.
+Install **Splendid**, and **Splendid Web Player** for Jellyfin, Plex and music playback.
+**Splendid Player** (native Jellyfin playback) is a separate download from the
+[Splendid Player releases](../../releases?q=player-v).
 
 ### Manual (IPK)
 
-Download `com.denisefremov.luma_2.2.160_arm.ipk` from [Releases](../../releases/latest) and install it with
-[webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) or `ares-install`.
-To play Jellyfin and Plex videos, also install `com.denisefremov.luma.player_0.0.11_all.ipk` from the same release.
+Download `uk.scoty.splendid_0.1.0_arm.ipk` from [Releases](../../releases/latest) and install it with
+[webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), LG Dev Manager or
+`ares-install`. Install the web player (`uk.scoty.splendid.webplayer`) from the same release.
 
-To use Moonlight, install Moonlight for webOS and pair it with your PC first, then open Luma.
+### Make Splendid your Home
+
+Settings › System › Splendid as Home, then OK on **Splendid as Home** (press OK twice to
+confirm). Splendid takes over at once and again after every boot. It needs root and webOS 10 or
+newer.
+
+## Switching back to LG
+
+Every route leaves nothing behind: the takeover is a bind mount that disappears at reboot, and the
+boot hook removes itself when Splendid is uninstalled.
+
+| Want                                  | Do                                                                                                |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| LG's Home for a moment                | Hold Home for 1.5 s, or Splendid as Home › Open LG Home now                                       |
+| LG's Home for good                    | Settings › System › Splendid as Home, OK on Splendid as Home (Off)                                |
+| Splendid is broken and will not start | Press Home 5 times within 3 s: LG's Home, and Splendid in safe mode                               |
+| Nothing reacts                        | Reboot twice in a row, or put a file named `SPLENDID_SAFE` on a USB stick                         |
+| Over SSH                              | `splendidctl stock`, or `splendidctl emergency` (pure shell)                                      |
+| Remove it all                         | Uninstall Splendid in the Homebrew Channel (`splendidctl uninstall --purge` also clears settings) |
+
+A build that crashes over and over is rolled back automatically to the last one that ran fine for
+90 seconds. Details: [docs/SAFETY-NET.md](docs/SAFETY-NET.md).
 
 ## Build from source
 
@@ -184,53 +135,38 @@ export WEBOS_NDK="$PWD/.build/toolchain/arm-webos-linux-gnueabi_sdk-buildroot"
 pnpm run package             # → dist/*.ipk, sha256sums, repo.json
 ```
 
-Desktop preview with sample data (no TV needed):
+Desktop preview with sample data (no TV needed): `pnpm assets && pnpm dev`. Tests: `pnpm test`.
+Lint and format: `pnpm check`, `pnpm format`. The server: `cargo run -p splendid-server`.
+Splendid Player: `sh player/fetch.sh && sh player/build.sh` ([player/README.md](player/README.md)).
 
-```sh
-pnpm assets
-pnpm dev
-```
-
-Tests: `pnpm test`. Lint and format: `pnpm check`, `pnpm format`. More in [development.md](development.md).
-
-## Tech stack
-
-| Part                | Built with                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------ |
-| Launcher            | Rust 2024, SDL2, OpenGL ES 2 with custom GLSL shaders                                            |
-| Text and vector art | `owned_ttf_parser`, our own SVG → triangle compiler (`lyon` tessellation), signed-distance edges |
-| Images              | `image` (PNG, JPEG, WebP), decoded off the render thread                                         |
-| Networking          | `ureq` + `rustls`, `tungstenite` WebSocket (Home Assistant), `mdns-sd` and UDP discovery         |
-| Moonlight pairing   | `rcgen`, `rsa`, `x509-parser`, AES (GameStream / Sunshine protocol)                              |
-| QR codes            | `qrcode`                                                                                         |
-| Video wallpapers    | webOS hardware media pipeline (C helpers in `native/`), HEVC and H.264                           |
-| Player              | Separate web app: HTML5 video, HLS, vanilla JS                                                   |
-| TV integration      | Luna service bus, Homebrew Channel elevated service                                              |
-| Build tooling       | pnpm, Node, `sharp`, `@webos-tools/cli`, Nix flake, oxlint / oxfmt, Changesets                   |
-| Data sources        | Open-Meteo, Jellyfin, Plex, Home Assistant, Steam store artwork, public crypto exchange APIs     |
+More in [development.md](development.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[docs/ADDONS.md](docs/ADDONS.md).
 
 ## Privacy
 
-- No telemetry, no accounts, no ads.
-- Settings, favorites and tokens stay in a local JSON file on the TV.
-- No API keys are built in. Sign-ins go through Quick Connect, Plex link codes or a QR code on your phone.
+- No analytics, no accounts, no ads. The TV status widget and the remote server read the TV's own
+  numbers and send them nowhere you did not set up.
+- Settings, favorites and tokens stay in a local JSON file on the TV. The remote server keeps TV
+  tokens only as hashes.
+- No API keys are built in. Ratings come from your own Jellyfin server's plugin.
 - Weather uses the location you choose, never IP geolocation.
 
-## Fonts and assets
+## Credits and licences
 
-All bundled fonts are under the SIL Open Font License; each font ships with its `OFL.txt`. See [assets.md](assets.md) for wallpapers, icons and their licenses.
-Brand logos belong to their owners. Luma is not affiliated with LG, Apple, Amazon, Valve, Jellyfin, Plex or Home Assistant.
+Splendid is MIT ([LICENSE](LICENSE)). It is built on code from:
 
-## Credits
+- [Luma](https://github.com/funnymataleao/luma-webos-launcher) by Luma contributors (MIT): the
+  launcher, its design and the web player. Luma started from
+  [ecklf/lg-luma](https://github.com/ecklf/lg-luma) (MIT), whose Home-takeover helper the safety
+  net builds on.
+- [GlassHouse](https://github.com/rorygallagher2024/glasshouse) by Rory Gallagher (MIT): the
+  safety-net ideas and the TV controls (re-implemented).
+- [JellyRust](https://github.com/mac-lucky/jellyrust) by macluckylab (GPL-3.0-or-later): Splendid
+  Player, a separate app with its own licence ([player/](player/)).
+- [Litefin](https://github.com/MoazSalem/litefin): how Skip Intro and MDBList ratings behave
+  (re-implemented from the Jellyfin, Intro Skipper and MDBList Ratings APIs; no code).
 
-Luma started as a fork of **[ecklf/lg-luma](https://github.com/ecklf/lg-luma)** by ecklf and contributors. Thank you for the native renderer, the build pipeline and the original idea.
+Every licence and notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Also thanks to [webOS Homebrew](https://www.webosbrew.org/), [Moonlight](https://moonlight-stream.org/), [Sunshine](https://github.com/LizardByte/Sunshine) / [Apollo](https://github.com/ClassicOldSong/Apollo), [Jellyfin](https://jellyfin.org/) and [Home Assistant](https://www.home-assistant.io/).
-
-## How this was made
-
-Most of the code in this fork was written with AI coding assistants (Claude Code and OpenAI Codex), directed and tested on a real LG OLED C1 by the maintainer. Every change was checked on the TV before release.
-
-## License
-
-[MIT](license). Original copyright © 2026 Luma contributors.
+LG, webOS, Jellyfin, Plex, Home Assistant, IMDb, Rotten Tomatoes, Metacritic and every other name
+or logo shown belong to their owners. Splendid is not affiliated with or endorsed by any of them.

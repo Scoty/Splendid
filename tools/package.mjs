@@ -150,6 +150,8 @@ if (!(await fs.readdir(path.join(stage, 'lib'))).includes(sdlName)) {
 await copyLibrary(hwDir, 'libsplendid_hwplayer.so');
 await copyLibrary(hwDir, 'libsplendid_cinema.so');
 await fs.cp(path.join(root, 'assets/licenses'), path.join(stage, 'licenses'), { recursive: true });
+// Luma's and GlassHouse's licences and the Rust crate list (THIRD_PARTY_NOTICES.md links them).
+await fs.cp(path.join(root, 'licenses'), path.join(stage, 'licenses'), { recursive: true });
 await fs.writeFile(path.join(stage, 'appinfo.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 const state = path.join(out, 'cli-state');
 await fs.mkdir(state, { recursive: true });

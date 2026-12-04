@@ -1,0 +1,75 @@
+# Add-ons
+
+Everything in Splendid that costs time, network or memory and that someone might not use is an
+add-on: it can be switched off in Settings › System › Add-ons, and then Splendid does not start,
+poll, connect or draw it. The goal is speed: a TV that only needs apps and a clock gets a launcher
+that does only that.
+
+## Built-in add-ons
+
+| Id                | Name             | What it brings                        | What it costs                 | Default |
+| ----------------- | ---------------- | ------------------------------------- | ----------------------------- | ------- |
+| `video-wallpaper` | Video wallpapers | Aerial videos behind Home             | The video decoder and network | on      |
+| `smart-home`      | Home Assistant   | Smart Home tab, tiles, cameras        | A live connection             | on      |
+| `jellyfin`        | Jellyfin         | Rows, libraries and playback          | Network on refresh            | on      |
+| `plex`            | Plex             | Rows, libraries and playback          | Network on refresh            | on      |
+| `weather`         | Weather          | Forecast widget and headline          | Network every 15 min          | on      |
+| `telemetry`       | TV status        | CPU, memory, temperature, panel hours | Counters every 5 s            | on      |
+| `hdmi`            | HDMI input       | Live preview tile of an HDMI input    | Checks HDMI signals           | on      |
+| `crypto`          | Crypto prices    | Price widget with charts              | Network every 30 s            | off     |
+
+How it works (`src/addons.rs`):
+
+- `preferences.addons` maps an id to on/off; an id that is not there uses the add-on's default, so
+  a new add-on starts in its default state on existing installs.
+- `State::addon_on(addon)` is the one question every subsystem asks. It is false for every add-on
+  during a **safe start** (the safety net's answer to a crash loop; see
+  [SAFETY-NET.md](SAFETY-NET.md)), so a bad add-on cannot keep Splendid from starting.
+- Switching one off stops its work at once: Home Assistant pauses its connection, the weather and
+  price workers stop polling, rows from a switched-off media source disappear, widgets of a
+  switched-off add-on cannot be placed, and video wallpapers fall back to a photo.
+
+Playback options for the Jellyfin add-on (player, skipping, ratings) are in
+Settings › System › Playback.
+
+## Moved out: Moonlight
+
+Moonlight game streaming and the Steam library, which Luma had built in, are out of the launcher.
+The code is kept, uncompiled, in [addons/moonlight](../addons/moonlight) for its return as an
+external add-on.
+
+## External add-ons (design)
+
+Not implemented yet. This is the contract external add-ons, starting with Moonlight, will use. It
+keeps the launcher fast: an add-on is a **separate webOS app**, so it never runs inside Splendid's
+process or slows its frame loop.
+
+- **Discovery.** An installed app declares itself an add-on in its `appinfo.json`:
+
+  ```json
+  {
+    "id": "uk.scoty.splendid.moonlight",
+    "splendidAddon": {
+      "api": 1,
+      "name": "Moonlight",
+      "summary": "Stream PC games",
+      "cost": "Network on refresh",
+      "rows": true,
+      "settings": true
+    }
+  }
+  ```
+
+  Splendid reads it from SAM's app list (which it already loads) and lists the add-on beside the
+  built-in ones, off until switched on.
+
+- **Rows.** A `rows` add-on writes `rows.json` (titles, cards with an image path, a launch target
+  per card) to its own data folder, refreshed when it likes. Splendid reads the file when Home
+  shows and draws the cards itself, in its own style and at its own frame rate. Opening a card
+  launches the add-on with that card's parameters. The file format follows `StackItem`.
+- **Settings.** A `settings` add-on gets a row in Settings › System › Add-ons that launches it with
+  `{"splendid": 1, "show": "settings", "accent": …}`, so its own screen can follow the accent.
+- **Return.** An add-on returns to Splendid by launching `uk.scoty.splendid` with
+  `{"addonClosed": "<id>"}`.
+- **Safety.** Splendid never runs add-on code and only reads its data files; a broken file is
+  ignored and logged. Safe start hides external add-ons too.

@@ -1,0 +1,86 @@
+# The safety net
+
+Splendid can replace LG's Home on rooted webOS 10/25 and 11/26 TVs. A Home app that crashes is
+worse than any other app that crashes: the Home button stops working. So the takeover sits inside
+layers that each work when the ones above them have failed, and every one of them ends in the same
+place: LG's own Home, untouched.
+
+The design follows [GlassHouse](https://github.com/rorygallagher2024/glasshouse) (failsafe flag,
+boot-attempt counting, a watchdog that knows about suspend, nothing persistent in system paths) and
+the takeover method of [lg-luma](https://github.com/ecklf/lg-luma)'s `tv-helper`.
+
+## The takeover
+
+`splendid-helper` stages a manifest at `/var/lib/splendid/stage` with LG Home's id
+(`com.webos.app.home`, type native, main `splendid`, `appCategory: ["home"]`, invisible) and
+symlinks to the installed launcher, its libraries and assets. It bind-mounts that stage over
+`/usr/palm/applications/com.webos.app.home` and makes SAM read it again with `blockSystemApp`
+then `releaseBlockSystemApp` (with `forceBlockSystemApp: false` when the TV's schema asks for it),
+checks the result with `getAppInfo`, and only then stops LG's Home process. SAM is never
+restarted.
+
+A bind mount is volatile: **a reboot always starts from LG's stock Home**, and Splendid takes over
+again only when the supervisor decides it is safe. Nothing under `/usr`, `/etc` or LG's
+preferences is written. webOS 9 and older lack `releaseBlockSystemApp` and are refused.
+
+## The layers
+
+| Layer                                    | Runs as                | What it does                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Homebrew Channel failsafe                | HBC                    | After a boot that died while running hooks, HBC skips every hook (its `webosbrew_failsafe` flag).                                                                                                                                                                                                    |
+| Boot hook (`tv/boot.sh`)                 | root, pure POSIX shell | Releases a stale block of LG Home; removes every trace if Splendid was uninstalled; honours `SPLENDID_SAFE` on any USB stick; counts boot attempts and enters safe mode after two boots in a row without a healthy start; starts the supervisor detached (`systemd-run --scope`). Never blocks boot. |
+| Supervisor (`splendid-helper supervise`) | root                   | Applies the takeover (three tries, 10 s apart) and watches the launcher (below).                                                                                                                                                                                                                     |
+| Launcher heartbeat                       | the launcher           | Writes `/var/run/splendid/beat` (uptime, pid, version, frame count) every frame; reads `degraded` to start in safe start (add-ons off).                                                                                                                                                              |
+| Last known good (LKG)                    | supervisor             | A build that ran healthy for 90 s is copied to `/media/developer/splendid/lkg`, checked by SHA-256.                                                                                                                                                                                                  |
+| `splendidctl`                            | root shell             | Every action by hand over SSH; `splendidctl emergency` restores LG Home in pure shell when every binary is broken.                                                                                                                                                                                   |
+| Uninstall reaper                         | supervisor             | When the package is gone (60 s and `getAppInfo` agrees): unmount, remove the hook and all state.                                                                                                                                                                                                     |
+
+## What the supervisor watches
+
+- **Crash loops.** 3 launcher starts within 60 s, or 5 within 10 min, is a crash loop. The answer
+  escalates: a trial build with an LKG available is **rolled back** (the bad version is
+  remembered and never confirmed); otherwise the next start is a **safe start** (add-ons off);
+  otherwise Home is **released** to LG and a trip is counted. Three trips mean safe mode until you
+  resume.
+- **Hangs.** A heartbeat older than 8 s, twice in a row, while the launcher is in front: it is
+  killed and SAM starts it again (counted as a start). After the TV wakes from suspend, there is a
+  10 s grace period, since the clock jumped.
+- **Gestures**, read from `/dev/input` (key codes 773 and 172 for Home):
+  - Hold Home for 1.5 s: LG's Home now; Splendid takes Home back when you open another app.
+  - Press Home 5 times within 3 s: LG's Home and safe mode, until you resume.
+- **Requests** from the launcher's settings and from `splendidctl`, through
+  `/var/run/splendid/request`: `lg-home`, `stock`, `resume`, `restart`, `rollback`.
+- **Status.** `status.json` and `telemetry.json` every 5 s for the launcher's settings, the TV
+  status widget and the remote server's agent.
+
+## Getting back to LG
+
+| Situation                      | Way back                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------- |
+| For a moment                   | Hold Home 1.5 s · Settings › System › Splendid as Home › Open LG Home now                |
+| For good                       | Settings › System › Splendid as Home › Splendid as Home (Off) · `splendidctl disable`    |
+| Splendid starts but misbehaves | Press Home 5 times within 3 s · `splendidctl stock`                                      |
+| Splendid does not start        | It rolls back or releases Home by itself; or reboot twice                                |
+| Nothing reacts                 | `SPLENDID_SAFE` file on a USB stick, then reboot · `splendidctl emergency`               |
+| Even the hook is broken        | HBC failsafe; or telnet/SSH: `rm -f /var/lib/webosbrew/init.d/50-splendid; reboot`       |
+| Remove everything              | Uninstall in the Homebrew Channel; `splendidctl uninstall --purge` also deletes settings |
+
+## Files
+
+| Path                                                                       | Purpose                                                                                                                                                                                                                                       |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/var/lib/webosbrew/init.d/50-splendid`                                    | The boot hook (a symlink; no dot in the name, or HBC skips it)                                                                                                                                                                                |
+| `/var/lib/splendid/`                                                       | `enabled`, `safe-mode`, `boot-attempts`, `trips`, `confirmed.json`, `bad-versions`, `lkg.json`, `state.json` (takeover settings), `stage/` (the Home manifest), `agent.json` (remote server, 0600), `bin/` (helper, boot hook, `splendidctl`) |
+| `/media/developer/splendid/lkg/`                                           | The last known good build                                                                                                                                                                                                                     |
+| `/var/run/splendid/` (tmpfs)                                               | `beat`, `starts`, `released`, `degraded`, `request`, `home` (mounted marker), `supervisor.pid`, `status.json`, `telemetry.json`                                                                                                               |
+| `/var/lib/webosbrew/splendid-boot.log`, `/var/lib/splendid/supervisor.log` | Logs (rotated at 32 KiB and 256 KiB)                                                                                                                                                                                                          |
+
+## Tests
+
+- `helper/src/tests.rs`: the takeover, the crash policy, rollback, gestures, the reaper and the
+  remote agent against a fake TV (scripted luna, simulated mounts, processes and uptime).
+- `tests/safety-net.test.sh`: the boot hook and `splendidctl` under BusyBox `sh` and `dash`.
+
+On the TV, check: Home and Back after enabling, a cold boot, standby wake with the TV's Quick
+Start+ setting, a deliberately crashing build rolling back, each way back to LG above, and
+uninstalling.

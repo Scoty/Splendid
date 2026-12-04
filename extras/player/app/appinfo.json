@@ -1,6 +1,6 @@
 {
   "id": "uk.scoty.splendid.webplayer",
-  "version": "0.0.11",
+  "version": "0.1.0",
   "vendor": "Splendid",
   "type": "web",
   "main": "index.html",

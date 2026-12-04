@@ -1,0 +1,80 @@
+# Architecture
+
+```
+                         ┌───────────────────────────── LG webOS TV ─────────────────────────────┐
+ Homebrew Channel ──▶ boot hook (tv/boot.sh) ──▶ splendid-helper supervise (root)                 │
+                         │                         │  takeover · crash policy · LKG · gestures    │
+                         │                         │  status.json / telemetry.json · agent ───────┼──▶ splendid-server (Docker)
+                         │                         ▼                                              │       ▲
+                         │   SAM ──▶ splendid (launcher, Rust + SDL2 + GLES2) ──heartbeat──┘      │       │ browser
+                         │            │ launch params                                           │
+                         │            ├──▶ uk.scoty.splendid.player (Splendid Player, GPL)        │
+                         │            ├──▶ uk.scoty.splendid.webplayer (web player, HTML/JS)       │
+                         │            └──▶ uk.scoty.splendid.aerials (web)                        │
+                         └────────────────────────────────────────────────────────────────────────┘
+```
+
+## Pieces
+
+| Path              | Crate / app          | Licence          | What it is                                                                                                                                                                                           |
+| ----------------- | -------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/`            | `splendid`           | MIT              | The launcher. Rust 2024, SDL2 (SDL-webOS), OpenGL ES 2 with a draw-list renderer: `State` → `view::scene` → `Renderer`. Text and icons are vector meshes (`vector-geometry`, `tools/vector-assets`). |
+| `helper/`         | `splendid-helper`    | MIT              | Root helper: Home takeover, the safety-net supervisor, TV telemetry, the remote agent, `splendidctl`'s backend.                                                                                      |
+| `protocol/`       | `splendid-protocol`  | MIT              | Messages between the TV agent and the server; telemetry parsers shared by the helper and the launcher.                                                                                               |
+| `server/`         | `splendid-server`    | MIT              | Remote debugging and control server (axum), with its web page and Docker image.                                                                                                                      |
+| `tv/`             | shell                | MIT              | Boot hook, `splendidctl` (with a pure-shell emergency restore), wake helper.                                                                                                                         |
+| `extras/player/`  | web app              | MIT              | The web player: Jellyfin, Plex, YouTube and music on every supported webOS, with Skip Intro (`skip.js`).                                                                                             |
+| `extras/aerials/` | web app              | MIT              | Full-screen aerial videos.                                                                                                                                                                           |
+| `player/`         | patches on JellyRust | GPL-3.0-or-later | Splendid Player, a separate native app (see [player/README.md](../player/README.md)).                                                                                                                |
+| `native/`         | C/C++                | see notices      | Hardware video helpers for wallpapers and the desktop preview player.                                                                                                                                |
+| `addons/`         | –                    | MIT              | Code of add-ons that left the launcher (Moonlight), kept for their return.                                                                                                                           |
+
+## Launcher
+
+- **Frame loop** (`src/main.rs`): SDL events → `State` (pure state machine, `src/state.rs`) →
+  `Effect`s → workers (`platform`, `jellyfin`, `plex`, `smart_home`, `weather_service`, player
+  backend) → responses back into `State`. Rendering builds a `Scene` (`src/view.rs` and the
+  `*_view.rs` files) and draws it. Every network or disk call runs off the UI thread.
+- **Calm motion.** Opacity and transform only, eased, nothing that loops while idle; the loop
+  sleeps when nothing moves (`wait_event_timeout`).
+- **Add-ons** (`src/addons.rs`): see [ADDONS.md](ADDONS.md).
+- **Safety link** (`src/safety_link.rs`): heartbeat, safe start, the supervisor's status and
+  telemetry, requests to the supervisor.
+- **TV controls** (`src/tv_controls.rs`): settings and power actions over luna, root actions via
+  the Homebrew Channel's elevated `exec`.
+- **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
+  parameters; MDBList ratings for title pages.
+
+## The TV side of the safety net and remote
+
+`splendid-helper` runs as root under the boot hook. One supervisor process owns the takeover, the
+launcher's health, the gestures and the agent; everything it does is driven by files in
+`/var/run/splendid` and `/var/lib/splendid` so the launcher (jailed, not root) and `splendidctl`
+can ask without privileges of their own. Details: [SAFETY-NET.md](SAFETY-NET.md). The agent
+connects out to the server ([REMOTE.md](REMOTE.md)).
+
+## Players
+
+Splendid opens a title in one of two players, both following the launcher's accent:
+
+- **Splendid Player** (native, GPL, separate app) for Jellyfin: LG's media pipeline in
+  buffer-feed mode (Dolby Vision, HDR10, Atmos, passthrough), its own sign-in, deep link from
+  Splendid.
+- **Web player** (HTML/JS) for everything else and as the fallback: the TV's video element, HLS
+  from the server. This is the compatibility layer: it runs on any supported webOS.
+
+Both implement the same skip rules (Litefin's): Media Segments → Intro Skipper's older endpoints →
+chapter names, per-type off / ask / automatic.
+
+## Supported TVs
+
+webOS 10/25 and 11/26 get everything; webOS 6–9 run Splendid as an app (no Home takeover, which
+needs SAM's `releaseBlockSystemApp`); webOS 5 and older are not supported. The launcher targets
+`armv7-unknown-linux-gnueabi` (soft-float ABI, cortex-a9, no NEON); see
+[development.md](../development.md).
+
+## Research
+
+The research behind these choices, with sources: [research/luma.md](research/luma.md) (the base,
+its licences and the takeover), [research/glasshouse.md](research/glasshouse.md) (recovery and TV
+controls), [research/player.md](research/player.md) (JellyRust, Litefin, Intro Skipper, MDBList).

@@ -96,11 +96,11 @@ test('the real release command combines changesets and synchronizes every file',
   await fs.symlink(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'dir');
   await fs.writeFile(
     path.join(directory, '.changeset/fix.md'),
-    '---\n"lg-luma": patch\n---\n\nFix release behavior.\n',
+    '---\n"splendid": patch\n---\n\nFix release behavior.\n',
   );
   await fs.writeFile(
     path.join(directory, '.changeset/feature.md'),
-    '---\n"lg-luma": minor\n---\n\nAdd a release feature.\n',
+    '---\n"splendid": minor\n---\n\nAdd a release feature.\n',
   );
   const result = spawnSync('pnpm', ['version:release'], {
     cwd: directory,
@@ -121,7 +121,7 @@ function gateFixture({ pull = {}, previous = '2.0.3', current = '2.0.4', event =
   const context = {
     eventName: 'push',
     ref: 'refs/heads/main',
-    repo: { owner: 'ecklf', repo: 'lg-luma' },
+    repo: { owner: 'Scoty', repo: 'Splendid' },
     sha: 'merged-commit',
     payload: { before: 'previous-commit', forced: false, deleted: false },
     ...event,
@@ -129,8 +129,8 @@ function gateFixture({ pull = {}, previous = '2.0.3', current = '2.0.4', event =
   const releasePull = {
     merged_at: '2026-10-23T12:00:00Z',
     merge_commit_sha: context.sha,
-    base: { ref: 'main', repo: { full_name: 'ecklf/lg-luma' } },
-    head: { ref: 'changeset-release/main', repo: { full_name: 'ecklf/lg-luma' } },
+    base: { ref: 'main', repo: { full_name: 'Scoty/Splendid' } },
+    head: { ref: 'changeset-release/main', repo: { full_name: 'Scoty/Splendid' } },
     ...pull,
   };
   const reads = [];
@@ -167,17 +167,17 @@ test('a merged same-repository version PR with an increased version can publish'
 
 test('ordinary merges, unmerged PRs, forks and manual runs cannot publish', async (t) => {
   const cases = [
-    ['feature PR', { pull: { head: { ref: 'feature', repo: { full_name: 'ecklf/lg-luma' } } } }],
+    ['feature PR', { pull: { head: { ref: 'feature', repo: { full_name: 'Scoty/Splendid' } } } }],
     ['unmerged version PR', { pull: { merged_at: null } }],
     ['different merge commit', { pull: { merge_commit_sha: 'other-commit' } }],
     [
       'fork version branch',
-      { pull: { head: { ref: 'changeset-release/main', repo: { full_name: 'other/lg-luma' } } } },
+      { pull: { head: { ref: 'changeset-release/main', repo: { full_name: 'other/Splendid' } } } },
     ],
     ['deleted head repository', { pull: { head: { ref: 'changeset-release/main', repo: null } } }],
     [
       'different base',
-      { pull: { base: { ref: 'develop', repo: { full_name: 'ecklf/lg-luma' } } } },
+      { pull: { base: { ref: 'develop', repo: { full_name: 'Scoty/Splendid' } } } },
     ],
     ['manual CI run', { event: { eventName: 'workflow_dispatch' } }],
     ['PR checks', { event: { eventName: 'pull_request' } }],
