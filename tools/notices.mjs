@@ -38,7 +38,7 @@ for (const [pkg, target, label] of targets) {
       '--target',
       target,
     ],
-    { cwd: root, encoding: 'utf8' }
+    { cwd: root, encoding: 'utf8' },
   );
   for (const line of out.split('\n')) {
     const [id, license = '', repository = ''] = line.split('|');
@@ -53,7 +53,7 @@ for (const [pkg, target, label] of targets) {
 }
 
 const rows = [...crates.values()].sort((a, b) =>
-  a.name === b.name ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name)
+  a.name === b.name ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name),
 );
 const missing = rows.filter((r) => !r.license.trim());
 if (missing.length) throw new Error(`No licence for: ${missing.map((r) => r.name).join(', ')}`);
@@ -68,7 +68,7 @@ const text = [
   '| --- | --- | --- | --- | --- |',
   ...rows.map(
     (r) =>
-      `| ${r.name} | ${r.version.slice(1)} | ${r.license} | ${[...r.used].join(', ')} | ${r.repository} |`
+      `| ${r.name} | ${r.version.slice(1)} | ${r.license} | ${[...r.used].join(', ')} | ${r.repository} |`,
   ),
   '',
 ].join('\n');

@@ -50,7 +50,13 @@ jobs:
         working-directory: player/work/jellyrust/rust-modules
         env:
           CARGO_INCREMENTAL: '0'
+        # The host test binaries link nanosvg's svg.o after -lc. On arm64 Linux, Ubuntu's default
+        # stack protector makes that object need __stack_chk_guard from ld.so, which --as-needed has
+        # already dropped by then; build it without the protector (host tests only, not the .ipk).
         run: |
+          printf '#!/bin/sh\nexec cc -fno-stack-protector "$@"\n' > "$RUNNER_TEMP/cc-host"
+          chmod +x "$RUNNER_TEMP/cc-host"
+          export CC="$RUNNER_TEMP/cc-host"
           cargo test -q -p nj_platform --lib tv::launch
           cargo test -q -p nj_gfx --lib palette
           cargo test -q --lib -- jf::segments jf::convert skip_pill player_hud metadata::tests

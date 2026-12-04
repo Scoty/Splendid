@@ -6,17 +6,13 @@
   "sortPackageJson": false,
   "overrides": [
     {
-      "files": [
-        "tv/*.cjs"
-      ],
+      "files": ["tv/*.cjs"],
       "options": {
         "trailingComma": "none"
       }
     },
     {
-      "files": [
-        "extras/**/*.js"
-      ],
+      "files": ["extras/**/*.js"],
       "options": {
         "trailingComma": "es5"
       }
