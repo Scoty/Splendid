@@ -18,7 +18,7 @@ use std::{
 
 /// The run directory, if the safety net (or a desktop test) provides one.
 pub fn run_dir(webos: bool) -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("SPLENDID_RUN") {
+    if let Some(dir) = std::env::var_os("SPLENDID_RUN").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }
     webos.then(|| PathBuf::from("/var/run/splendid"))

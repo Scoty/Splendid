@@ -8,6 +8,9 @@
   <body>
     <video id="video" autoplay></video>
     <div id="caption" class="hidden"></div>
+    <div id="skip" class="btn gone" data-focus="skip">
+      <span id="skipLabel">Skip Intro</span><span id="skipIcon"></span>
+    </div>
     <div id="controls">
       <div id="topShade"></div>
       <div id="bottomShade"></div>
@@ -63,6 +66,7 @@
       <h2 id="noteTitle">Loading…</h2>
       <p id="noteSub"></p>
     </div>
+    <script src="skip.js"></script>
     <script src="player.js"></script>
   </body>
 </html>

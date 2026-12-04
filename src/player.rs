@@ -177,6 +177,8 @@ pub struct Report {
     pub base: String,
     pub token: String,
     pub device_id: String,
+    /// Jellyfin user the token belongs to (empty for Plex).
+    pub user_id: String,
     pub item: String,
     pub source: String,
     pub session: String,

@@ -304,6 +304,8 @@ pub struct Preferences {
     /// Built-in add-ons switched on or off (Settings › System › Add-ons); absent ids use the
     /// add-on's default.
     pub addons: std::collections::BTreeMap<String, bool>,
+    /// Settings › System › Playback: player, skip segments, ratings.
+    pub playback: crate::playback::Playback,
 }
 
 impl Default for Preferences {
@@ -351,6 +353,7 @@ impl Default for Preferences {
             luma_player: true,
             widgets: Default::default(),
             addons: Default::default(),
+            playback: Default::default(),
         }
     }
 }

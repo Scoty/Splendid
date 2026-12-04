@@ -36,7 +36,13 @@ pub enum Request {
     Launch(String),
     /// Open Splendid's web player app with these launch parameters. They hold
     /// signed URLs and a token, so they are never logged.
-    WebPlayer(Value),
+    /// Open a title: Splendid Player (native) with `native` params when given, else, or when it
+    /// is not installed and `require_native` is false, the web player with `web` params.
+    Player {
+        native: Option<Value>,
+        web: Value,
+        require_native: bool,
+    },
     /// Read root features, after applying a change when one is given.
     Root(Option<RootSet>),
     /// Which HDMI ports carry a picture right now.
@@ -124,29 +130,12 @@ impl Platform {
                             }),
                         )
                     }),
-                    Request::WebPlayer(params) => Response::Launched(if webos {
-                        // Launch directly. A getAppInfo preflight may require extra
-                        // permissions on some webOS versions even when launching works.
-                        // Report the missing companion clearly without masking other errors.
-                        call(
-                            "luna://com.webos.applicationManager/launch",
-                            json!({"id": WEB_PLAYER_ID, "params": params}),
-                        )
-                        .map(|_| ())
-                        .map_err(|launch_error| {
-                            if player_not_installed(&launch_error)
-                                || call(
-                                    "luna://com.webos.applicationManager/getAppInfo",
-                                    json!({"id": WEB_PLAYER_ID}),
-                                )
-                                .err()
-                                .is_some_and(|error| player_not_installed(&error))
-                            {
-                                INSTALL_PLAYER_MESSAGE.to_owned()
-                            } else {
-                                launch_error
-                            }
-                        })
+                    Request::Player {
+                        native,
+                        web,
+                        require_native,
+                    } => Response::Launched(if webos {
+                        launch_player(native, web, require_native)
                     } else {
                         Ok(())
                     }),
@@ -183,9 +172,53 @@ impl Platform {
     }
 }
 
-/// Splendid's own player: a small web app around the TV's web video element.
+/// The web player: a small web app around the TV's web video element (every webOS).
 pub const WEB_PLAYER_ID: &str = "uk.scoty.splendid.webplayer";
-pub const INSTALL_PLAYER_MESSAGE: &str = "Install Splendid Player from Homebrew Channel";
+/// Splendid Player: the native Jellyfin player (GPL-3.0 companion app, based on JellyRust).
+pub const NATIVE_PLAYER_ID: &str = "uk.scoty.splendid.player";
+pub const INSTALL_PLAYER_MESSAGE: &str = "Install Splendid web player from Homebrew Channel";
+pub const INSTALL_NATIVE_PLAYER_MESSAGE: &str = "Install Splendid Player from Homebrew Channel, or choose the web player in Settings › System › Playback";
+
+/// Launches an app directly. A getAppInfo preflight may need extra permissions on some webOS
+/// versions even when launching works, so a missing app is recognised from the launch error
+/// (or, failing that, from getAppInfo afterwards).
+fn launch_app(id: &str, params: Value) -> Result<(), Result<String, String>> {
+    call(
+        "luna://com.webos.applicationManager/launch",
+        json!({"id": id, "params": params}),
+    )
+    .map(|_| ())
+    .map_err(|launch_error| {
+        if player_not_installed(&launch_error)
+            || call(
+                "luna://com.webos.applicationManager/getAppInfo",
+                json!({"id": id}),
+            )
+            .err()
+            .is_some_and(|error| player_not_installed(&error))
+        {
+            Ok(launch_error)
+        } else {
+            Err(launch_error)
+        }
+    })
+}
+
+/// `Err(Ok(_))` from `launch_app`: the app is not installed.
+fn launch_player(native: Option<Value>, web: Value, require_native: bool) -> Result<(), String> {
+    if let Some(params) = native {
+        match launch_app(NATIVE_PLAYER_ID, params) {
+            Ok(()) => return Ok(()),
+            Err(Ok(_)) if require_native => return Err(INSTALL_NATIVE_PLAYER_MESSAGE.to_owned()),
+            Err(Ok(_)) => {}
+            Err(Err(error)) => return Err(error),
+        }
+    }
+    launch_app(WEB_PLAYER_ID, web).map_err(|e| match e {
+        Ok(_) => INSTALL_PLAYER_MESSAGE.to_owned(),
+        Err(error) => error,
+    })
+}
 
 // webOS versions use slightly different texts for unknown application IDs.
 fn player_not_installed(error: &str) -> bool {

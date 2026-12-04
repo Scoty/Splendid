@@ -684,6 +684,7 @@ fn details(reply: &mpsc::Sender<Response>, cache: &Path, link: &PlexLink, id: i6
                     image_url(link, &thumb, 480, 270)
                 },
                 thumb: None,
+                rating: None,
             });
         }
         detail.next = detail.episodes.iter().position(|e| !e.watched);
@@ -844,6 +845,7 @@ fn play(reply: &mpsc::Sender<Response>, link: &PlexLink, request: PlayRequest) {
         base: link.server_uri.clone(),
         token: link.server_token.clone(),
         device_id: link.client_id.clone(),
+        user_id: String::new(),
         item: target_key.clone(),
         source: String::new(),
         session: session.clone(),

@@ -121,6 +121,7 @@ pub enum Target {
     HomeRow(usize),
     /// Settings › System › TV controls row (index in `tv_controls::Row::ALL`).
     TvRow(usize),
+    PlaybackRow(usize),
     StackPick(usize),
     /// Jellyfin sign-in rows: servers found, then "Enter address with your phone".
     JellyfinServer(usize),
@@ -255,6 +256,8 @@ pub enum SettingsLevel {
     HomeTakeover,
     /// Settings › System › TV controls.
     Tv,
+    /// Settings › System › Playback (player, skip segments, ratings).
+    Playback,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1750,6 +1753,7 @@ impl State {
                 SettingsLevel::Addons => Target::AddonRow(0),
                 SettingsLevel::HomeTakeover => Target::HomeRow(0),
                 SettingsLevel::Tv => Target::TvRow(0),
+                SettingsLevel::Playback => Target::PlaybackRow(0),
                 SettingsLevel::JellyfinLink => Target::JellyfinServer(0),
                 SettingsLevel::PlexLink => Target::PlexCancel,
                 SettingsLevel::StackConfig(_) => Target::StackOpt(0),
@@ -2596,6 +2600,7 @@ impl State {
                     Target::AddonRow(i) => Some((i, crate::addons::Addon::ALL.len())),
                     Target::HomeRow(i) => Some((i, HOME_ROWS)),
                     Target::TvRow(i) => Some((i, crate::tv_controls::Row::ALL.len())),
+                    Target::PlaybackRow(i) => Some((i, crate::playback::Row::ALL.len())),
                     Target::StackOpt(i) => Some((
                         i,
                         if let SettingsLevel::StackConfig(n) = self.settings_level {
@@ -2626,6 +2631,7 @@ impl State {
                         Target::AddonRow(_) => Target::AddonRow(n),
                         Target::HomeRow(_) => Target::HomeRow(n),
                         Target::TvRow(_) => Target::TvRow(n),
+                        Target::PlaybackRow(_) => Target::PlaybackRow(n),
                         Target::StackOpt(_) => Target::StackOpt(n),
                         _ => Target::StackPick(n),
                     };
@@ -3574,6 +3580,14 @@ impl State {
                 return vec![Effect::Addon(addon, on)];
             }
             Target::HomeRow(index) => return self.home_row_activate(index),
+            Target::PlaybackRow(index) => {
+                let Some(row) = crate::playback::Row::ALL.get(index).copied() else {
+                    return vec![];
+                };
+                row.advance(&mut self.preferences.playback);
+                self.dirty = true;
+                return vec![Effect::Save];
+            }
             Target::TvRow(index) => {
                 let Some(row) = crate::tv_controls::Row::ALL.get(index).copied() else {
                     return vec![];
@@ -4355,6 +4369,10 @@ impl State {
                         self.settings_push(SettingsLevel::Tv, Target::TvRow(0));
                         return vec![Effect::Tv(None)];
                     }
+                    14 => {
+                        self.settings_push(SettingsLevel::Playback, Target::PlaybackRow(0));
+                        return vec![];
+                    }
                     8 => return vec![Effect::Launch("uk.scoty.splendid.aerials".into())],
                     6 => {
                         self.subpage = Some(Subpage::Greeting);
@@ -4747,6 +4765,9 @@ impl State {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(12))
                 }
                 SettingsLevel::Tv => self.settings_pop(SettingsLevel::Section, Target::Setting(13)),
+                SettingsLevel::Playback => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(14))
+                }
                 SettingsLevel::StackAdd => self.settings_pop(
                     SettingsLevel::Section,
                     Target::StackRow(self.preferences.stacks.len()),

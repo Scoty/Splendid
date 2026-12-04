@@ -17,10 +17,12 @@ mod motion;
 mod music;
 mod phone_link;
 mod platform;
+mod playback;
 mod player;
 mod player_backend;
 mod plex;
 mod raster;
+mod ratings;
 mod renderer;
 mod safety_link;
 #[path = "scroll-preview.rs"]
@@ -398,6 +400,7 @@ fn effects(
                 jellyfin_service().send(jellyfin::Command::Details(
                     state.preferences.jellyfin.clone(),
                     id,
+                    state.preferences.playback.ratings,
                 ));
             }
             Effect::MediaDetails(_) => state.notify("Unknown media source"),
@@ -1142,13 +1145,58 @@ fn open_player(state: &mut State, platform: &Platform, request: player::OpenRequ
     if platform.webos {
         state.launching = true;
         state.web_player_item = request.item_id;
-        platform.send(Request::WebPlayer(web_player_params(state, &request)));
+        let choice = state.preferences.playback.player;
+        let native = (choice != playback::PlayerChoice::Web)
+            .then(|| native_player_params(state, &request))
+            .flatten();
+        platform.send(Request::Player {
+            native,
+            web: web_player_params(state, &request),
+            require_native: choice == playback::PlayerChoice::Native,
+        });
         return;
     }
     state.playback = Some(player::Session::new(request.clone()));
     state.focus = Target::PlayerToggle;
     player_backend::send(player::Command::Open(Box::new(request)));
     state.dirty = true;
+}
+
+/// The accent as the players take it: two colours, the kind, and ink that reads on it.
+fn player_accent(state: &State) -> serde_json::Value {
+    let (a, b) = state.accent_colors();
+    let gradient = state.preferences.accent.kind == "gradient";
+    let ink = view::contrast_text_for_accent(a, if gradient { b } else { a });
+    serde_json::json!({
+        "a": format!("#{a:06x}"),
+        "b": format!("#{:06x}", if gradient { b } else { a }),
+        "kind": if gradient { "gradient" } else { "solid" },
+        "ink": if ink[0] > 0.5 { "#ffffff" } else { "#121519" },
+    })
+}
+
+/// Launch parameters for Splendid Player (uk.scoty.splendid.player): the Jellyfin item, the
+/// signed-in server and user, where to start, the accent and the skip choices. Only Jellyfin
+/// video goes there; everything else (Plex, music, YouTube) stays with the web player. Holds the
+/// token; never logged.
+fn native_player_params(state: &State, request: &player::OpenRequest) -> Option<serde_json::Value> {
+    let report = request.report.as_ref()?;
+    if report.service != "jellyfin" || request.music.is_some() || report.user_id.is_empty() {
+        return None;
+    }
+    Some(serde_json::json!({
+        "splendid": 1,
+        "server": report.base,
+        "userId": report.user_id,
+        "token": report.token,
+        "deviceId": report.device_id,
+        "itemId": report.item,
+        "mediaSourceId": report.source,
+        "positionMs": request.resume_ms,
+        "accent": player_accent(state),
+        "skip": state.preferences.playback.skip_params(),
+        "returnTo": "uk.scoty.splendid",
+    }))
 }
 
 /// Launch parameters for uk.scoty.splendid.webplayer. Holds signed URLs and the token;
@@ -1204,6 +1252,7 @@ fn web_player_params(state: &State, request: &player::OpenRequest) -> serde_json
             "base": r.base,
             "token": r.token,
             "deviceId": r.device_id,
+            "userId": r.user_id,
             "version": env!("CARGO_PKG_VERSION"),
             "item": r.item,
             "source": r.source,
@@ -1231,6 +1280,7 @@ fn web_player_params(state: &State, request: &player::OpenRequest) -> serde_json
                 "ms": s.ms,
             })).collect::<Vec<_>>(),
         })),
+        "skip": state.preferences.playback.skip_params(),
         "accentA": hex(a),
         "accentB": hex(if gradient { b } else { a }),
         "accentKind": if gradient { "gradient" } else { "solid" },
@@ -2195,6 +2245,7 @@ fn run() -> Result<(), String> {
                 jellyfin_service().send(jellyfin::Command::Details(
                     state.preferences.jellyfin.clone(),
                     id,
+                    state.preferences.playback.ratings,
                 ));
             }
         }

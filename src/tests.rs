@@ -842,9 +842,9 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, then the launcher actions.
+    // Add-ons, Splendid as Home, TV controls, Playback, then the launcher actions.
     assert_eq!(state.focus, Target::Setting(11));
-    for target in [12, 13, 3] {
+    for target in [12, 13, 14, 3] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(target));
     }
@@ -3476,4 +3476,64 @@ fn unsupported_saved_media_source_is_ignored_without_losing_other_settings() {
     assert_eq!(prefs.stacks[0].source, "jellyfin");
     assert_eq!(prefs.stacks[0].collection, "recent");
     assert!(prefs.luma_player);
+}
+
+#[test]
+fn playback_settings_cycle_and_save() {
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.focus = Target::Setting(14);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Playback);
+    assert_eq!(state.focus, Target::PlaybackRow(0));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.playback.player,
+        crate::playback::PlayerChoice::Native
+    );
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::PlaybackRow(1));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.playback.intro,
+        crate::playback::SkipAction::Auto
+    );
+    state.back();
+    assert_eq!(state.focus, Target::Setting(14));
+}
+
+#[test]
+fn only_jellyfin_video_goes_to_the_native_player() {
+    let mut state = ready();
+    let mut request = crate::player::OpenRequest::preview(crate::player::Source::Series);
+    assert!(
+        super::native_player_params(&state, &request).is_none(),
+        "no server"
+    );
+    request.report = Some(crate::player::Report {
+        service: "jellyfin".into(),
+        base: "http://192.0.2.10:8096".into(),
+        token: "token".into(),
+        device_id: "device".into(),
+        user_id: "user".into(),
+        item: "episode".into(),
+        source: "source".into(),
+        session: "session".into(),
+        episodes: vec![],
+    });
+    state.preferences.playback.recap = crate::playback::SkipAction::Auto;
+    let params = super::native_player_params(&state, &request).unwrap();
+    assert_eq!(params["itemId"], "episode");
+    assert_eq!(params["userId"], "user");
+    assert_eq!(params["positionMs"], request.resume_ms);
+    assert_eq!(params["skip"]["Recap"], "Skip");
+    assert_eq!(params["returnTo"], "uk.scoty.splendid");
+    assert!(params["accent"]["a"].as_str().unwrap().starts_with('#'));
+    let web = super::web_player_params(&state, &request);
+    assert_eq!(web["skip"]["Recap"], "Skip");
+    assert_eq!(web["report"]["userId"], "user");
+    // Plex stays with the web player.
+    request.report.as_mut().unwrap().service = "plex".into();
+    assert!(super::native_player_params(&state, &request).is_none());
 }

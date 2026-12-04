@@ -273,19 +273,34 @@ fn kicker(
 }
 
 /// IMDb / KP chips and quality tags; returns the right edge.
-fn ratings(out: &mut Scene, assets: &Assets, card: &MovieCard, x: f32, y: f32, tags: bool) -> f32 {
+/// Rating chips (and badges such as 4K when `tags`), left to right; chips that would pass
+/// `max_x` are left out so the row never runs under the poster.
+fn ratings(
+    out: &mut Scene,
+    assets: &Assets,
+    card: &MovieCard,
+    x: f32,
+    y: f32,
+    tags: bool,
+    max_x: f32,
+) -> f32 {
     let Some(d) = &card.detail else {
         return x;
     };
     let value = body(assets, 21., 600);
     let mut x = x;
-    let mut chip = |out: &mut Scene, badge: &str, fill: Option<u32>, ink: u32, score: f64| {
+    let mut full = false;
+    let mut chip = |out: &mut Scene, badge: &str, fill: Option<u32>, ink: u32, label: String| {
         let badge_style = body(assets, 17., 800);
         let bw = assets.width(badge, badge_style).ceil();
-        let label = format!("{score:.1}");
         let lw = assets.width(&label, value).ceil();
         let badge_w = if fill.is_some() { bw + 14. } else { bw };
         let w = 14. + badge_w + 10. + lw + 14.;
+        // Keep the order: once one chip does not fit, the rest stay out too.
+        if full || x + w > max_x {
+            full = true;
+            return;
+        }
         out.shape(Rect::new(x, y, w, 40.), 12., c(0xffffff, 0.08));
         let bx = x + 14.;
         if let Some(fill) = fill {
@@ -315,14 +330,20 @@ fn ratings(out: &mut Scene, assets: &Assets, card: &MovieCard, x: f32, y: f32, t
         );
         x += w + 12.;
     };
-    if let Some(score) = d.imdb {
-        chip(out, "IMDb", Some(0xf5c518), 0x000000, score);
+    if d.ratings.is_empty() {
+        if let Some(score) = d.imdb {
+            chip(out, "IMDb", Some(0xf5c518), 0x000000, format!("{score:.1}"));
+        }
+        if let Some(score) = d.kinopoisk {
+            chip(out, "КП", None, 0xff7a1a, format!("{score:.1}"));
+        }
     }
-    if let Some(score) = d.kinopoisk {
-        chip(out, "КП", None, 0xff7a1a, score);
+    // MDBList (or Jellyfin's own) ratings; at most six, so the row stays one line.
+    for r in d.ratings.iter().take(6) {
+        chip(out, r.badge, r.fill, r.ink, r.value.clone());
     }
     if tags {
-        if d.imdb.is_some() || d.kinopoisk.is_some() {
+        if d.imdb.is_some() || d.kinopoisk.is_some() || !d.ratings.is_empty() {
             x += 10.;
         }
         let style = body(assets, 18., 700).tracking(0.04);
@@ -564,12 +585,15 @@ fn draw_card(
             left + mw.min(text_w) + 22.,
             y - 3.,
             false,
+            left + 1160.,
         );
         y += 34. + 20.;
     } else {
         y += 34. + 20.;
-        if detail.is_some_and(|d| d.imdb.is_some() || d.kinopoisk.is_some() || !d.tags.is_empty()) {
-            ratings(out, assets, card, left, y, true);
+        if detail.is_some_and(|d| {
+            d.imdb.is_some() || d.kinopoisk.is_some() || !d.ratings.is_empty() || !d.tags.is_empty()
+        }) {
+            ratings(out, assets, card, left, y, true, left + 1160.);
             y += 40. + 24.;
         }
     }
@@ -1004,6 +1028,11 @@ fn seasons_and_episodes(
             duration(e.minutes)
         } else {
             String::new()
+        };
+        let meta = match &e.rating {
+            Some(rating) if meta.is_empty() => format!("Rated {rating}"),
+            Some(rating) => format!("{meta} · Rated {rating}"),
+            None => meta,
         };
         out.text(
             meta,

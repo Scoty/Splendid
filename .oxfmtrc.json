@@ -4,7 +4,20 @@
   "printWidth": 100,
   "trailingComma": "all",
   "sortPackageJson": false,
-  "overrides": [{ "files": ["tv/*.cjs"], "options": { "trailingComma": "none" } }],
+  "overrides": [
+    {
+      "files": ["tv/*.cjs"],
+      "options": {
+        "trailingComma": "none"
+      }
+    },
+    {
+      "files": ["extras/**/*.js"],
+      "options": {
+        "trailingComma": "es5"
+      }
+    }
+  ],
   "ignorePatterns": [
     "node_modules/**",
     "dist/**",

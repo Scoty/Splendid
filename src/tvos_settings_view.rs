@@ -1703,6 +1703,41 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
     described_list(out, state, assets, entries);
 }
 
+fn playback_page(out: &mut Scene, state: &State, assets: &Assets) {
+    use crate::playback::Row;
+    panels(out, MAX_HEIGHT);
+    let start = out.draw.len();
+    let summary = crate::playback::summary(&state.preferences.playback);
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::System,
+        "Playback",
+        summary.as_str(),
+        MAX_HEIGHT,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let playback = &state.preferences.playback;
+    let entries = Row::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, row)| Entry {
+            heading: row.heading(),
+            target: Target::PlaybackRow(i),
+            content: CellContent {
+                name: row.name(),
+                value: Some(row.value(playback)),
+                desc: Some(row.description()),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        })
+        .collect();
+    described_list(out, state, assets, entries);
+}
+
 fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
     use crate::tv_controls::Row;
     panels(out, MAX_HEIGHT);
@@ -2430,6 +2465,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::Addons => addons_page(out, state, assets),
         SettingsLevel::HomeTakeover => home_page(out, state, assets),
         SettingsLevel::Tv => tv_page(out, state, assets),
+        SettingsLevel::Playback => playback_page(out, state, assets),
         SettingsLevel::JellyfinLink => jellyfin_link(out, state, assets),
         SettingsLevel::PlexLink => plex_link(out, state, assets),
         SettingsLevel::StackConfig(i) => stack_config(out, state, assets, i),

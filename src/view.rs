@@ -2990,10 +2990,18 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(status) => status.summary(),
                 None => "Needs root",
             };
+            let playback = crate::playback::summary(&state.preferences.playback);
             for (position, (index, title, icon, value, chevron)) in [
                 (11, "Add-ons", "puzzle", Some(addons.as_str()), true),
                 (12, "Splendid as Home", "shield", Some(home), true),
                 (13, "TV controls", "tv", None, true),
+                (
+                    14,
+                    "Playback",
+                    "skip-forward",
+                    Some(playback.as_str()),
+                    true,
+                ),
                 (
                     3,
                     language.t(if state.loading {

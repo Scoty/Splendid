@@ -102,7 +102,7 @@ function mixHex(a, b, t) {
   const c = [0, 1, 2].map((i) =>
     Math.round(n(a, i) * (1 - t) + n(b, i) * t)
       .toString(16)
-      .padStart(2, '0'),
+      .padStart(2, '0')
   );
   return '#' + c.join('');
 }
@@ -124,6 +124,7 @@ function reveal() {
 function tick() {
   const keep = panel || video.paused || scrubbing || !playing;
   if (!keep && Date.now() - lastInput > HIDE_MS) document.body.classList.remove('controls');
+  if (!music) updateSkip();
   render();
   renderMusic();
   if (playing && !video.paused && Date.now() - lastMark > MARK_EVERY_MS) mark();
@@ -186,6 +187,7 @@ function header() {
   $('episode').textContent = p.episodeLine || '';
   $('close').innerHTML = icon('close');
   $('close').dataset.focus = 'close';
+  $('skipIcon').innerHTML = icon('play');
   $('panelClose').innerHTML = icon('close');
   $('panelClose').dataset.focus = 'panelClose';
 }
@@ -268,7 +270,7 @@ function buildRow() {
 function esc(s) {
   return String(s).replace(
     /[&<>"]/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c],
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]
   );
 }
 
@@ -416,7 +418,7 @@ function closePanel() {
   panel = null;
   $('tracks').classList.add('hidden');
   const at = rowItems.findIndex((r) =>
-    was === 'quality' ? r.icon === 'quality' : r.icon === 'volume' || r.icon === 'captions',
+    was === 'quality' ? r.icon === 'quality' : r.icon === 'volume' || r.icon === 'captions'
   );
   focus = at >= 0 ? 'row:' + at : 'bar';
   reveal();
@@ -464,6 +466,7 @@ function open(url, at) {
   video.addEventListener('loadedmetadata', start);
   video.play();
   if (p.report) setTimeout(() => report('start'), 0);
+  loadSkip();
 }
 function showNote(title, sub) {
   // Music keeps its screen: the state goes into the kicker line instead.
@@ -521,7 +524,7 @@ function report(event, done) {
     const total = Math.floor((duration() || 0) * 1000);
     x.open(
       'GET',
-      `${r.base}/:/timeline?ratingKey=${r.item}&key=%2Flibrary%2Fmetadata%2F${r.item}&state=${state}&time=${ms}&duration=${total}&X-Plex-Token=${r.token}`,
+      `${r.base}/:/timeline?ratingKey=${r.item}&key=%2Flibrary%2Fmetadata%2F${r.item}&state=${state}&time=${ms}&duration=${total}&X-Plex-Token=${r.token}`
     );
     x.setRequestHeader('X-Plex-Client-Identifier', r.deviceId);
     x.setRequestHeader('X-Plex-Product', 'Splendid');
@@ -538,7 +541,7 @@ function report(event, done) {
   x.setRequestHeader('Content-Type', 'application/json');
   x.setRequestHeader(
     'Authorization',
-    `MediaBrowser Client="Splendid", Device="LG TV", DeviceId="${r.deviceId}", Version="${r.version || '1'}", Token="${r.token}"`,
+    `MediaBrowser Client="Splendid", Device="LG TV", DeviceId="${r.deviceId}", Version="${r.version || '1'}", Token="${r.token}"`
   );
   x.send(
     JSON.stringify({
@@ -549,7 +552,7 @@ function report(event, done) {
       PositionTicks: ms * 10000,
       IsPaused: video.paused,
       CanSeek: true,
-    }),
+    })
   );
 }
 function mark(done) {
@@ -610,6 +613,88 @@ function leave(_why) {
   setTimeout(go, 1500);
 }
 
+// ---------- skip intro / credits (skip.js) ----------
+let skipper = null; // SplendidSkip.Controller of the item playing
+let skipSeg = null; // the segment whose button shows
+let skipShown = 0; // when it appeared: it shows without the controls for 5 s
+let skipTicket = 0; // a late answer for an earlier item is dropped
+const SKIP_ALONE_MS = 5000;
+
+function loadSkip() {
+  skipper = null;
+  hideSkip();
+  const r = p.report;
+  if (!window.SplendidSkip || !r || r.service !== 'jellyfin' || !p.skip || music) return;
+  const ticket = ++skipTicket;
+  SplendidSkip.load(
+    {
+      base: r.base,
+      token: r.token,
+      deviceId: r.deviceId,
+      userId: r.userId,
+      itemId: r.item,
+      version: r.version,
+      source: p.skip.source,
+      actions: p.skip,
+    },
+    (segments) => {
+      if (ticket === skipTicket && segments.length)
+        skipper = new SplendidSkip.Controller(segments, p.skip);
+    }
+  );
+}
+function skipVisible() {
+  return (
+    !!skipSeg &&
+    !panel &&
+    (Date.now() - skipShown < SKIP_ALONE_MS || document.body.classList.contains('controls'))
+  );
+}
+function hideSkip() {
+  skipSeg = null;
+  $('skip').classList.add('gone');
+  if (focus === 'skip') focus = 'bar';
+}
+// What the end of the video does: the next episode, or back to Splendid.
+function finishItem() {
+  mark();
+  if (p.next) episode(p.next);
+  else leave('ended');
+}
+function updateSkip() {
+  if (!skipper || !playing || pendingSeek !== null) {
+    if (skipSeg && !skipper) hideSkip();
+    return;
+  }
+  const r = skipper.update(now(), duration());
+  if (r.skipTo === 'end') return finishItem();
+  if (r.skipTo !== null) {
+    // Automatic: no controls, no button.
+    hideSkip();
+    video.currentTime = r.skipTo;
+    return;
+  }
+  const seg = r.prompts[0] || null;
+  if (seg !== skipSeg) {
+    if (!seg) return hideSkip();
+    skipSeg = seg;
+    skipShown = Date.now();
+    $('skipLabel').textContent = SplendidSkip.LABELS[seg.type];
+    // It takes focus so a bare OK skips, unless a menu is open or the user is scrubbing.
+    if (!panel && !scrubbing && pendingSeek === null) focus = 'skip';
+  }
+  const shown = skipVisible();
+  $('skip').classList.toggle('gone', !shown);
+  if (!shown && focus === 'skip' && document.body.classList.contains('controls')) focus = 'bar';
+}
+function useSkip() {
+  if (!skipSeg || !skipper) return;
+  const to = skipper.use(skipSeg, duration());
+  hideSkip();
+  if (to === 'end') finishItem();
+  else seekTo(to, true);
+}
+
 video.addEventListener('playing', () => {
   playing = true;
   $('note').classList.add('hidden');
@@ -632,22 +717,25 @@ video.addEventListener('ended', () => {
     }
     return;
   }
-  mark();
-  if (p.next) episode(p.next);
-  else leave('ended');
+  finishItem();
 });
 
 // ---------- remote: D-pad ----------
 function move(dir) {
   if (panel) return movePanel(dir);
   if (focus === 'close') {
+    if (dir === 'down') focus = skipVisible() ? 'skip' : 'bar';
+    return;
+  }
+  if (focus === 'skip') {
     if (dir === 'down') focus = 'bar';
+    else if (dir === 'up') focus = 'close';
     return;
   }
   if (focus === 'bar') {
     if (dir === 'left') seekBy(-SEEK_STEP);
     else if (dir === 'right') seekBy(SEEK_STEP);
-    else if (dir === 'up') focus = 'close';
+    else if (dir === 'up') focus = skipVisible() ? 'skip' : 'close';
     else if (dir === 'down' && rowItems.length) focus = 'row:0';
     return;
   }
@@ -675,6 +763,7 @@ function movePanel(dir) {
   scrollToFocus();
 }
 function activate() {
+  if (focus === 'skip') return useSkip();
   if (focus === 'close') return leave('close');
   if (focus === 'panelClose') return closePanel();
   if (focus === 'bar') return toggle();
@@ -734,7 +823,13 @@ document.addEventListener('keydown', (e) => {
       reveal();
       render();
     } else if (k === 13) {
-      toggle();
+      // During an intro or credits, OK skips (or first brings the button back with the
+      // controls); elsewhere it pauses.
+      if (skipSeg && skipVisible()) useSkip();
+      else if (skipSeg) {
+        focus = 'skip';
+        reveal();
+      } else toggle();
       render();
     } else {
       reveal();
@@ -845,7 +940,7 @@ document.addEventListener(
     if (music) {
       music.first = Math.max(
         0,
-        Math.min(music.songs.length - SONGS_SHOWN, music.first + (e.deltaY > 0 ? 1 : -1)),
+        Math.min(music.songs.length - SONGS_SHOWN, music.first + (e.deltaY > 0 ? 1 : -1))
       );
       renderMusic();
       return;
@@ -858,7 +953,7 @@ document.addEventListener(
     }
     seekBy(e.deltaY > 0 ? -SEEK_STEP : SEEK_STEP);
   },
-  { passive: true },
+  { passive: true }
 );
 
 // ---------- music ----------
@@ -967,7 +1062,7 @@ function buildButtons() {
     const b = el(
       'div',
       'btn round' + (key === 'm:shuffle' && music.shuffle ? ' on' : ''),
-      icon(name),
+      icon(name)
     );
     b.dataset.focus = key;
     b.style.left = 140 + i * 104 + 'px';
@@ -981,7 +1076,7 @@ function buildSongs() {
     const row = el(
       'div',
       'song',
-      `<span class="n">${i + 1}</span><span class="t">${esc(s.title || '')}</span><span class="d">${s.ms ? clock(s.ms / 1000) : ''}</span>`,
+      `<span class="n">${i + 1}</span><span class="t">${esc(s.title || '')}</span><span class="d">${s.ms ? clock(s.ms / 1000) : ''}</span>`
     );
     row.dataset.focus = 'song:' + i;
     list.appendChild(row);
@@ -1156,5 +1251,5 @@ loadIcons(
   () => {
     start();
     setInterval(tick, 250);
-  },
+  }
 );

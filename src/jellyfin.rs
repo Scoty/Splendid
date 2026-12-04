@@ -66,7 +66,8 @@ pub enum Command {
     Fetch(JellyfinLink, Vec<(usize, String)>),
     /// The user's libraries, offered as row contents.
     Views(JellyfinLink),
-    Details(JellyfinLink, i64),
+    /// A title page; `true` also fetches ratings (Settings › System › Playback).
+    Details(JellyfinLink, i64, bool),
     Play(JellyfinLink, PlayRequest),
     /// Songs and cover of an album card.
     Album(JellyfinLink, i64),
@@ -115,7 +116,9 @@ impl Service {
                     Command::Views(link) => {
                         let _ = reply.send(Response::Views(views(&agent(), &link)));
                     }
-                    Command::Details(link, id) => details(&reply, &cache, &link, id),
+                    Command::Details(link, id, ratings) => {
+                        details(&reply, &cache, &link, id, ratings)
+                    }
                     Command::Play(link, request) => play(&reply, &link, request),
                     Command::Album(link, id) => album(&reply, &cache, &link, id),
                     Command::PlayAlbum(link, id, start, shuffle) => {
@@ -850,6 +853,7 @@ fn play_album(
         base: link.server.clone(),
         token: link.token.clone(),
         device_id: link.device_id.clone(),
+        user_id: link.user_id.clone(),
         item: first.item.clone(),
         source: first.item.clone(),
         session,
@@ -999,7 +1003,13 @@ fn played(e: &Value) -> (bool, f32) {
     (watched, if watched { 1. } else { share })
 }
 
-fn details(reply: &mpsc::Sender<Response>, cache: &Path, link: &JellyfinLink, id: i64) {
+fn details(
+    reply: &mpsc::Sender<Response>,
+    cache: &Path,
+    link: &JellyfinLink,
+    id: i64,
+    with_ratings: bool,
+) {
     let agent = agent();
     let Some(guid) = item_of(id) else {
         return;
@@ -1061,12 +1071,24 @@ fn details(reply: &mpsc::Sender<Response>, cache: &Path, link: &JellyfinLink, id
                 watched,
                 thumb_url: image_url(link, &text(e, "Id"), "Primary", "fillWidth=480"),
                 thumb: None,
+                rating: e
+                    .get("CommunityRating")
+                    .and_then(Value::as_f64)
+                    .filter(|r| *r > 0.)
+                    .map(|r| format!("{r:.1}")),
             });
         }
         detail.next = detail.episodes.iter().position(|e| !e.watched);
     }
     let _ = reply.send(Response::Details(Box::new(detail.clone())));
-    // Pictures second, so the text shows without waiting for them.
+    // Ratings next (two small requests to the server's MDBList plugin), then pictures, so the
+    // text shows without waiting for either.
+    if with_ratings {
+        detail.ratings = crate::ratings::fetch(|path| get(&agent, link, path), &guid, &item);
+        if !detail.ratings.is_empty() {
+            let _ = reply.send(Response::Details(Box::new(detail.clone())));
+        }
+    }
     let name = format!("jf-{id}");
     detail.poster = poster(&agent, cache, link, &guid, &name);
     let has_backdrop = item
@@ -1224,6 +1246,7 @@ fn play(reply: &mpsc::Sender<Response>, link: &JellyfinLink, request: PlayReques
         base: link.server.clone(),
         token: link.token.clone(),
         device_id: link.device_id.clone(),
+        user_id: link.user_id.clone(),
         item: target_id.clone(),
         source: source_id.clone(),
         session: session.clone(),
@@ -1493,7 +1516,7 @@ mod tests {
 
         // Title card and Play for every card of the resume row.
         for card in resume {
-            details(&reply, &cache, &link, card.id);
+            details(&reply, &cache, &link, card.id, true);
             let mut last = None;
             while let Ok(Response::Details(d)) = responses.recv_timeout(Duration::from_secs(1)) {
                 last = Some(d);

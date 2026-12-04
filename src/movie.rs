@@ -874,6 +874,7 @@ impl State {
                     watched: season == 1 && number < 5,
                     thumb_url: String::new(),
                     thumb: None,
+                    rating: Some(format!("{:.1}", 7. + (number as f32) * 0.2)),
                 })
             })
             .collect();
@@ -894,6 +895,16 @@ impl State {
             cast: "Sample Actor, Sample Actress, Another Name".into(),
             imdb: Some(6.5),
             kinopoisk: Some(6.8),
+            ratings: crate::ratings::from_cache(
+                &serde_json::json!({"ratings": [
+                    {"source": "imdb", "value": 6.5, "votes": 41000},
+                    {"source": "tomatoes", "score": 82},
+                    {"source": "popcorn", "score": 74},
+                    {"source": "metacritic", "score": 63},
+                    {"source": "letterboxd", "value": 3.4}
+                ]}),
+                &Default::default(),
+            ),
             tags: vec!["4K".into(), "5.1".into()],
             poster: image("prism.jpg"),
             backdrop: image("northern-lights.jpg"),

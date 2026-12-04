@@ -23,6 +23,9 @@ pub struct Episode {
     pub watched: bool,
     pub thumb_url: String,
     pub thumb: Option<String>,
+    /// Jellyfin's community rating ("8.4"); with the MDBList Ratings plugin the server fills
+    /// it from the sources chosen there.
+    pub rating: Option<String>,
 }
 
 /// A media title from a linked Jellyfin or Plex server, reduced to display-ready fields.
@@ -40,6 +43,8 @@ pub struct Detail {
     pub cast: String,
     pub imdb: Option<f64>,
     pub kinopoisk: Option<f64>,
+    /// MDBList ratings (or Jellyfin's own); shown instead of `imdb`/`kinopoisk` when present.
+    pub ratings: Vec<crate::ratings::Rating>,
     /// "4K", "5.1" and similar badges.
     pub tags: Vec<String>,
     pub poster: Option<String>,
