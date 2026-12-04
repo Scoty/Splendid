@@ -11,7 +11,7 @@ await fs.mkdir(out, { recursive: true });
 const temporary = await fs.mkdtemp(path.join(out, 'weather-smoke-'));
 const preferences = path.join(temporary, 'preferences.json');
 const cache = path.join(temporary, 'preferences.weather.json');
-const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug/luma');
+const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug/splendid');
 const vienna = {
   name: 'Vienna',
   region: 'Vienna',
@@ -152,7 +152,7 @@ const widgetsRoot = 'settings,down,down,down,down,down,enter';
 const weatherSection = `${widgetsRoot},down,down,down,enter`;
 const locationPage = `${weatherSection},down,enter`;
 try {
-  await run('cargo', ['build', '--locked', '--package', 'luma']);
+  await run('cargo', ['build', '--locked', '--package', 'splendid']);
   await writePreferences();
   await scenario('unconfigured', 'home,down');
   assert.equal(requests.length, 0, 'No geolocation or automatic city discovery');

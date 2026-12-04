@@ -45,14 +45,14 @@ test('version sync changes only release versions and is idempotent', async (t) =
   assert.equal(after[1], before[1].replace(`version = "${previous}"`, 'version = "3.1.0"'));
   assert.equal(
     after[2],
-    before[2].replace(`name = "luma"\nversion = "${previous}"`, 'name = "luma"\nversion = "3.1.0"'),
+    before[2].replace(`name = "splendid"\nversion = "${previous}"`, 'name = "splendid"\nversion = "3.1.0"'),
     'dependency versions and helper crates must be preserved',
   );
   assert.equal(
     after[3],
     before[3].replaceAll(
-      `com.denisefremov.luma_${previous}_arm.ipk`,
-      'com.denisefremov.luma_3.1.0_arm.ipk',
+      `uk.scoty.splendid_${previous}_arm.ipk`,
+      'uk.scoty.splendid_3.1.0_arm.ipk',
     ),
   );
   assert.deepEqual((await syncVersions(directory, { check: true })).changed, []);
@@ -70,10 +70,10 @@ test('invalid release versions and missing packages fail before writing metadata
   const lockfile = path.join(directory, 'Cargo.lock');
   await fs.writeFile(
     lockfile,
-    (await fs.readFile(lockfile, 'utf8')).replace('name = "luma"', 'name = "other"'),
+    (await fs.readFile(lockfile, 'utf8')).replace('name = "splendid"', 'name = "other"'),
   );
   const before = await readMetadata(directory);
-  await assert.rejects(syncVersions(directory), /one luma package in Cargo.lock/);
+  await assert.rejects(syncVersions(directory), /one splendid package in Cargo.lock/);
   assert.deepEqual(await readMetadata(directory), before);
 });
 

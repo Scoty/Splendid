@@ -13,7 +13,7 @@ pub fn append(inventory: &mut Inventory, count: usize, language: Language) {
     }
     let templates = inventory.apps.clone();
     if templates.is_empty() {
-        eprintln!("Luma scroll preview: no real apps to use as artwork templates");
+        eprintln!("Splendid scroll preview: no real apps to use as artwork templates");
         return;
     }
     let mut added = 0;
@@ -34,7 +34,7 @@ pub fn append(inventory: &mut Inventory, count: usize, language: Language) {
         added += 1;
     }
     eprintln!(
-        "Luma scroll preview: {added} placeholder apps appended to {} real apps",
+        "Splendid scroll preview: {added} placeholder apps appended to {} real apps",
         templates.len()
     );
 }

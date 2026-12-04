@@ -11,15 +11,15 @@ const manifest = JSON.parse(await fs.readFile(path.join(root, 'appinfo.json'), '
 const project = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
 if (
   project.version !== manifest.version ||
-  manifest.id !== 'com.denisefremov.luma' ||
+  manifest.id !== 'uk.scoty.splendid' ||
   manifest.type !== 'native' ||
-  manifest.main !== 'luma'
+  manifest.main !== 'splendid'
 ) {
   throw new Error(
-    'Native package metadata must use com.denisefremov.luma, main luma, and synchronized versions.',
+    'Native package metadata must use uk.scoty.splendid, main splendid, and synchronized versions.',
   );
 }
-const binary = path.join(root, 'target/armv7-unknown-linux-gnueabi/release/luma');
+const binary = path.join(root, 'target/armv7-unknown-linux-gnueabi/release/splendid');
 const bytes = await fs.readFile(binary);
 if (
   bytes.length < 52 ||
@@ -104,8 +104,8 @@ await fs.copyFile(path.join(root, 'license'), path.join(stage, 'LICENSE'));
 await fs.copyFile(path.join(root, 'assets.md'), path.join(stage, 'ASSETS.md'));
 await fs.mkdir(path.join(stage, 'lib'));
 const hwDir = path.join(out, 'hardware-wallpaper');
-await fs.copyFile(path.join(hwDir, 'luma-demux'), path.join(stage, 'luma-demux'));
-await fs.chmod(path.join(stage, 'luma-demux'), 0o755);
+await fs.copyFile(path.join(hwDir, 'splendid-demux'), path.join(stage, 'splendid-demux'));
+await fs.chmod(path.join(stage, 'splendid-demux'), 0o755);
 async function copyLibrary(directory, name) {
   const library = await fs.readFile(path.join(directory, name));
   if (
@@ -134,8 +134,8 @@ if (!(await fs.readdir(path.join(stage, 'lib'))).includes(sdlName)) {
   const runtime = await prepareWebosRuntime();
   await copyLibrary(path.join(runtime, 'lib'), sdlName);
 }
-await copyLibrary(hwDir, 'libluma_hwplayer.so');
-await copyLibrary(hwDir, 'libluma_cinema.so');
+await copyLibrary(hwDir, 'libsplendid_hwplayer.so');
+await copyLibrary(hwDir, 'libsplendid_cinema.so');
 await fs.cp(path.join(root, 'assets/licenses'), path.join(stage, 'licenses'), { recursive: true });
 await fs.writeFile(path.join(stage, 'appinfo.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 const state = path.join(out, 'cli-state');

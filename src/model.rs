@@ -300,7 +300,7 @@ pub struct Preferences {
     pub games: crate::moonlight::GameLibrary,
     /// Last playback position, keyed by media item ID; never stores URLs or tokens.
     pub playback_progress: BTreeMap<String, u64>,
-    /// Play opens Luma's own player instead of the TV's (Settings › Player).
+    /// Play opens Splendid's own player instead of the TV's (Settings › Player).
     pub luma_player: bool,
     /// Home widgets right of the headline (Settings › Widgets).
     pub widgets: crate::widgets::WidgetPrefs,

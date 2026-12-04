@@ -1,10 +1,10 @@
 {
-  "id": "com.denisefremov.luma.player",
+  "id": "uk.scoty.splendid.webplayer",
   "version": "0.0.11",
-  "vendor": "Luma",
+  "vendor": "Splendid",
   "type": "web",
   "main": "index.html",
-  "title": "Luma Player",
+  "title": "Splendid Player",
   "icon": "icon.png",
   "resolution": "1920x1080",
   "transparent": false,

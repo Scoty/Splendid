@@ -1,4 +1,4 @@
-// Inspect the actual IPK, and normalize only Luma-owned entries. The webOS CLI
+// Inspect the actual IPK, and normalize only Splendid-owned entries. The webOS CLI
 // emits world-writable directories; boot scripts need app-owned 0755 parents.
 import { gunzipSync, gzipSync } from 'node:zlib';
 
@@ -53,7 +53,7 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
   const tar = gunzipSync(member.data);
   const files = entries(tar);
   const owned = files.filter((file) => file.name.split('/').includes(manifest.id));
-  if (!owned.length) throw new Error('The IPK contains no Luma app directory.');
+  if (!owned.length) throw new Error('The IPK contains no Splendid app directory.');
   if (
     owned.some((file) => /\/assets\/(app-icons(?:\/|$)|icons\.json$|colors\.json$)/.test(file.name))
   )
@@ -88,8 +88,8 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     'home.cjs',
     'splash.png',
     'lib/libSDL2-2.0.so.0',
-    'lib/libluma_hwplayer.so',
-    'luma-demux',
+    'lib/libsplendid_hwplayer.so',
+    'splendid-demux',
     'licenses/sdl2.txt',
     'licenses/lucide.txt',
     'assets/font-metrics.json',
@@ -172,7 +172,7 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     const executable =
       file.type === '5' ||
       file.name.endsWith('/autostart.sh') ||
-      file.name.endsWith('/luma-demux') ||
+      file.name.endsWith('/splendid-demux') ||
       file.name.endsWith('/home.sh') ||
       file.name.endsWith(`/${manifest.main}`);
     file.header.write(executable ? '0000755\0' : '0000644\0', 100, 8, 'ascii');
@@ -188,7 +188,7 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     if (entry.data.length % 2) parts.push(Buffer.from('\n'));
   }
   console.log(
-    `Verified IPK contents: ${owned.length} Luma entries; app metadata, assets and modes checked.`,
+    `Verified IPK contents: ${owned.length} Splendid entries; app metadata, assets and modes checked.`,
   );
   return Buffer.concat(parts);
 }

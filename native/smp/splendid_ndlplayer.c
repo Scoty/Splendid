@@ -1,6 +1,6 @@
 /* Experimental LG NDL DirectMedia 2 hardware video wallpaper.
  * ABI-compatible with src/hw_wallpaper.rs; video-only, no RGB readback.
- * Luma photo fallback is kept until the TV reports a decoded frame.
+ * Splendid photo fallback is kept until the TV reports a decoded frame.
  */
 #define NDL_DIRECTMEDIA_API_VERSION 2
 #include <NDL_directmedia.h>
@@ -29,10 +29,10 @@ typedef struct {
     long long queue_total;
     int queue_min;
     int queue_max;
-} LumaNDL;
-static LumaNDL *active=NULL;
+} SplendidNDL;
+static SplendidNDL *active=NULL;
 static void record(const char *label,int64_t value) {
-    FILE *f=fopen("/media/developer/com.denisefremov.luma/luma-ndl-events.log","a");
+    FILE *f=fopen("/media/developer/uk.scoty.splendid/splendid-ndl-events.log","a");
     if(f){fprintf(f,"%s %lld\n",label,(long long)value);fclose(f);}
 }
 static void resource_released(const char *reason) {
@@ -59,9 +59,9 @@ static void callback(int type,long long value,const char *str) {
         }
     }
 }
-void *luma_hw_open(const char *app_id,int width,int height,const char *codec) {
+void *splendid_hw_open(const char *app_id,int width,int height,const char *codec) {
     if(!app_id||width<=0||height<=0||active)return NULL;
-    LumaNDL *p=calloc(1,sizeof(*p));if(!p)return NULL;
+    SplendidNDL *p=calloc(1,sizeof(*p));if(!p)return NULL;
     active=p;
     p->queue_min=INT_MAX;
     record("OPEN",0);
@@ -102,8 +102,8 @@ fail:
     if(p->initialized)NDL_DirectMediaQuit();
     free(p);active=NULL;return NULL;
 }
-int luma_hw_feed(void *opaque,const void *buffer,size_t size,int64_t pts_ns) {
-    LumaNDL *p=opaque;
+int splendid_hw_feed(void *opaque,const void *buffer,size_t size,int64_t pts_ns) {
+    SplendidNDL *p=opaque;
     if(!p || !p->loaded || __atomic_load_n(&p->errored,__ATOMIC_ACQUIRE) || !buffer || !size)return -1;
     int result=NDL_DirectVideoPlay((void*)buffer,(unsigned int)size,pts_ns/1000000);
     if(result==0){
@@ -132,15 +132,15 @@ int luma_hw_feed(void *opaque,const void *buffer,size_t size,int64_t pts_ns) {
 }
 // One compact line per second, capped to 1 MiB with a single backup.
 // Called only from the reader thread; callbacks use atomic counters.
-void luma_hw_metrics(void *opaque,int index,const char *source,const char *codec,
+void splendid_hw_metrics(void *opaque,int index,const char *source,const char *codec,
                      unsigned au,unsigned retries,unsigned errors,double avg_late_ms,
                      double max_late_ms,size_t max_au) {
-    LumaNDL *p=opaque;
+    SplendidNDL *p=opaque;
     if(!p)return;
-    const char *path="/media/developer/com.denisefremov.luma/luma-video-metrics.log";
+    const char *path="/media/developer/uk.scoty.splendid/splendid-video-metrics.log";
     struct stat st;
     if(stat(path,&st)==0 && st.st_size>1024*1024){
-        rename(path,"/media/developer/com.denisefremov.luma/luma-video-metrics.prev.log");
+        rename(path,"/media/developer/uk.scoty.splendid/splendid-video-metrics.prev.log");
     }
     FILE *f=fopen(path,"a");
     if(!f)return;
@@ -170,15 +170,15 @@ void luma_hw_metrics(void *opaque,int index,const char *source,const char *codec
     p->queue_min=INT_MAX;
     p->queue_max=0;
 }
-int luma_hw_set_drop_threshold(void *opaque,int threshold) {
-    LumaNDL *p=opaque;
+int splendid_hw_set_drop_threshold(void *opaque,int threshold) {
+    SplendidNDL *p=opaque;
     if(!p || !p->loaded)return -1;
     int rc=NDL_DirectVideoSetFrameDropThreshold(threshold);
     record("DROP_THRESHOLD",rc);
     return rc;
 }
-int64_t luma_hw_frames_rendered(void *opaque) {
-    LumaNDL *p=opaque;
+int64_t splendid_hw_frames_rendered(void *opaque) {
+    SplendidNDL *p=opaque;
     if(!p)return 0;
     int64_t confirmed=__atomic_load_n(&p->frames,__ATOMIC_SEQ_CST);
     if(confirmed>0)return confirmed;
@@ -193,12 +193,12 @@ int64_t luma_hw_frames_rendered(void *opaque) {
         return (int64_t)p->fed;
     return 0;
 }
-int luma_hw_ended(void *opaque) {
-    LumaNDL *p=opaque;
+int splendid_hw_ended(void *opaque) {
+    SplendidNDL *p=opaque;
     return !p || __atomic_load_n(&p->errored,__ATOMIC_ACQUIRE);
 }
-void luma_hw_close(void *opaque) {
-    LumaNDL *p=opaque;
+void splendid_hw_close(void *opaque) {
+    SplendidNDL *p=opaque;
     if(!p)return;
     record("CLOSE",p->fed);
     if(p->loaded)NDL_DirectMediaUnload();

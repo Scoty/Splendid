@@ -1,10 +1,10 @@
 [package]
-name = "luma"
-version = "2.2.160"
+name = "splendid"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false
-default-run = "luma"
+default-run = "splendid"
 license = "MIT"
 description = "A remote-first native launcher for rooted LG webOS TVs"
 
@@ -22,7 +22,7 @@ gl = "0.14"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 libc = { version = "0.2", optional = true }
-luma-vector-geometry = { path = "vector-geometry" }
+splendid-vector-geometry = { path = "vector-geometry" }
 if-addrs = "0.15"
 mdns-sd = { version = "0.21.6", default-features = false }
 owned_ttf_parser = "0.25"

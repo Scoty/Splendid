@@ -1,6 +1,6 @@
 {
-  "name": "lg-luma",
-  "version": "2.2.160",
+  "name": "splendid",
+  "version": "0.1.0",
   "private": true,
   "description": "A modern, remote-first webOS launcher.",
   "license": "MIT",

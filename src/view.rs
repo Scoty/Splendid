@@ -2798,7 +2798,7 @@ fn settings(out: &mut Scene, state: &State, assets: &Assets) {
         return;
     }
     let (title, icon, detail) = match state.section {
-        0 => ("General", "settings", "Personalize Luma"),
+        0 => ("General", "settings", "Personalize Splendid"),
         WEATHER_SECTION => ("Weather", "clock", "Local conditions on Home"),
         crate::state::INPUTS_SECTION => ("Inputs", "tv", "Manage connected devices"),
         crate::state::SMARTHOME_SECTION => ("Smart Home", "tv", "Home Assistant devices"),
@@ -3050,7 +3050,7 @@ fn root_feature_rows(
         Target::Setting(9),
         Rect::new(x, y, w, 104.),
         tvos_settings_view::CellContent {
-            name: "Open Luma at power on",
+            name: "Open Splendid at power on",
             value: Some(state_text(root.wake)),
             desc: Some("Instead of the last input or LG Home"),
             chevron: false,
@@ -4283,7 +4283,7 @@ fn smart_home_view(out: &mut Scene, state: &State, assets: &Assets) {
             } else {
                 (
                     "Can't reach Home Assistant",
-                    "Luma keeps retrying. Check that the server is on.",
+                    "Splendid keeps retrying. Check that the server is on.",
                 )
             }
         } else {
@@ -4435,7 +4435,7 @@ fn smart_home_view(out: &mut Scene, state: &State, assets: &Assets) {
     }
     let mut y = chip_y + 84. + 40.;
 
-    // Scenes: one row of buttons in the two Luma states (grey, accent when focused).
+    // Scenes: one row of buttons in the two Splendid states (grey, accent when focused).
     if !scenes.is_empty() {
         let mut x = SMART_X;
         let style = text(25., 600, -0.01);

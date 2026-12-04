@@ -322,10 +322,10 @@ struct Service {
 
 /// The poster folder Home stacks use, and the Library's own one inside it.
 fn folders() -> (PathBuf, PathBuf) {
-    let cache = if std::path::Path::new("/media/developer/com.denisefremov.luma").exists() {
-        PathBuf::from("/media/developer/com.denisefremov.luma/posters")
+    let cache = if std::path::Path::new("/media/developer/uk.scoty.splendid").exists() {
+        PathBuf::from("/media/developer/uk.scoty.splendid/posters")
     } else {
-        std::env::temp_dir().join("luma-posters")
+        std::env::temp_dir().join("splendid-posters")
     };
     let own = cache.join("library");
     (cache, own)

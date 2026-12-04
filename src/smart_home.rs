@@ -638,7 +638,7 @@ fn log_view(visible: bool, cameras: &[String]) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open("/tmp/luma-ha-view.log")
+        .open("/tmp/splendid-ha-view.log")
     {
         let _ = writeln!(file, "visible={visible} cameras={}", cameras.join(","));
     }
@@ -793,7 +793,7 @@ mod tests {
     #[test]
     fn sign_in_survives_loosened_file_mode() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("luma-auth-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("splendid-auth-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ha-auth.json");
         std::fs::write(

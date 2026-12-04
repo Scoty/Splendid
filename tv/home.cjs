@@ -1,2 +1,2 @@
-console.error('Luma: home takeover intentionally disabled.');
+console.error('Splendid: home takeover intentionally disabled.');
 process.exit(1);

@@ -28,11 +28,11 @@
     "pt": "Ajustes"
   },
   "settingsRegion": {
-    "en": "Luma settings",
-    "de": "Luma-Einstellungen",
-    "es": "Ajustes de Luma",
-    "zh": "Luma 设置",
-    "pt": "Ajustes do Luma"
+    "en": "Splendid settings",
+    "de": "Splendid-Einstellungen",
+    "es": "Ajustes de Splendid",
+    "zh": "Splendid 设置",
+    "pt": "Ajustes do Splendid"
   },
   "mainNavigation": {
     "en": "Main navigation",
@@ -1106,10 +1106,10 @@
     "pt": "Card de teste para rolagem; não abre nenhum app."
   },
   "appsRetryHint": {
-    "en": "Luma will try again on its own.",
-    "de": "Luma versucht es gleich selbst noch einmal.",
-    "es": "Luma lo volverá a intentar sola.",
-    "zh": "Luma 会自动重试。",
-    "pt": "A Luma vai tentar de novo sozinha."
+    "en": "Splendid will try again on its own.",
+    "de": "Splendid versucht es gleich selbst noch einmal.",
+    "es": "Splendid lo volverá a intentar sola.",
+    "zh": "Splendid 会自动重试。",
+    "pt": "A Splendid vai tentar de novo sozinha."
   }
 }
