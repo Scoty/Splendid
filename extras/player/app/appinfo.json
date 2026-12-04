@@ -4,7 +4,7 @@
   "vendor": "Splendid",
   "type": "web",
   "main": "index.html",
-  "title": "Splendid Player",
+  "title": "Splendid Web Player",
   "icon": "icon.png",
   "resolution": "1920x1080",
   "transparent": false,

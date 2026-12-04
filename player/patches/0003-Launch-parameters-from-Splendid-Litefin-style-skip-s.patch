@@ -1,0 +1,996 @@
+From 84ac90093c3f364bec934158c10fda3181ca3298 Mon Sep 17 00:00:00 2001
+From: IfSugar <IfSugar@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 00:28:37 +0200
+Subject: [PATCH 3/3] Launch parameters from Splendid, Litefin-style skip
+ segments, deep link
+
+main.c passes argv[1] (webOS launch parameters) to nj_platform::tv::launch:
+the accent, per-type skip choices (None / AskToSkip / Skip for Intro, Outro,
+Recap, Preview, and where segments come from), the item to open and the app
+to return to. The token Splendid sends is not kept.
+
+Segments: Media Segments first, then (episodes) Intro Skipper's Timestamps
+and IntroTimestamps, then chapter names, merged per type (jf::segments).
+Recaps and previews get Skip buttons (new strings in all five languages);
+a type set to Skip is skipped without a button through the Skip button's
+own action, retired first so it cannot fire twice.
+
+Deep link: once boot has seated a session for the same server origin and
+user, the item is played; leaving the player returns to Splendid. Without a
+matching session the app opens as usual.
+---
+ locales/be/widgets.json                |   2 +
+ locales/en/widgets.json                |   8 +
+ locales/es/widgets.json                |   2 +
+ locales/pl/widgets.json                |   2 +
+ locales/ru/widgets.json                |   2 +
+ rust-modules/platform/src/tv.rs        |   1 +
+ rust-modules/platform/src/tv/launch.rs | 226 +++++++++++++++++++++++++
+ rust-modules/src/app/boot.rs           |   1 +
+ rust-modules/src/app/mod.rs            |   3 +
+ rust-modules/src/app/playback.rs       |  24 +++
+ rust-modules/src/app/run.rs            |  15 ++
+ rust-modules/src/app/splendid.rs       | 114 +++++++++++++
+ rust-modules/src/appkit/skip_pill.rs   |   2 +
+ rust-modules/src/jf/api.rs             |  26 ++-
+ rust-modules/src/jf/convert.rs         |  14 +-
+ rust-modules/src/jf/mod.rs             |   1 +
+ rust-modules/src/jf/models.rs          |   3 +
+ rust-modules/src/jf/segments.rs        | 157 +++++++++++++++++
+ rust-modules/src/metadata.rs           |  36 +++-
+ rust-modules/src/port.rs               |  15 ++
+ src/main.c                             |   5 +-
+ 21 files changed, 652 insertions(+), 7 deletions(-)
+ create mode 100644 rust-modules/platform/src/tv/launch.rs
+ create mode 100644 rust-modules/src/app/splendid.rs
+ create mode 100644 rust-modules/src/jf/segments.rs
+
+diff --git a/locales/be/widgets.json b/locales/be/widgets.json
+index 49fb847..a7134c5 100644
+--- a/locales/be/widgets.json
++++ b/locales/be/widgets.json
+@@ -36,6 +36,8 @@
+   "widgets.chapters.number": "Раздзел {number}",
+   "widgets.skip.intro": "Прапусціць застаўку",
+   "widgets.skip.credits": "Прапусціць цітры",
++  "widgets.skip.recap": "Прапусціць агляд",
++  "widgets.skip.preview": "Прапусціць анонс",
+   "widgets.next.episode": "Наступная серыя",
+   "widgets.next.credits": "Глядзець цітры",
+   "widgets.next.caption": "Далей · {episode}",
+diff --git a/locales/en/widgets.json b/locales/en/widgets.json
+index 92772c2..e4b5fad 100644
+--- a/locales/en/widgets.json
++++ b/locales/en/widgets.json
+@@ -156,6 +156,14 @@
+     "value": "Skip Credits",
+     "description": "Player action that skips the currently offered introduction or credits marker."
+   },
++  "widgets.skip.recap": {
++    "value": "Skip Recap",
++    "description": "Player action that skips the currently offered \"previously on\" recap."
++  },
++  "widgets.skip.preview": {
++    "value": "Skip Preview",
++    "description": "Player action that skips the currently offered preview of the next episode."
++  },
+   "widgets.next.episode": {
+     "value": "Next Episode",
+     "description": "Up-next episode card over the player; keep the supplied episode title intact."
+diff --git a/locales/es/widgets.json b/locales/es/widgets.json
+index a0b57d9..4f3a7de 100644
+--- a/locales/es/widgets.json
++++ b/locales/es/widgets.json
+@@ -36,6 +36,8 @@
+   "widgets.chapters.number": "Capítulo {number}",
+   "widgets.skip.intro": "Saltar introducción",
+   "widgets.skip.credits": "Saltar créditos",
++  "widgets.skip.recap": "Saltar resumen",
++  "widgets.skip.preview": "Saltar avance",
+   "widgets.next.episode": "Siguiente episodio",
+   "widgets.next.credits": "Ver créditos",
+   "widgets.next.caption": "A continuación · {episode}",
+diff --git a/locales/pl/widgets.json b/locales/pl/widgets.json
+index f9a951d..c6b607f 100644
+--- a/locales/pl/widgets.json
++++ b/locales/pl/widgets.json
+@@ -36,6 +36,8 @@
+   "widgets.chapters.number": "Rozdział {number}",
+   "widgets.skip.intro": "Pomiń czołówkę",
+   "widgets.skip.credits": "Pomiń napisy końcowe",
++  "widgets.skip.recap": "Pomiń streszczenie",
++  "widgets.skip.preview": "Pomiń zapowiedź",
+   "widgets.next.episode": "Następny odcinek",
+   "widgets.next.credits": "Oglądaj napisy końcowe",
+   "widgets.next.caption": "Następny · {episode}",
+diff --git a/locales/ru/widgets.json b/locales/ru/widgets.json
+index 6996d3c..ddef88a 100644
+--- a/locales/ru/widgets.json
++++ b/locales/ru/widgets.json
+@@ -36,6 +36,8 @@
+   "widgets.chapters.number": "Глава {number}",
+   "widgets.skip.intro": "Пропустить заставку",
+   "widgets.skip.credits": "Пропустить титры",
++  "widgets.skip.recap": "Пропустить пересказ",
++  "widgets.skip.preview": "Пропустить анонс",
+   "widgets.next.episode": "Следующая серия",
+   "widgets.next.credits": "Смотреть титры",
+   "widgets.next.caption": "Далее · {episode}",
+diff --git a/rust-modules/platform/src/tv.rs b/rust-modules/platform/src/tv.rs
+index 4081537..4816d46 100644
+--- a/rust-modules/platform/src/tv.rs
++++ b/rust-modules/platform/src/tv.rs
+@@ -1,6 +1,7 @@
+ //! The television, as everything outside the port sees it (step L15, docs/module-layers.md).
+ pub mod device;
+ pub mod home;
++pub mod launch;
+ pub mod sandbox;
+ pub mod secure;
+ pub mod sink;
+diff --git a/rust-modules/platform/src/tv/launch.rs b/rust-modules/platform/src/tv/launch.rs
+new file mode 100644
+index 0000000..3a39e35
+--- /dev/null
++++ b/rust-modules/platform/src/tv/launch.rs
+@@ -0,0 +1,226 @@
++//! Splendid: what the Splendid launcher asked for when it started this player.
++//!
++//! webOS hands a native app its launch parameters as `argv[1]`, a JSON object; `src/main.c`
++//! passes it to [`set_launch_params`] before the app starts. Splendid sends (all optional):
++//!
++//! ```json
++//! {"splendid": 1,
++//!  "accent": {"a": "#a978ff", "b": "#3fa2ff", "kind": "gradient", "ink": "#121519"},
++//!  "skip": {"source": "both", "Intro": "AskToSkip", "Outro": "Skip", "Recap": "None", "Preview": "None"},
++//!  "server": "http://192.0.2.10:8096", "userId": "…", "itemId": "…", "positionMs": 0,
++//!  "returnTo": "uk.scoty.splendid"}
++//! ```
++//!
++//! Tokens arrive too (`token`) but are not kept here: the player signs in through its own session
++//! store and only uses the server and user to pick the matching session.
++use std::sync::OnceLock;
++
++/// What to do when playback enters a segment of one kind (jellyfin-web's names).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum SkipMode {
++    /// `None`: ignore it.
++    Off,
++    /// `AskToSkip`: offer a Skip button.
++    Ask,
++    /// `Skip`: skip without asking.
++    Auto,
++}
++
++impl SkipMode {
++    fn parse(value: Option<&str>, default: SkipMode) -> SkipMode {
++        match value {
++            Some("None") => SkipMode::Off,
++            Some("AskToSkip") => SkipMode::Ask,
++            Some("Skip") => SkipMode::Auto,
++            _ => default,
++        }
++    }
++}
++
++/// Where skippable segments come from.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum SkipSource {
++    /// The server (Media Segments, then Intro Skipper's older endpoints) and chapter names.
++    Both,
++    Server,
++    Chapters,
++}
++
++/// Per-type skip choices. Without Splendid: JellyRust's own behaviour (ask at intros and credits,
++/// server segments only).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Skip {
++    pub intro: SkipMode,
++    pub outro: SkipMode,
++    pub recap: SkipMode,
++    pub preview: SkipMode,
++    pub source: SkipSource,
++}
++
++impl Default for Skip {
++    fn default() -> Self {
++        Skip {
++            intro: SkipMode::Ask,
++            outro: SkipMode::Ask,
++            recap: SkipMode::Off,
++            preview: SkipMode::Off,
++            source: SkipSource::Server,
++        }
++    }
++}
++
++/// The launcher's accent: colours as `0xRRGGBB`.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Accent {
++    pub a: u32,
++    /// The second colour of a gradient accent.
++    pub b: Option<u32>,
++    /// Text that reads on the accent.
++    pub ink: Option<u32>,
++}
++
++/// A title to open straight away.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Item {
++    /// Server base URL as Splendid knows it (normalised: no trailing slash).
++    pub server: String,
++    pub user_id: String,
++    /// Jellyfin item id (GUID, any spelling).
++    pub item_id: String,
++    pub position_ms: i64,
++}
++
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Launch {
++    /// Started by Splendid (`"splendid": 1`).
++    pub splendid: bool,
++    pub accent: Option<Accent>,
++    pub skip: Skip,
++    pub item: Option<Item>,
++    /// App to hand the screen back to when playback is over.
++    pub return_to: Option<String>,
++}
++
++fn hex(text: &str) -> Option<u32> {
++    let hex = text.trim().trim_start_matches('#');
++    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
++        .then(|| u32::from_str_radix(hex, 16).ok())
++        .flatten()
++}
++
++fn valid_app_id(id: &str) -> bool {
++    !id.is_empty()
++        && id.len() <= 128
++        && id.split(['.', '_', '-']).all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric()))
++}
++
++/// Parses launch parameters. Anything malformed is dropped field by field: a bad accent must not
++/// cost the item, and no field can make the player do more than open a title.
++pub fn parse(json: &str) -> Launch {
++    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
++        return Launch::default();
++    };
++    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
++    let splendid = v.get("splendid").and_then(|x| x.as_i64()) == Some(1);
++    let accent = v.get("accent").and_then(|a| {
++        let first = hex(a.get("a")?.as_str()?)?;
++        let gradient = a.get("kind").and_then(|k| k.as_str()) == Some("gradient");
++        Some(Accent {
++            a: first,
++            b: gradient.then(|| s(a, "b").as_deref().and_then(hex)).flatten().filter(|b| *b != first),
++            ink: s(a, "ink").as_deref().and_then(hex),
++        })
++    });
++    let skip = v.get("skip").map_or_else(Skip::default, |k| {
++        let d = Skip::default();
++        let mode = |key: &str, default| SkipMode::parse(k.get(key).and_then(|x| x.as_str()), default);
++        Skip {
++            intro: mode("Intro", d.intro),
++            outro: mode("Outro", d.outro),
++            recap: mode("Recap", d.recap),
++            preview: mode("Preview", d.preview),
++            source: match k.get("source").and_then(|x| x.as_str()) {
++                Some("both") => SkipSource::Both,
++                Some("chapters") => SkipSource::Chapters,
++                Some("server") => SkipSource::Server,
++                _ => d.source,
++            },
++        }
++    });
++    let item = (|| {
++        let server = s(&v, "server")?;
++        if !(server.starts_with("http://") || server.starts_with("https://")) {
++            return None;
++        }
++        let item_id = s(&v, "itemId")?;
++        if item_id.is_empty() || item_id.len() > 64 || !item_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
++            return None;
++        }
++        Some(Item {
++            server: server.trim_end_matches('/').to_owned(),
++            user_id: s(&v, "userId").unwrap_or_default(),
++            item_id,
++            position_ms: v.get("positionMs").and_then(|x| x.as_i64()).unwrap_or(0).max(0),
++        })
++    })();
++    Launch {
++        splendid,
++        accent,
++        skip,
++        item,
++        return_to: s(&v, "returnTo").filter(|id| valid_app_id(id)),
++    }
++}
++
++static LAUNCH: OnceLock<Launch> = OnceLock::new();
++
++/// Records the launch parameters (once, at boot).
++pub fn set_launch_params(json: Option<&str>) {
++    let _ = LAUNCH.set(json.map(parse).unwrap_or_default());
++}
++
++/// The launch parameters, or the defaults when there were none.
++pub fn launch() -> &'static Launch {
++    LAUNCH.get_or_init(Launch::default)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn splendid_parameters() {
++        let l = parse(
++            r##"{"splendid":1,"accent":{"a":"#a978ff","b":"#3fa2ff","kind":"gradient","ink":"#121519"},
++               "skip":{"source":"both","Intro":"Skip","Outro":"AskToSkip","Recap":"None","Preview":"Skip"},
++               "server":"http://192.0.2.10:8096/","userId":"u1","token":"secret",
++               "itemId":"0123456789abcdef0123456789abcdef","positionMs":61000,"returnTo":"uk.scoty.splendid"}"##,
++        );
++        assert!(l.splendid);
++        assert_eq!(l.accent, Some(Accent { a: 0xa978ff, b: Some(0x3fa2ff), ink: Some(0x121519) }));
++        assert_eq!(l.skip.intro, SkipMode::Auto);
++        assert_eq!(l.skip.outro, SkipMode::Ask);
++        assert_eq!(l.skip.recap, SkipMode::Off);
++        assert_eq!(l.skip.preview, SkipMode::Auto);
++        assert_eq!(l.skip.source, SkipSource::Both);
++        let item = l.item.clone().unwrap();
++        assert_eq!(item.server, "http://192.0.2.10:8096");
++        assert_eq!(item.position_ms, 61000);
++        assert_eq!(l.return_to.as_deref(), Some("uk.scoty.splendid"));
++        assert!(!format!("{l:?}").contains("secret"), "the token is not kept");
++    }
++
++    #[test]
++    fn bad_fields_fall_away_alone() {
++        let l = parse(r##"{"accent":{"a":"purple","kind":"solid"},"itemId":"../x","server":"file:///etc",
++            "returnTo":"a;reboot","skip":{"Intro":"Maybe"}}"##);
++        assert_eq!(l.accent, None);
++        assert_eq!(l.item, None);
++        assert_eq!(l.return_to, None);
++        assert_eq!(l.skip, Skip::default());
++        // A solid accent has no second colour even when one is sent.
++        let l = parse(r##"{"accent":{"a":"#4d9df7","b":"#ffffff","kind":"solid"}}"##);
++        assert_eq!(l.accent.unwrap().b, None);
++        assert_eq!(parse("not json"), Launch::default());
++    }
++}
+diff --git a/rust-modules/src/app/boot.rs b/rust-modules/src/app/boot.rs
+index 3cc0217..fe5f293 100644
+--- a/rust-modules/src/app/boot.rs
++++ b/rust-modules/src/app/boot.rs
+@@ -1477,6 +1477,7 @@ pub(crate) unsafe fn construct(
+                 nobudget,
+             },
+         },
++        splendid: Default::default(),
+     };
+     // dev: /tmp/nativejelly-nobudget — put the ONE frame budget (the tree's, spec §2.2) into its
+     // pre-phase-11 shape for the A/B's control leg. The tree exists now, which is why this is
+diff --git a/rust-modules/src/app/mod.rs b/rust-modules/src/app/mod.rs
+index d1b3235..eb34dc3 100644
+--- a/rust-modules/src/app/mod.rs
++++ b/rust-modules/src/app/mod.rs
+@@ -127,6 +127,7 @@ pub(crate) mod bridge;
+ pub(crate) mod chrome;
+ pub(crate) mod content;
+ pub(crate) mod run;
++pub(crate) mod splendid;
+ use self::boot::*;
+ use self::events::*;
+ use self::lifecycle::*;
+@@ -318,6 +319,8 @@ pub(crate) struct App {
+     /// Every dev-trigger arm's own state — oscillator phases, retry latches, boot-time flags
+     /// (formerly `DevFlags`) — gathered on ONE struct (spec: `dev/scenarios.rs`'s module doc).
+     pub(crate) scenarios: crate::dev::scenarios::Scenarios,
++    /// Splendid: the title the launcher asked for, and handing the screen back (`app::splendid`).
++    pub(crate) splendid: splendid::DeepLink,
+     /// The Input machine: owner of the press (restructure spec §2.2); the ladders borrow it.
+     pub(crate) input: crate::ui::input::Input,
+     /// `text::take_measure_fault` has been reported once (the report is once per process).
+diff --git a/rust-modules/src/app/playback.rs b/rust-modules/src/app/playback.rs
+index 57c81c0..f281633 100644
+--- a/rust-modules/src/app/playback.rs
++++ b/rust-modules/src/app/playback.rs
+@@ -735,6 +735,30 @@ pub(crate) fn finish_playback(
+     false
+ }
+ 
++/// Splendid: a segment the user chose to skip without asking (in Splendid's Settings › System ›
++/// Playback, passed in the launch parameters) is skipped as soon as the playhead is inside it —
++/// the Skip button's own action ([`activate_ctrl_row`]), without the button. The segment is
++/// retired first, as for a press, so it cannot fire twice. Returns true when the route flipped.
++pub(crate) fn auto_skip(
++    ps: &mut crate::route::PlaybackSession,
++    pa: &mut crate::player::adapter::PlayerAdapter,
++    refresh_hubs_at: &mut u32,
++    pages: &mut crate::ui::dispatch::Dispatcher<super::bridge::AppHost>,
++    bridge: &mut super::bridge::Bridge,
++) -> bool {
++    let head = crate::metadata::Playhead {
++        playing: crate::player::is_playing(ps),
++        pos_ns: crate::player::playpos_ns(),
++        dur_ns: crate::player::duration_ns(),
++    };
++    let Some(m) = bridge.metadata_view().auto_marker(head) else {
++        return false;
++    };
++    log(&format!("marker auto-skip: {:?} at {}s", m.kind, m.start_ms / 1000));
++    let slot = crate::appkit::player_hud::ControlSlot::Skip(crate::appkit::skip_pill::prompt_for(m));
++    activate_ctrl_row(ps, pa, slot, refresh_hubs_at, 0, pages, bridge)
++}
++
+ /// Activate whatever occupies the control row. ONE dispatch for both the OK key and the
+ /// pointer — they used to hold byte-identical copies of this `match`, and had already
+ /// drifted (the key path cleared the held key, the pointer path did not). Returns true when
+diff --git a/rust-modules/src/app/run.rs b/rust-modules/src/app/run.rs
+index 72d02a8..21a5d59 100644
+--- a/rust-modules/src/app/run.rs
++++ b/rust-modules/src/app/run.rs
+@@ -173,6 +173,10 @@ pub(crate) unsafe fn run(app: &mut App) {
+                 unsafe { crate::dev::scenarios::each_frame(app, fr) }
+             }
+         });
++        // Splendid: open the launcher's title, and give the screen back when it is over.
++        if app.boot_initial.is_none() {
++            super::splendid::each_frame(app, fr);
++        }
+         if !scenarios_ok {
+             // This iteration presents nothing, so its spans belong to no FRAMEDROP line.
+             let _ = nj_base::diag::spans::take();
+@@ -1590,6 +1594,16 @@ pub(crate) unsafe fn playback_tick(app: &mut App, fr: &mut Frame) {
+         // against the mounted `PlayerScreen`'s own `scrub` from the loop. They are that screen's
+         // `Tick` now — `step_scrub_hold` and `step_tap_commit`, formula for formula — which is
+         // what makes the field have one owner. Phase 12, PX-PLAYER.)
++        // Splendid: segments the user wants skipped without asking go before any offer is made.
++        if matches!(app.route(), AppArg::Player) {
++            crate::app::playback::auto_skip(
++                &mut app.player.session,
++                &mut app.adapters.player,
++                &mut app.refresh_hubs_at,
++                &mut app.pages,
++                &mut app.bridge,
++            );
++        }
+         // Focus follows the control row's OCCUPANT, on both edges. Driven by slot identity
+         // rather than a "was something shown" bool, because the two edges have different jobs
+         // and the previous bool implemented neither of the ones its comment promised.
+@@ -3374,6 +3388,7 @@ mod lifecycle_regression_tests {
+                     nobudget: Default::default(),
+                 },
+             },
++            splendid: Default::default(),
+             input: crate::ui::input::Input::new(),
+             measure_fault_logged: Default::default(),
+             rec: super::super::recorder::Recplay::Off,
+diff --git a/rust-modules/src/app/splendid.rs b/rust-modules/src/app/splendid.rs
+new file mode 100644
+index 0000000..c980ae4
+--- /dev/null
++++ b/rust-modules/src/app/splendid.rs
+@@ -0,0 +1,114 @@
++//! Splendid: open the title the Splendid launcher asked for, and hand the screen back when it is
++//! over.
++//!
++//! Splendid starts this player with launch parameters (`nj_platform::tv::launch`): the Jellyfin
++//! server and user, the item and where to start. Once boot has seated a session, the item is played
++//! with that session when one is registered for the same server (its origin, exactly) and user.
++//! There is no fallback to another server: Jellyfin ids are only meaningful on their own server,
++//! so without a matching session the player simply opens as usual (sign in once, and the next
++//! launch from Splendid plays straight away). When the player leaves the item, the screen goes
++//! back to `returnTo` (Splendid) and this app quits, as Splendid's own web player does.
++//!
++//! The token Splendid sends is not used: sessions stay this app's own, in its own key store.
++use super::*;
++use super::run::Frame;
++
++/// The deep link's progress, on `App`.
++#[derive(Default)]
++pub(crate) struct DeepLink {
++    /// The request has been made (or found impossible): never twice per launch.
++    tried: bool,
++    /// Waiting for the item's detail: (server, rk, give-up time).
++    waiting: Option<(crate::catalog::ServerId, String, u32)>,
++    /// The item is playing; leaving the player now ends the visit.
++    playing: bool,
++}
++
++/// The registered server Splendid's item belongs to: same origin (scheme, host, port) and, when
++/// Splendid named one, the same user.
++fn matching_server(item: &nj_platform::tv::launch::Item) -> Option<crate::catalog::ServerId> {
++    let wanted = crate::catalog::Origin::parse(&item.server)?;
++    (0..crate::catalog::MAX_SERVERS as u16).map(crate::catalog::ServerId::from_raw).find(|sid| {
++        crate::catalog::client_for(*sid).is_some_and(|c| {
++            *c.origin() == wanted
++                && (item.user_id.is_empty()
++                    || crate::jf::seat::get(c.origin()).is_some_and(|s| {
++                        crate::jf::ids::normalize(&s.user_id) == crate::jf::ids::normalize(&item.user_id)
++                    }))
++        })
++    })
++}
++
++/// Once per frame, from the loop (beside the dev scenarios).
++pub(crate) fn each_frame(app: &mut App, fr: &mut Frame) {
++    let launch = nj_platform::tv::launch::launch();
++    let Some(item) = launch.item.as_ref() else { return };
++    if app.splendid.playing {
++        if !matches!(app.route(), AppArg::Player) {
++            app.splendid.playing = false;
++            log("splendid: playback over, back to Splendid");
++            if let Some(id) = launch.return_to.as_deref() {
++                nj_platform::tv::home::launch_app(id);
++            }
++            app.running = false;
++        }
++        return;
++    }
++    if !app.splendid.tried
++        && !matches!(app.route(), AppArg::Player | AppArg::Login | AppArg::Profiles)
++        && fr.now.wrapping_sub(app.t0) > 300
++    {
++        app.splendid.tried = true;
++        let Some(sid) = matching_server(item) else {
++            log("splendid: no session for the server Splendid named; opening as usual");
++            return;
++        };
++        let rk = crate::jf::ids::intern(&item.item_id).to_string();
++        if rk == "0" {
++            return;
++        }
++        app.bridge.metadata_mut().run(crate::stores::metadata::MetadataCmd::RequestDetail { sid, rk: rk.clone() });
++        log(&format!("splendid: open rk={rk} server={}", sid.raw()));
++        app.splendid.waiting = Some((sid, rk, fr.now.wrapping_add(15_000)));
++    }
++    play_when_ready(app, fr, item.position_ms);
++}
++
++/// The landing half: play the item once its detail is published (or give up after 15 s).
++fn play_when_ready(app: &mut App, fr: &mut Frame, position_ms: i64) {
++    use crate::screens::player::input::HUD_LINGER_MS;
++    let Some((sid, rk, deadline)) = app.splendid.waiting.clone() else { return };
++    let leaf = app.bridge.metadata_view().current()
++        .filter(|d| crate::catalog::same_item((d.sid, &d.rk), (sid, &rk)))
++        .map(|d| (d.part.clone(), d.vcodec.clone(), d.acodec.clone(), d.title.clone(), d.resume_ms, d.dur_ms));
++    let Some((part, vc, ac, title, resume_ms, dur_ms)) = leaf else {
++        let settled = app.bridge.metadata_view().detail_request_status(sid, &rk) == Some(false);
++        if settled || fr.now.wrapping_sub(deadline) < u32::MAX / 2 {
++            app.splendid.waiting = None;
++            log("splendid: the item did not load; opening as usual");
++        }
++        return;
++    };
++    app.splendid.waiting = None;
++    if part.is_empty() {
++        log("splendid: nothing playable on the item");
++        return;
++    }
++    // Splendid's position wins (it is what its card showed); the server's otherwise.
++    let resume = if position_ms > 0 {
++        crate::metadata::resume_ns(position_ms, dur_ms)
++    } else {
++        crate::metadata::resume_ns(resume_ms, dur_ms)
++    };
++    if crate::route::request_play(&mut app.player.session, app.bridge.metadata_mut(), sid, &rk, &part, &vc, &ac, &title, "", resume) {
++        app.splendid.playing = crate::app::playback::start_playback(&mut app.player.session,
++            &mut app.adapters.player,
++            resume,
++            crate::app::playback::Origin::Here,
++            HUD_LINGER_MS,
++            None,
++            &mut app.pages,
++            &mut app.bridge,
++        );
++    }
++}
+diff --git a/rust-modules/src/appkit/skip_pill.rs b/rust-modules/src/appkit/skip_pill.rs
+index 0a10c7f..e4b415b 100644
+--- a/rust-modules/src/appkit/skip_pill.rs
++++ b/rust-modules/src/appkit/skip_pill.rs
+@@ -46,6 +46,8 @@ impl Prompt {
+         match self.kind {
+             MarkerKind::Intro => nj_platform::i18n::msg::widgets_skip_intro(),
+             MarkerKind::Credits => nj_platform::i18n::msg::widgets_skip_credits(),
++            MarkerKind::Recap => nj_platform::i18n::msg::widgets_skip_recap(),
++            MarkerKind::Preview => nj_platform::i18n::msg::widgets_skip_preview(),
+         }
+     }
+ }
+diff --git a/rust-modules/src/jf/api.rs b/rust-modules/src/jf/api.rs
+index 1116fdd..5115457 100644
+--- a/rust-modules/src/jf/api.rs
++++ b/rust-modules/src/jf/api.rs
+@@ -502,9 +502,31 @@ impl<'a> Jf<'a> {
+         let it: BaseItemDto = self.get(&Q::new(format!("/Items/{guid}")).s("userId", &uid).build())?;
+         let mut m = convert::item(&it, 0);
+         if matches!(it.kind.as_str(), "Movie" | "Episode" | "Video") {
+-            if let Some(segs) = self.get::<QueryResult<MediaSegmentDto>>(&format!("/MediaSegments/{guid}")) {
+-                m.marker = convert::markers(&segs.items, m.duration);
++            // Splendid: Litefin's order — Media Segments, then (for episodes) Intro Skipper's older
++            // endpoints, and chapter names unless the user chose server segments only.
++            let source = nj_platform::tv::launch::launch().skip.source;
++            let mut server = Vec::new();
++            if source != nj_platform::tv::launch::SkipSource::Chapters {
++                if let Some(segs) = self.get::<QueryResult<MediaSegmentDto>>(&format!("/MediaSegments/{guid}")) {
++                    server = segs.items;
++                }
++                if server.is_empty() && it.kind == "Episode" {
++                    if let Some(v) = self.get::<serde_json::Value>(&format!("/Episode/{guid}/Timestamps")) {
++                        server = super::segments::from_timestamps(&v);
++                    }
++                    if !server.iter().any(|s| s.kind == "Intro") {
++                        if let Some(v) = self.get::<serde_json::Value>(&format!("/Episode/{guid}/IntroTimestamps")) {
++                            server.extend(super::segments::from_intro_timestamps(&v));
++                        }
++                    }
++                }
+             }
++            let chapters = if source == nj_platform::tv::launch::SkipSource::Server {
++                Vec::new()
++            } else {
++                super::segments::from_chapters(&it.chapters, it.run_time_ticks.unwrap_or(0))
++            };
++            m.marker = convert::markers(&super::segments::combine(server, chapters, source), m.duration);
+         }
+         if it.kind == "Series" {
+             if let Some(next) = self.items(Q::new("/Shows/NextUp").s("SeriesId", &guid).i("Limit", 1)
+diff --git a/rust-modules/src/jf/convert.rs b/rust-modules/src/jf/convert.rs
+index 53800d8..d22d8dc 100644
+--- a/rust-modules/src/jf/convert.rs
++++ b/rust-modules/src/jf/convert.rs
+@@ -554,6 +554,9 @@ pub fn markers(segs: &[MediaSegmentDto], duration_ms: i64) -> Vec<Marker> {
+             let kind = match s.kind.as_str() {
+                 "Intro" => "intro",
+                 "Outro" => "credits",
++                // Splendid: recaps and previews get their own Skip buttons (Litefin's four types).
++                "Recap" => "recap",
++                "Preview" => "preview",
+                 _ => return None,
+             };
+             let (start, end) = span(s);
+@@ -783,11 +786,14 @@ mod tests {
+         let segs: Vec<MediaSegmentDto> = serde_json::from_str(r#"[
+             {"Type":"Intro","StartTicks":10000000,"EndTicks":900000000},
+             {"Type":"Recap","StartTicks":0,"EndTicks":10000000},
++            {"Type":"Commercial","StartTicks":20000000000,"EndTicks":21000000000},
+             {"Type":"Outro","StartTicks":30000000000,"EndTicks":31000000000}]"#).unwrap();
+         let m = markers(&segs, 3_100_000);
+-        assert_eq!(m.len(), 2);
++        // Splendid: recaps (and previews) are markers too, with their own Skip button.
++        assert_eq!(m.len(), 3, "Commercial is dropped");
+         assert_eq!((m[0].kind.as_str(), m[0].start_time_offset, m[0].end_time_offset), ("intro", 1000, 90_000));
+-        assert_eq!((m[1].kind.as_str(), m[1].is_final), ("credits", 1));
++        assert_eq!((m[1].kind.as_str(), m[1].end_time_offset), ("recap", 1000));
++        assert_eq!((m[2].kind.as_str(), m[2].is_final), ("credits", 1));
+     }
+ 
+     /// intro-skipper's anime shape: the credits, then a next-episode Preview to the end. The
+@@ -801,7 +807,9 @@ mod tests {
+             ))
+             .unwrap()
+         };
+-        let finality = |rest: &str| markers(&segs(rest), DUR_MS).iter().map(|m| m.is_final).collect::<Vec<_>>();
++        let finality = |rest: &str| {
++            markers(&segs(rest), DUR_MS).iter().filter(|m| m.kind == "credits").map(|m| m.is_final).collect::<Vec<_>>()
++        };
+         assert_eq!(finality(r#",{"Type":"Preview","StartTicks":13500000000,"EndTicks":14400000000}"#), [1]);
+         assert_eq!(finality(r#",{"Type":"Preview","StartTicks":13510000000,"EndTicks":14400000000}"#), [1],
+             "a second's gap between the credits and the preview");
+diff --git a/rust-modules/src/jf/mod.rs b/rust-modules/src/jf/mod.rs
+index 0f011d4..1f73da3 100644
+--- a/rust-modules/src/jf/mod.rs
++++ b/rust-modules/src/jf/mod.rs
+@@ -29,6 +29,7 @@ pub mod models;
+ pub(crate) mod person;
+ pub(crate) mod playback;
+ pub mod plaintext;
++pub(crate) mod segments;
+ pub(crate) mod preferences;
+ pub mod seat;
+ pub mod store;
+diff --git a/rust-modules/src/jf/models.rs b/rust-modules/src/jf/models.rs
+index c928720..f96eee4 100644
+--- a/rust-modules/src/jf/models.rs
++++ b/rust-modules/src/jf/models.rs
+@@ -130,6 +130,9 @@ pub struct ChapterInfo {
+     pub name: Option<String>,
+     /// Present only where the library extracts chapter images.
+     pub image_tag: Option<String>,
++    /// Splendid: a marker type some servers set on chapters (`IntroStart`, `Credits`); read by
++    /// `jf::segments::from_chapters`.
++    pub marker_type: Option<String>,
+ }
+ 
+ #[derive(Debug, Default, Clone, Deserialize)]
+diff --git a/rust-modules/src/jf/segments.rs b/rust-modules/src/jf/segments.rs
+new file mode 100644
+index 0000000..6c88e38
+--- /dev/null
++++ b/rust-modules/src/jf/segments.rs
+@@ -0,0 +1,157 @@
++//! Splendid: skippable segments the way Litefin finds them.
++//!
++//! `GET /MediaSegments/{id}` first (Jellyfin 10.10+). When the server has none, Intro Skipper's
++//! older endpoints (`/Episode/{id}/Timestamps`, then `/Episode/{id}/IntroTimestamps`), and —
++//! unless the user chose server segments only — chapter names ("Intro", "Opening", "Credits",
++//! "Recap"…). Within a type, segments that overlap or start within 5 s of each other are merged;
++//! a chapter segment is only added where no server segment overlaps it. Everything comes out as
++//! [`MediaSegmentDto`]s, so `convert::markers` treats every source alike.
++use super::models::{ChapterInfo, MediaSegmentDto};
++use nj_platform::tv::launch::SkipSource;
++
++const TICKS_PER_SECOND: f64 = 10_000_000.0;
++
++fn segment(kind: &str, start_s: f64, end_s: f64) -> Option<MediaSegmentDto> {
++    (start_s.is_finite() && end_s.is_finite() && end_s > start_s && end_s > 0.0).then(|| MediaSegmentDto {
++        kind: kind.to_owned(),
++        start_ticks: (start_s.max(0.0) * TICKS_PER_SECOND) as i64,
++        end_ticks: (end_s * TICKS_PER_SECOND) as i64,
++        ..Default::default()
++    })
++}
++
++/// `GET /Episode/{id}/Timestamps`: seconds per kind (`Introduction`, `Credits`, `Recap`,
++/// `Preview`); a kind counts when its `End` is positive.
++pub(crate) fn from_timestamps(v: &serde_json::Value) -> Vec<MediaSegmentDto> {
++    [("Introduction", "Intro"), ("Credits", "Outro"), ("Recap", "Recap"), ("Preview", "Preview")]
++        .iter()
++        .filter_map(|(key, kind)| {
++            let t = v.get(*key)?;
++            let end = t.get("End")?.as_f64()?;
++            let start = t.get("Start").and_then(|s| s.as_f64()).unwrap_or(0.0);
++            (end > 0.0).then(|| segment(kind, start, end)).flatten()
++        })
++        .collect()
++}
++
++/// `GET /Episode/{id}/IntroTimestamps` (the oldest Intro Skipper): one intro, when `Valid`.
++pub(crate) fn from_intro_timestamps(v: &serde_json::Value) -> Vec<MediaSegmentDto> {
++    if v.get("Valid").and_then(|x| x.as_bool()) != Some(true) {
++        return vec![];
++    }
++    let n = |k: &str| v.get(k).and_then(|x| x.as_f64());
++    segment("Intro", n("IntroStart").unwrap_or(0.0), n("IntroEnd").unwrap_or(0.0)).into_iter().collect()
++}
++
++fn word(name: &str, w: &str) -> bool {
++    name.split(|c: char| !c.is_alphanumeric()).any(|part| part == w)
++}
++
++/// Segments from chapter names: intros shorter than 3 minutes (to the next chapter, or 2 minutes),
++/// credits to the end of the item (or 5 minutes), recaps to the next chapter (or 1 minute).
++pub(crate) fn from_chapters(chapters: &[ChapterInfo], runtime_ticks: i64) -> Vec<MediaSegmentDto> {
++    let mut list: Vec<&ChapterInfo> = chapters.iter().collect();
++    list.sort_by_key(|c| c.start_position_ticks);
++    let runtime = runtime_ticks as f64 / TICKS_PER_SECOND;
++    let mut out = vec![];
++    for (i, c) in list.iter().enumerate() {
++        let start = c.start_position_ticks as f64 / TICKS_PER_SECOND;
++        let next = list.get(i + 1).map(|n| n.start_position_ticks as f64 / TICKS_PER_SECOND);
++        let name = c.name.as_deref().unwrap_or("").to_lowercase();
++        let marker = c.marker_type.as_deref().unwrap_or("");
++        if marker == "IntroStart" || name.contains("intro") || name.contains("opening") || word(&name, "op") {
++            let end = next.unwrap_or(start + 120.0);
++            if end - start < 180.0 {
++                out.extend(segment("Intro", start, end));
++            }
++        } else if marker == "Credits" || name.contains("credit") || name.contains("ending") || word(&name, "ed") {
++            out.extend(segment("Outro", start, if runtime > start { runtime } else { start + 300.0 }));
++        } else if name.contains("recap") {
++            out.extend(segment("Recap", start, next.unwrap_or(start + 60.0)));
++        }
++    }
++    out
++}
++
++/// Within a type, overlapping segments and ones starting within 5 s of each other become one.
++pub(crate) fn merge(mut list: Vec<MediaSegmentDto>) -> Vec<MediaSegmentDto> {
++    list.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.start_ticks.cmp(&b.start_ticks)));
++    let close = (5.0 * TICKS_PER_SECOND) as i64;
++    let mut out: Vec<MediaSegmentDto> = vec![];
++    for s in list {
++        match out.last_mut() {
++            Some(cur) if cur.kind == s.kind && (s.start_ticks <= cur.end_ticks || s.start_ticks - cur.start_ticks <= close) => {
++                cur.end_ticks = cur.end_ticks.max(s.end_ticks);
++            }
++            _ => out.push(s),
++        }
++    }
++    out.sort_by_key(|s| s.start_ticks);
++    out
++}
++
++/// The segments to use, by the user's source choice.
++pub(crate) fn combine(server: Vec<MediaSegmentDto>, chapters: Vec<MediaSegmentDto>, source: SkipSource) -> Vec<MediaSegmentDto> {
++    match source {
++        SkipSource::Server => merge(server),
++        SkipSource::Chapters => merge(chapters),
++        SkipSource::Both => {
++            let base = merge(server);
++            let extra: Vec<_> = merge(chapters)
++                .into_iter()
++                .filter(|c| !base.iter().any(|s| c.start_ticks < s.end_ticks && s.start_ticks < c.end_ticks))
++                .collect();
++            merge(base.into_iter().chain(extra).collect())
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    fn spans(list: &[MediaSegmentDto]) -> Vec<(&str, i64, i64)> {
++        list.iter().map(|s| (s.kind.as_str(), s.start_ticks / 10_000_000, s.end_ticks / 10_000_000)).collect()
++    }
++    fn chapter(name: &str, at_s: i64) -> ChapterInfo {
++        ChapterInfo { start_position_ticks: at_s * 10_000_000, name: Some(name.into()), ..Default::default() }
++    }
++
++    #[test]
++    fn intro_skipper_endpoints() {
++        let t = json!({"Introduction": {"Start": 12.0, "End": 70.0}, "Credits": {"Start": 1290, "End": 1400},
++                       "Recap": {"Start": 0, "End": 0}});
++        assert_eq!(spans(&from_timestamps(&t)), [("Intro", 12, 70), ("Outro", 1290, 1400)]);
++        assert_eq!(spans(&from_intro_timestamps(&json!({"Valid": true, "IntroStart": 3, "IntroEnd": 50}))), [("Intro", 3, 50)]);
++        assert!(from_intro_timestamps(&json!({"Valid": false, "IntroStart": 3, "IntroEnd": 50})).is_empty());
++    }
++
++    #[test]
++    fn chapter_names() {
++        let ch = [
++            chapter("Credits", 1320),
++            chapter("Previously on (Recap)", 0),
++            chapter("Opening", 40),
++            chapter("Chapter 2", 130),
++            chapter("Long intro", 200),
++            chapter("Act 3", 600),
++            chapter("Stop", 700),
++        ];
++        assert_eq!(
++            spans(&from_chapters(&ch, 1400 * 10_000_000)),
++            [("Recap", 0, 40), ("Intro", 40, 130), ("Outro", 1320, 1400)]
++        );
++        assert_eq!(spans(&from_chapters(&[chapter("ED", 10)], 0)), [("Outro", 10, 310)]);
++    }
++
++    #[test]
++    fn sources_and_merging() {
++        let seg = |k: &str, a: f64, b: f64| segment(k, a, b).unwrap();
++        let server = vec![seg("Intro", 30.0, 100.0), seg("Intro", 33.0, 110.0)];
++        let chapters = vec![seg("Intro", 31.0, 90.0), seg("Outro", 1300.0, 1400.0)];
++        assert_eq!(spans(&combine(server.clone(), chapters.clone(), SkipSource::Both)), [("Intro", 30, 110), ("Outro", 1300, 1400)]);
++        assert_eq!(spans(&combine(server.clone(), chapters.clone(), SkipSource::Server)), [("Intro", 30, 110)]);
++        assert_eq!(spans(&combine(server, chapters, SkipSource::Chapters)), [("Intro", 31, 90), ("Outro", 1300, 1400)]);
++    }
++}
+diff --git a/rust-modules/src/metadata.rs b/rust-modules/src/metadata.rs
+index 4ea34ef..ae6c57b 100644
+--- a/rust-modules/src/metadata.rs
++++ b/rust-modules/src/metadata.rs
+@@ -61,10 +61,24 @@ impl<'a> MetadataView<'a> {
+         cached_playing(self.state, sid, rk, part)
+     }
+     pub(crate) fn active_marker(&self, head: Playhead) -> Option<Marker> {
++        self.marker_in_mode(head, nj_platform::tv::launch::SkipMode::Ask)
++    }
++    /// Splendid: the segment under the playhead that the user wants skipped without asking.
++    pub(crate) fn auto_marker(&self, head: Playhead) -> Option<Marker> {
++        self.marker_in_mode(head, nj_platform::tv::launch::SkipMode::Auto)
++    }
++    fn marker_in_mode(&self, head: Playhead, mode: nj_platform::tv::launch::SkipMode) -> Option<Marker> {
+         if !head.playing {
+             return None;
+         }
+-        let m = marker_at(self.playing_markers(), head.pos_ns / 1_000_000)?;
++        let pos_ms = head.pos_ns / 1_000_000;
++        let m = self
++            .playing_markers()
++            .iter()
++            .filter(|m| m.kind.mode() == mode)
++            .copied()
++            .collect::<Vec<_>>();
++        let m = marker_at(&m, pos_ms)?;
+         (!self.state.skipped.contains(&(m.kind, m.start_ms))).then_some(m)
+     }
+     pub(crate) fn synthesized_tail_marker(&self, head: Playhead, has_next: bool) -> Option<Marker> {
+@@ -1184,6 +1198,24 @@ fn convert_chapters(chapters: &[crate::catalog::Chapter]) -> Vec<Chapter> {
+ pub(crate) enum MarkerKind {
+     Intro,
+     Credits,
++    /// Splendid: a "previously on" recap (Litefin's third type).
++    Recap,
++    /// Splendid: scenes from the next episode, usually after the credits.
++    Preview,
++}
++
++impl MarkerKind {
++    /// Splendid: what the user chose for this kind of segment (launch parameters from Splendid;
++    /// JellyRust's own behaviour without them — ask at intros and credits, nothing else).
++    pub(crate) fn mode(self) -> nj_platform::tv::launch::SkipMode {
++        let skip = nj_platform::tv::launch::launch().skip;
++        match self {
++            MarkerKind::Intro => skip.intro,
++            MarkerKind::Credits => skip.outro,
++            MarkerKind::Recap => skip.recap,
++            MarkerKind::Preview => skip.preview,
++        }
++    }
+ }
+ 
+ /// A server-detected intro / credits segment of the playing item (`?includeMarkers=1`). Drives
+@@ -1216,6 +1248,8 @@ fn convert_markers(markers: &[crate::catalog::Marker], duration_ms: i64) -> Vec<
+             let kind = match m.kind.as_str() {
+                 "intro" => MarkerKind::Intro,
+                 "credits" => MarkerKind::Credits,
++                "recap" => MarkerKind::Recap,
++                "preview" => MarkerKind::Preview,
+                 _ => return None,
+             };
+             (m.end_time_offset > m.start_time_offset && m.start_time_offset >= 0).then_some(
+diff --git a/rust-modules/src/port.rs b/rust-modules/src/port.rs
+index 3dc76a9..af6c095 100644
+--- a/rust-modules/src/port.rs
++++ b/rust-modules/src/port.rs
+@@ -41,11 +41,26 @@ static PORT: nj_platform::tv::Port = nj_platform::tv::Port {
+     sink: SINK,
+ };
+ 
++/// Splendid: the launch parameters (`argv[1]`, a JSON object; null when there were none). Called by
++/// `src/main.c` before [`nj_run`]. See `nj_platform::tv::launch`.
++#[no_mangle]
++pub extern "C" fn nj_set_launch_params(json: *const c_char) {
++    let text = (!json.is_null())
++        // SAFETY: main.c passes argv[1], a NUL-terminated string that outlives this call.
++        .then(|| unsafe { std::ffi::CStr::from_ptr(json) }.to_str().ok())
++        .flatten();
++    nj_platform::tv::launch::set_launch_params(text);
++}
++
+ /// The C shim's entry (`src/main.c`) and the simulator's (`src/bin/sim.rs`): install the port, then
+ /// hand over to `app::run_application`.
+ #[no_mangle]
+ pub extern "C" fn nj_run(pms_host: *const c_char, pms_port: c_int) -> c_int {
+     let _ = nj_platform::tv::install(&PORT);
++    // Splendid: the brand colour follows the launcher's accent from the first frame.
++    if let Some(a) = nj_platform::tv::launch::launch().accent {
++        nj_gfx::gfx::palette::set(a.a, a.b, a.ink);
++    }
+     #[cfg(target_os = "linux")]
+     let _ = nj_platform::storage::client::install_activator(nj_platform::webos::activate_storage_helper);
+     crate::app::run_application(pms_host, pms_port)
+diff --git a/src/main.c b/src/main.c
+index 207c548..7371895 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -26,6 +26,7 @@ FILE *elogf = NULL;   /* shared event/diagnostic log (extern in app.h); used by
+  * ONLY writer is the signal handler, and stdio is not usable there. See `src/crashtrace.c`. */
+ 
+ extern int nj_run(const char *pms_host, int pms_port);  /* Rust app core (no creds — session or /tmp/nativejelly-token) */
++extern void nj_set_launch_params(const char *json);   /* Splendid: argv[1], the launch parameters (JSON) */
+ extern void nj_crash_write_image_marker(int fd); /* identify this binary in the append-only log */
+ 
+ /* Where this INSTALL's runtime files live — `/tmp/nativejelly-events.log` for the app users get,
+@@ -104,7 +105,7 @@ static int open_fd_0600(const char *path, int flags) {
+     return fd;
+ }
+ 
+-int main(void) {
++int main(int argc, char **argv) {
+     elogf = open_event_log();
+     /* The crash handler's own descriptors, both opened BEFORE `install_crash_tracer` arms the
+      * handler — so a signal can never reach code that has to open something first, which is the
+@@ -133,5 +134,7 @@ int main(void) {
+     nj_crash_install(event_fd, crash_fd);
+     /* request BACK key delivery from the webOS access policy (before SDL init) */
+     setenv("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true", 1);
++    /* Splendid: webOS passes a native app its launch parameters as argv[1] (a JSON object). */
++    nj_set_launch_params(argc > 1 ? argv[1] : NULL);
+     return nj_run(PMS_HOST, PMS_PORT);
+ }

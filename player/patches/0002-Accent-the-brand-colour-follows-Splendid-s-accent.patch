@@ -1,0 +1,328 @@
+From dcae30634281345f0cc52324d0613c84edd8fa52 Mon Sep 17 00:00:00 2001
+From: IfSugar <IfSugar@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 00:28:37 +0200
+Subject: [PATCH 2/3] Accent: the brand colour follows Splendid's accent
+
+The five violet primitives every brand role is built from are swapped for
+the launcher's accent where colours reach the GPU (the vec4 colour uniforms
+in gfx and text), alpha kept, so no theme constant had to change. Shades are
+derived with Litefin's rules; a gradient accent's second colour takes the
+hover shade's place, so progress runs from one accent colour to the other.
+---
+ rust-modules/gfx/src/gfx.rs         |  31 ++++-
+ rust-modules/gfx/src/gfx/palette.rs | 202 ++++++++++++++++++++++++++++
+ rust-modules/gfx/src/text.rs        |  29 +++-
+ 3 files changed, 258 insertions(+), 4 deletions(-)
+ create mode 100644 rust-modules/gfx/src/gfx/palette.rs
+
+diff --git a/rust-modules/gfx/src/gfx.rs b/rust-modules/gfx/src/gfx.rs
+index 36dc17e..60538a7 100644
+--- a/rust-modules/gfx/src/gfx.rs
++++ b/rust-modules/gfx/src/gfx.rs
+@@ -17,6 +17,7 @@ pub mod backdrop;
+ mod geom;
+ /// Draw-phase instrumentation (`phase`, the GPU timer / HWCNT / CPU profilers) and the LOAD DIAL's
+ /// published state.
++pub mod palette;
+ pub mod profile;
+ /// The design tokens the renderer draws with: the app ground and scrim ink, the card shading
+ /// constants its image shader mirrors, and the type-size ladder.
+@@ -223,11 +224,13 @@ extern "C" {
+     fn glGetProgramiv(program: c_uint, pname: c_uint, params: *mut c_int);
+     fn glUseProgram(program: c_uint);
+     fn glGetUniformLocation(program: c_uint, name: *const c_char) -> c_int;
+-    fn glUniform4f(loc: c_int, x: f32, y: f32, z: f32, w: f32);
++    #[link_name = "glUniform4f"]
++    fn raw_glUniform4f(loc: c_int, x: f32, y: f32, z: f32, w: f32);
+     fn glUniform2f(loc: c_int, x: f32, y: f32);
+     fn glUniform3f(loc: c_int, x: f32, y: f32, z: f32);
+     fn glUniform1f(loc: c_int, x: f32);
+-    fn glUniform4fv(loc: c_int, count: c_int, value: *const f32);
++    #[link_name = "glUniform4fv"]
++    fn raw_glUniform4fv(loc: c_int, count: c_int, value: *const f32);
+     fn glUniform1i(loc: c_int, x: c_int);
+     fn glGenBuffers(n: c_int, buffers: *mut c_uint);
+     fn glBindBuffer(target: c_uint, buffer: c_uint);
+@@ -309,6 +312,30 @@ extern "C" {
+     fn glViewport(x: c_int, y: c_int, w: c_int, h: c_int);
+ }
+ 
++/// Splendid: every colour uniform goes through [`palette::map`], so the brand colour follows the
++/// launcher's accent (see `palette`). Only one-element uploads are colours; arrays pass as they are.
++#[inline]
++#[allow(non_snake_case)] // keeps every call site reading as the GL call it is
++unsafe fn glUniform4f(loc: c_int, x: f32, y: f32, z: f32, w: f32) {
++    let [x, y, z, w] = palette::map([x, y, z, w]);
++    // SAFETY: the caller's contract is glUniform4f's own.
++    unsafe { raw_glUniform4f(loc, x, y, z, w) }
++}
++
++/// See [`glUniform4f`].
++#[inline]
++#[allow(non_snake_case)]
++unsafe fn glUniform4fv(loc: c_int, count: c_int, value: *const f32) {
++    if count == 1 && !value.is_null() {
++        // SAFETY: a one-element vec4 upload reads exactly four floats from `value`.
++        let c = palette::map(unsafe { [*value, *value.add(1), *value.add(2), *value.add(3)] });
++        // SAFETY: `c` is four floats, as the call requires.
++        return unsafe { raw_glUniform4fv(loc, 1, c.as_ptr()) };
++    }
++    // SAFETY: the caller's contract is glUniform4fv's own.
++    unsafe { raw_glUniform4fv(loc, count, value) }
++}
++
+ const GL_RGBA: c_uint = 0x1908;
+ const GL_UNSIGNED_BYTE: c_uint = 0x1401;
+ const GL_UNPACK_ALIGNMENT: c_uint = 0x0CF5;
+diff --git a/rust-modules/gfx/src/gfx/palette.rs b/rust-modules/gfx/src/gfx/palette.rs
+new file mode 100644
+index 0000000..cfcef71
+--- /dev/null
++++ b/rust-modules/gfx/src/gfx/palette.rs
+@@ -0,0 +1,202 @@
++//! Splendid: the brand colour follows the accent chosen in the Splendid launcher.
++//!
++//! `ui::theme` keeps its brand family as five compile-time violet primitives, and every brand role
++//! (fills, focus rings, tints, panels, progress) is one of them, at most with a different alpha.
++//! Rather than turn several hundred `const`s into runtime values, the accent is applied at the one
++//! place colours reach the GPU: the colour uniforms. A colour whose RGB is exactly one of the five
++//! primitives (bit-for-bit, as `rgb8` computes them) is replaced by its accent counterpart, alpha
++//! kept. Nothing else can match: no other token shares those exact float triples.
++//!
++//! Derivation (Litefin's `ThemeUtils` rules): hover = lightness +10, active = lightness −10, dark
++//! panel = same hue at lightness 10, ink on accent = dark or light by luminance. A two-colour
++//! (gradient) accent uses its second colour where JellyRust used the hover shade, so the progress
++//! gradient runs from one accent colour to the other, as in the launcher.
++use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
++
++/// `VIOLET_200`, `VIOLET_400`, `VIOLET_500`, `VIOLET_600`, `VIOLET_950` in `ui::theme`.
++pub const PRIMITIVES: [u32; 5] = [0xd4d5f7, 0x9597e7, 0x6b6ede, 0x4145d5, 0x111222];
++const INK: usize = 0;
++const HOVER: usize = 1;
++const ACCENT: usize = 2;
++const ACTIVE: usize = 3;
++const DARK: usize = 4;
++
++static ON: AtomicBool = AtomicBool::new(false);
++static TARGETS: [AtomicU32; 5] = [
++    AtomicU32::new(0),
++    AtomicU32::new(0),
++    AtomicU32::new(0),
++    AtomicU32::new(0),
++    AtomicU32::new(0),
++];
++
++/// `#rrggbb` or `rrggbb`.
++pub fn parse_hex(text: &str) -> Option<u32> {
++    let hex = text.trim().trim_start_matches('#');
++    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
++        .then(|| u32::from_str_radix(hex, 16).ok())
++        .flatten()
++}
++
++fn rgb(c: u32) -> [f32; 3] {
++    [
++        ((c >> 16) & 0xff) as f32 / 255.0,
++        ((c >> 8) & 0xff) as f32 / 255.0,
++        (c & 0xff) as f32 / 255.0,
++    ]
++}
++
++fn pack(c: [f32; 3]) -> u32 {
++    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
++    (b(c[0]) << 16) | (b(c[1]) << 8) | b(c[2])
++}
++
++/// RGB (0-1) to HSL (h 0-360, s and l 0-100).
++fn to_hsl(c: [f32; 3]) -> [f32; 3] {
++    let (max, min) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
++    let l = (max + min) / 2.0;
++    if max == min {
++        return [0.0, 0.0, l * 100.0];
++    }
++    let d = max - min;
++    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
++    let h = if max == c[0] {
++        (c[1] - c[2]) / d + if c[1] < c[2] { 6.0 } else { 0.0 }
++    } else if max == c[1] {
++        (c[2] - c[0]) / d + 2.0
++    } else {
++        (c[0] - c[1]) / d + 4.0
++    };
++    [h * 60.0, s * 100.0, l * 100.0]
++}
++
++fn from_hsl([h, s, l]: [f32; 3]) -> [f32; 3] {
++    let (s, l) = (s.clamp(0.0, 100.0) / 100.0, l.clamp(0.0, 100.0) / 100.0);
++    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
++    let h = (h.rem_euclid(360.0)) / 60.0;
++    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
++    let (r, g, b) = match h as u32 {
++        0 => (c, x, 0.0),
++        1 => (x, c, 0.0),
++        2 => (0.0, c, x),
++        3 => (0.0, x, c),
++        4 => (x, 0.0, c),
++        _ => (c, 0.0, x),
++    };
++    let m = l - c / 2.0;
++    [r + m, g + m, b + m]
++}
++
++fn luminance(c: [f32; 3]) -> f32 {
++    let lin = |v: f32| {
++        if v <= 0.03928 {
++            v / 12.92
++        } else {
++            ((v + 0.055) / 1.055).powf(2.4)
++        }
++    };
++    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
++}
++
++/// The five replacements, in `PRIMITIVES` order, for an accent (and its second colour, if it is a
++/// gradient) and, optionally, the launcher's ink on that accent.
++pub fn derive(accent: u32, second: Option<u32>, ink: Option<u32>) -> [u32; 5] {
++    let [h, s, l] = to_hsl(rgb(accent));
++    let hover = match second {
++        Some(b) => b,
++        None => pack(from_hsl([h, s, (l + 10.0).min(100.0)])),
++    };
++    let active = pack(from_hsl([h, s, (l - 10.0).max(0.0)]));
++    let dark = pack(from_hsl([h, (s * 0.5).clamp(15.0, 40.0), 10.0]));
++    let ink = ink.unwrap_or_else(|| {
++        if luminance(rgb(accent)) > 0.4 {
++            pack(from_hsl([h, (s * 1.4).min(90.0), 12.0]))
++        } else {
++            pack(from_hsl([h, (s * 1.1).min(80.0), 90.0]))
++        }
++    });
++    let mut out = [0; 5];
++    out[INK] = ink;
++    out[HOVER] = hover;
++    out[ACCENT] = accent;
++    out[ACTIVE] = active;
++    out[DARK] = dark;
++    out
++}
++
++/// Use this accent from now on (Splendid's launch parameters).
++pub fn set(accent: u32, second: Option<u32>, ink: Option<u32>) {
++    for (slot, value) in TARGETS.iter().zip(derive(accent, second, ink)) {
++        slot.store(value, Ordering::Relaxed);
++    }
++    ON.store(true, Ordering::Release);
++}
++
++/// Back to JellyRust's own violet.
++pub fn clear() {
++    ON.store(false, Ordering::Release);
++}
++
++/// The colour to upload for `c`: the accent's when `c` is a brand primitive, else `c`.
++#[inline]
++pub fn map(c: [f32; 4]) -> [f32; 4] {
++    if !ON.load(Ordering::Acquire) {
++        return c;
++    }
++    for (i, p) in PRIMITIVES.iter().enumerate() {
++        let [r, g, b] = rgb(*p);
++        if c[0] == r && c[1] == g && c[2] == b {
++            let [r, g, b] = rgb(TARGETS[i].load(Ordering::Relaxed));
++            return [r, g, b, c[3]];
++        }
++    }
++    c
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::gfx::tokens::{rgb8, with_a};
++
++    #[test]
++    fn upstream_violet_derives_its_own_ladder() {
++        // Litefin's rules reproduce JellyRust's hand-picked shades within a step or two.
++        let d = derive(0x6b6ede, None, None);
++        let close = |a: u32, b: u32| {
++            let (a, b) = (rgb(a), rgb(b));
++            (0..3).all(|i| (a[i] - b[i]).abs() < 0.03)
++        };
++        assert!(close(d[HOVER], 0x9597e7), "{:06x}", d[HOVER]);
++        assert!(close(d[ACTIVE], 0x4145d5), "{:06x}", d[ACTIVE]);
++        assert!(close(d[DARK], 0x111222), "{:06x}", d[DARK]);
++        assert!(close(d[INK], 0xd4d5f7), "{:06x}", d[INK]);
++    }
++
++    #[test]
++    fn brand_colours_follow_the_accent_and_nothing_else_moves() {
++        // `rgb8` is how ui::theme spells the primitives: the match is exact.
++        let violet = rgb8(0x6b, 0x6e, 0xde);
++        let tint = with_a(violet, 0.2);
++        let white = rgb8(0xff, 0xff, 0xff);
++        clear();
++        assert_eq!(map(tint), tint);
++        set(0xa978ff, Some(0x3fa2ff), Some(0x121519));
++        assert_eq!(map(tint), with_a(rgb8(0xa9, 0x78, 0xff), 0.2));
++        assert_eq!(map(rgb8(0x95, 0x97, 0xe7)), rgb8(0x3f, 0xa2, 0xff), "gradient end");
++        assert_eq!(map(rgb8(0xd4, 0xd5, 0xf7)), rgb8(0x12, 0x15, 0x19), "launcher ink");
++        assert_eq!(map(white), white);
++        assert_eq!(map([0.42, 0.43, 0.87, 1.0]), [0.42, 0.43, 0.87, 1.0]);
++        clear();
++        assert_eq!(map(tint), tint);
++    }
++
++    #[test]
++    fn hex_and_light_accents() {
++        assert_eq!(parse_hex("#A978FF"), Some(0xa978ff));
++        assert_eq!(parse_hex("3fa2ff"), Some(0x3fa2ff));
++        assert_eq!(parse_hex("#fff"), None);
++        // A light accent gets dark ink.
++        let d = derive(0xffe94a, None, None);
++        assert!(luminance(rgb(d[INK])) < 0.05);
++    }
++}
+diff --git a/rust-modules/gfx/src/text.rs b/rust-modules/gfx/src/text.rs
+index 22e2f9f..38f91d7 100644
+--- a/rust-modules/gfx/src/text.rs
++++ b/rust-modules/gfx/src/text.rs
+@@ -191,12 +191,37 @@ extern "C" {
+     fn glBindTexture(target: c_uint, texture: c_uint);
+     fn glDeleteTextures(n: c_int, textures: *const c_uint);
+     fn glUniform2f(loc: c_int, x: f32, y: f32);
+-    fn glUniform4fv(loc: c_int, count: c_int, value: *const f32);
++    #[link_name = "glUniform4fv"]
++    fn raw_glUniform4fv(loc: c_int, count: c_int, value: *const f32);
+     fn glUniform1i(loc: c_int, x: c_int);
+-    fn glUniform4f(loc: c_int, x: f32, y: f32, z: f32, w: f32);
++    #[link_name = "glUniform4f"]
++    fn raw_glUniform4f(loc: c_int, x: f32, y: f32, z: f32, w: f32);
+     fn glDrawArrays(mode: c_uint, first: c_int, count: c_int);
+ }
+ 
++/// Splendid: text colours follow the launcher's accent too (see `gfx::palette`).
++#[inline]
++#[allow(non_snake_case)] // keeps every call site reading as the GL call it is
++unsafe fn glUniform4f(loc: c_int, x: f32, y: f32, z: f32, w: f32) {
++    let [x, y, z, w] = crate::gfx::palette::map([x, y, z, w]);
++    // SAFETY: the caller's contract is glUniform4f's own.
++    unsafe { raw_glUniform4f(loc, x, y, z, w) }
++}
++
++/// See [`glUniform4f`].
++#[inline]
++#[allow(non_snake_case)]
++unsafe fn glUniform4fv(loc: c_int, count: c_int, value: *const f32) {
++    if count == 1 && !value.is_null() {
++        // SAFETY: a one-element vec4 upload reads exactly four floats from `value`.
++        let c = crate::gfx::palette::map(unsafe { [*value, *value.add(1), *value.add(2), *value.add(3)] });
++        // SAFETY: `c` is four floats, as the call requires.
++        return unsafe { raw_glUniform4fv(loc, 1, c.as_ptr()) };
++    }
++    // SAFETY: the caller's contract is glUniform4fv's own.
++    unsafe { raw_glUniform4fv(loc, count, value) }
++}
++
+ static mut TPROG: c_uint = 0;
+ static mut TL_RECT: c_int = 0;
+ static mut TL_SCREEN: c_int = 0;
