@@ -45,11 +45,15 @@ jobs:
       - name: Install host libraries
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libsdl2-dev libsdl2-ttf-dev pkg-config
+          sudo apt-get install -y -q --no-install-recommends libsdl2-dev libsdl2-ttf-dev libwayland-dev pkg-config
       - name: Host tests for Splendid's changes
         working-directory: player/work/jellyrust/rust-modules
         env:
           CARGO_INCREMENTAL: '0'
+          # Upstream runs its host tests on x86_64. On arm64 Linux the app library's test binary
+          # also references libwayland-client directly (the surface call in system.rs), which only
+          # reaches the link through SDL2, so name it after --no-as-needed.
+          RUSTFLAGS: -C link-arg=-Wl,--no-as-needed -C link-arg=-lwayland-client
         # The host test binaries link nanosvg's svg.o after -lc. On arm64 Linux, Ubuntu's default
         # stack protector makes that object need __stack_chk_guard from ld.so, which --as-needed has
         # already dropped by then; build it without the protector (host tests only, not the .ipk).
