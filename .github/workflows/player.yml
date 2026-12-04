@@ -88,21 +88,33 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp pkg/uk.scoty.splendid.player_*_arm.ipk "$GITHUB_WORKSPACE/dist/"
       # Upstream's own tooling builds the complete corresponding source (the tree, the locked
-      # crates, the FFmpeg it built) and proves it rebuilds; FFmpeg's tarball and build script go
-      # beside it as JellyRust's releases do (LGPL).
+      # crates, the FFmpeg it built); on a release tag it also proves the bundle rebuilds offline.
+      # FFmpeg's tarball and build script go beside it as JellyRust's releases do (LGPL).
       - name: Corresponding source (GPL-3.0-or-later, LGPL for FFmpeg)
         working-directory: player/work/jellyrust
         env:
           VERSION: ${{ steps.package.outputs.version }}
+          # The NDK the .ipk was built with: the scripts record its compiler hash and rebuild with
+          # it, and refuse to run without it.
+          WEBOS_SDK: ${{ github.workspace }}/.webos-ndk/arm-webos-linux-gnueabi_sdk-buildroot
+          FLAVOR: stable
+          RELEASE: '1'
         run: |
           set -euo pipefail
           private_values="$RUNNER_TEMP/gpl-private-values.json"
           echo '[]' > "$private_values"
+          chmod 600 "$private_values"
+          source="$GITHUB_WORKSPACE/dist/splendid-player-source-$VERSION.tar.gz"
           cargo +"$RUST_NIGHTLY" fetch --locked --manifest-path rust-modules/Cargo.toml
           python3 ci/prepare-source-release.py --inputs "$RUNNER_TEMP/gpl-source-inputs" \
-            --output "$GITHUB_WORKSPACE/dist/splendid-player-source-$VERSION.tar.gz" \
-            --rust-toolchain "$RUST_NIGHTLY" --binary "$(ls pkg/uk.scoty.splendid.player_*_arm.ipk)" \
-            --private-values "$private_values"
+            --output "$source" --rust-toolchain "$RUST_NIGHTLY" \
+            --binary "$(ls pkg/uk.scoty.splendid.player_*_arm.ipk)" --private-values "$private_values"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            snapshot=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_snapshot_sha256"])' "$source.release.json")
+            python3 ci/verify-source-rebuild.py "$source" --expect-snapshot "$snapshot" \
+              --rust-toolchain "$RUST_NIGHTLY" --work "$RUNNER_TEMP/gpl-source-rebuild" \
+              --private-values "$private_values"
+          fi
           cp vendor/ffmpeg-build/ffmpeg-*.tar.xz ci/build-ffmpeg.sh "$GITHUB_WORKSPACE/dist/"
           cd "$GITHUB_WORKSPACE"
           tar -czf dist/splendid-player-patches.tar.gz player/upstream.env player/patches \
