@@ -11,7 +11,7 @@ mod store;
 
 use axum::{
     Json, Router,
-    body::{Body, Bytes},
+    body::Body,
     extract::{
         ConnectInfo, DefaultBodyLimit, Path, Query, Request, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -40,6 +40,8 @@ struct App {
     hub: Hub,
     admin: String,
     hosts: Vec<String>,
+    /// The public half of the key requests are signed with; TVs pin it at pairing.
+    server_key: String,
 }
 
 type Shared = Arc<App>;
@@ -188,7 +190,7 @@ async fn devices(State(app): State<Shared>, headers: HeaderMap) -> Response {
             state
         })
         .collect();
-    Json(json!({"devices": list})).into_response()
+    Json(json!({"devices": list, "serverKey": app.server_key})).into_response()
 }
 
 #[derive(Deserialize)]
@@ -213,6 +215,7 @@ async fn add_device(
             "id": device.id,
             "name": device.name,
             "token": token,
+            "key": app.server_key,
             "url": app.config.public_urls.first(),
         }))
         .into_response(),
@@ -337,28 +340,76 @@ async fn upload(
     State(app): State<Shared>,
     headers: HeaderMap,
     Query(q): Query<UploadQuery>,
-    body: Bytes,
+    body: Body,
 ) -> Response {
+    // The token is checked before a single byte of the body is read.
     if let Err(r) = admin(&app, &headers).await {
         return r;
     }
     let Some(path) = app.store.build_path(&q.name) else {
         return error(StatusCode::BAD_REQUEST, "Use a plain .ipk file name");
     };
-    // An ipk is an ar archive: refuse anything else early.
-    if !body.starts_with(b"!<arch>\n") {
-        return error(StatusCode::BAD_REQUEST, "Not an .ipk package");
+    match receive_build(body, &path).await {
+        Ok((size, sha256)) => Json(json!({
+            "name": q.name,
+            "path": format!("/api/builds/{}", q.name),
+            "size": size,
+            "sha256": sha256,
+        }))
+        .into_response(),
+        Err((status, message)) => error(status, &message),
     }
-    if let Err(e) = store::write_private(&path, &body) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
+}
+
+/// Streams an upload to a private temporary file beside `path` (never more than `MAX_BUILD`
+/// bytes, never all in memory), hashing as it goes; renamed into place only when complete.
+async fn receive_build(
+    body: Body,
+    path: &std::path::Path,
+) -> Result<(usize, String), (StatusCode, String)> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+    let internal = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let tmp = path.with_extension(format!("upload-{}", store::random_token(6)));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    let mut file = options.open(&tmp).await.map_err(internal)?;
+    let mut stream = body.into_data_stream();
+    let mut hash = Sha256::new();
+    let mut size = 0usize;
+    let mut head = Vec::with_capacity(8);
+    let result = async {
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+            size += chunk.len();
+            if size > MAX_BUILD {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "The build is too large".to_owned(),
+                ));
+            }
+            if head.len() < 8 {
+                head.extend_from_slice(&chunk[..chunk.len().min(8 - head.len())]);
+                // An ipk is an ar archive: refuse anything else early.
+                if !b"!<arch>\n".starts_with(&head) {
+                    return Err((StatusCode::BAD_REQUEST, "Not an .ipk package".to_owned()));
+                }
+            }
+            hash.update(&chunk);
+            file.write_all(&chunk).await.map_err(internal)?;
+        }
+        if head.len() < 8 {
+            return Err((StatusCode::BAD_REQUEST, "Not an .ipk package".to_owned()));
+        }
+        file.sync_all().await.map_err(internal)?;
+        tokio::fs::rename(&tmp, path).await.map_err(internal)?;
+        Ok((size, format!("{:x}", hash.finalize())))
     }
-    Json(json!({
-        "name": q.name,
-        "path": format!("/api/builds/{}", q.name),
-        "size": body.len(),
-        "sha256": store::sha256_hex(&body),
-    }))
-    .into_response()
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    result
 }
 
 async fn builds(State(app): State<Shared>, headers: HeaderMap) -> Response {
@@ -396,17 +447,22 @@ async fn download(
     let Some(path) = app.store.build_path(&name) else {
         return error(StatusCode::BAD_REQUEST, "Invalid build name");
     };
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => (
-            [(
+    let file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(_) => return error(StatusCode::NOT_FOUND, "No such build"),
+    };
+    let size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+    (
+        [
+            (
                 header::CONTENT_TYPE,
-                "application/vnd.debian.binary-package",
-            )],
-            Body::from(bytes),
-        )
-            .into_response(),
-        Err(_) => error(StatusCode::NOT_FOUND, "No such build"),
-    }
+                "application/vnd.debian.binary-package".to_owned(),
+            ),
+            (header::CONTENT_LENGTH, size.to_string()),
+        ],
+        Body::from_stream(tokio_util::io::ReaderStream::new(file)),
+    )
+        .into_response()
 }
 
 async fn agent(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
@@ -415,7 +471,8 @@ async fn agent(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgra
         tokio::time::sleep(Duration::from_secs(1)).await;
         return error(StatusCode::UNAUTHORIZED, "Unknown device token");
     };
-    ws.max_message_size(48 * 1024 * 1024)
+    // A screenshot is the largest frame a TV sends (a few MB of base64).
+    ws.max_message_size(16 * 1024 * 1024)
         .on_upgrade(move |socket| serve_agent(app, device.id, socket))
 }
 
@@ -432,13 +489,19 @@ async fn serve_agent(app: Shared, device: String, socket: WebSocket) {
     };
     if hello.protocol != PROTOCOL {
         eprintln!(
-            "splendid-server: {device} speaks protocol {} (server {PROTOCOL})",
+            "splendid-server: {device} speaks protocol {} (server {PROTOCOL}); update it",
             hello.protocol
         );
         let _ = sink.send(Message::Close(None)).await;
         return;
     }
-    let (generation, mut outgoing) = app.hub.connect(&device);
+    // Requests are signed over the TV's id and this nonce: both must be plain and present.
+    let plain = |s: &str| (8..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic());
+    if !plain(&hello.nonce) || !plain(&hello.device_id) {
+        let _ = sink.send(Message::Close(None)).await;
+        return;
+    }
+    let (generation, mut outgoing) = app.hub.connect(&device, &hello);
     app.hub.on_message(&device, AgentMessage::Hello(hello));
     eprintln!("splendid-server: {device} connected");
     // The writer ends when the hub drops this connection (TV removed, or a newer connection).
@@ -542,6 +605,13 @@ fn router(app: Shared) -> Router {
             "/api/builds/{name}",
             get(download).merge(delete(remove_build)),
         )
+        // At most 64 requests at a time, each finished within 5 minutes (a large build over a slow
+        // link); WebSockets are past this once upgraded.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(300),
+        ))
+        .layer(tower::limit::ConcurrencyLimitLayer::new(64))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }
@@ -597,16 +667,30 @@ async fn main() {
             eprintln!("splendid-server: cannot keep the admin token: {e}");
             std::process::exit(2);
         });
+    let key = store.signing_key().unwrap_or_else(|e| {
+        eprintln!("splendid-server: cannot keep the signing key: {e}");
+        std::process::exit(2);
+    });
+    let server_key = key.public_hex();
     let hosts = config.allowed_hosts();
     let addr = SocketAddr::new(config.listen, config.port);
     println!("Splendid server {} on {addr}", env!("CARGO_PKG_VERSION"));
+    println!("Server key (TVs pin it when paired): {server_key}");
     let urls = if config.public_urls.is_empty() {
         vec![format!("http://localhost:{}", config.port)]
     } else {
         config.public_urls.clone()
     };
-    for url in &urls {
-        println!("Pair a browser: {url}/#/pair?token={admin}");
+    // A token you set yourself is never printed; the generated one is, as the pairing link.
+    if config.token.is_none() {
+        for url in &urls {
+            println!("Pair a browser: {url}/#/pair?token={admin}");
+        }
+    } else {
+        println!(
+            "Pair a browser with the token in SPLENDID_TOKEN: {}/#/pair",
+            urls[0]
+        );
     }
     if config.public_urls.is_empty() {
         println!(
@@ -617,9 +701,10 @@ async fn main() {
     let app = Arc::new(App {
         config,
         store,
-        hub: Hub::default(),
+        hub: Hub::new(key),
         admin,
         hosts,
+        server_key,
     });
     let pinger = app.clone();
     tokio::spawn(async move {

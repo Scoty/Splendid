@@ -29,7 +29,7 @@ others) inside its tree. The launcher does not link to it; it starts it with lau
 | Fonts in `assets/fonts/` (Inter, Manrope, Nunito, Archivo, Fraunces, Unbounded, Noto Sans and the rest of the catalogue) | SIL Open Font License 1.1                       | One `*-OFL.txt` beside each font                                     |
 | Wallpaper photos (Unsplash; Yosemite by David Iliff, CC BY-SA 3.0)                                                       | As listed                                       | [assets.md](assets.md)                                               |
 | App and service logos                                                                                                    | Their owners' marks, shown to identify the apps | [assets.md](assets.md)                                               |
-| Rust crates (186, all permissive: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0)                     | As listed                                       | [licenses/CRATES.md](licenses/CRATES.md) (`node tools/notices.mjs`)  |
+| Rust crates (197, all permissive: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0)                     | As listed                                       | [licenses/CRATES.md](licenses/CRATES.md) (`node tools/notices.mjs`)  |
 
 ## Data and services
 

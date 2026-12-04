@@ -8,7 +8,7 @@
 #   splendidctl resume            leave safe mode, take Home again
 #   splendidctl rollback          restore the last-known-good build
 #   splendidctl logs [N]          last N lines of the supervisor and boot logs
-#   splendidctl remote set URL TOKEN | remote off
+#   splendidctl remote set URL TOKEN|- KEY | remote off   (- reads the token from stdin)
 #   splendidctl uninstall [--purge]
 #
 #   splendidctl emergency         pure-shell restore of LG Home + safe mode; works
@@ -35,7 +35,16 @@ emergency() {
   printf '{"reason":"splendidctl emergency","at":"%s"}\n' "$(date '+%F %T')" >"$S/safe-mode"
   sync
   if [ -f "$RUN/supervisor.pid" ]; then
-    $KILL "$(cat "$RUN/supervisor.pid")" 2>/dev/null
+    pid=$(cat "$RUN/supervisor.pid" 2>/dev/null)
+    # Only a number, and only if that process really is the helper.
+    case "$pid" in
+      '' | *[!0-9]*) ;;
+      *)
+        if tr '\0' ' ' <"$R/proc/$pid/cmdline" 2>/dev/null | grep -q splendid-helper; then
+          $KILL "$pid" 2>/dev/null
+        fi
+        ;;
+    esac
   fi
   # Stop every Splendid launcher process first, so SAM's relaunch finds LG's manifest.
   for proc in "$R"/proc/[0-9]*; do

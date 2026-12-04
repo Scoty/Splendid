@@ -37,15 +37,18 @@ Without Docker: `cargo run --release -p splendid-server` (it then listens on 127
 
 ## Pair a TV
 
-1. On the page, **Add a TV** and name it. The page shows a command with a one-time device token.
+1. On the page, **Add a TV** and name it. The page shows a command with a one-time device token
+   and the server's public key.
 2. Run it on the TV as root (SSH, or the Homebrew Channel's terminal):
 
    ```sh
-   sh /media/developer/apps/usr/palm/applications/uk.scoty.splendid/tv/splendidctl remote set http://192.0.2.10:5299 <token>
+   printf '%s' <token> | sh /media/developer/apps/usr/palm/applications/uk.scoty.splendid/tv/splendidctl \
+     remote set http://192.0.2.10:5299 - <server key>
    ```
 
-   This writes `/var/lib/splendid/agent.json` (mode 0600) and starts the agent under the safety-net
-   supervisor, which keeps it connected and reconnects with back-off.
+   The token comes on standard input (`-`), so it never shows in the process list. This writes
+   `/var/lib/splendid/agent.json` (mode 0600) with the server key **pinned**, and starts the agent
+   under the safety-net supervisor, which keeps it connected and reconnects with back-off.
 
 3. `splendidctl remote off` disconnects the TV and deletes its settings. Removing the TV on the
    page revokes its token at once.
@@ -80,25 +83,39 @@ The server follows LG Dev Manager's LAN model:
 - **Tokens.** One admin token for browsers, one token per TV. TV tokens are stored only as
   SHA-256; all comparisons are constant-time and a wrong token waits a second. The browser's live
   connection sends the token as a WebSocket subprotocol, never in a URL.
+- **Signed commands.** The server signs every request with its Ed25519 key (kept in `/data`) over
+  the TV's id, a random nonce the TV chose for this connection and a request id that only goes up.
+  The TV checks it against the key it pinned at pairing and ignores anything else, so someone who
+  can see or answer the traffic on the LAN (plain HTTP) cannot command a TV or replay a command.
 - **Typed commands only.** App ids, build paths, hashes and log sizes are validated on the server
-  and again on the TV. There is no shell or luna passthrough.
+  and again on the TV. There is no shell or luna passthrough. One command is powerful by design:
+  **install** puts a build on the TV that the safety net later trusts and runs, including its
+  helper as root. The admin token is therefore as good as root on every paired TV; keep it like a
+  root password.
+- **Bounded.** Uploads are refused before a byte is read without the admin token and are streamed
+  to disk (192 MiB at most); downloads are streamed; log lines, log buffers, status and frame sizes
+  from TVs are capped; at most 64 requests run at once and each must finish in 5 minutes; the
+  container has a memory limit.
 - **Locked-down container.** A static binary in an empty image, as user 10001, read-only root
   filesystem, all capabilities dropped, `no-new-privileges`; `/data` is the only writable place.
 - **Strict page.** `Content-Security-Policy: default-src 'none'` with only the page's own script
   and styles; nothing from a TV is inserted as HTML.
 
-Don't expose it to the internet: no port forwarding, no tunnel. It speaks plain HTTP; for
-encryption put it behind your own HTTPS reverse proxy and list the proxy's `https://` address in
-`SPLENDID_PUBLIC_URL` (the TV then uses `wss://`).
+Don't expose it to the internet: no port forwarding, no tunnel (a Cloudflare Tunnel included). It
+speaks plain HTTP; for encryption put it behind your own HTTPS reverse proxy on the LAN and list the
+proxy's `https://` address in `SPLENDID_PUBLIC_URL` (the TV then uses `wss://`). Behind a proxy the
+server sees the proxy's address, so the local-network check no longer tells clients apart: the
+proxy must only be reachable from your network. When you set `SPLENDID_TOKEN` yourself it is never
+printed; the generated one is printed once per start as the pairing link.
 
 ## Protocol
 
 `protocol/` (`splendid-protocol`) is shared by the TV agent (`helper/src/agent.rs`) and the
 server. JSON over WebSocket at `/api/agent`, `Authorization: Bearer <device token>`:
 
-- TV → server: `hello` (first frame; protocol version, model, webOS, versions, commands),
+- TV → server: `hello` (first frame; protocol version, a random nonce for the connection, model, webOS, versions, commands),
   `status` every 10 s, `telemetry` every 5 s, `log` lines for followed logs, `reply`.
-- Server → TV: `request {id, command}` and `ping`.
+- Server → TV: `request {id, command, signature}` (Ed25519 over `request_message`) and `ping`.
 
 Commands: `status`, `telemetry`, `logs`, `follow`, `restart`, `lg-home`, `stock`, `resume`,
 `rollback`, `key`, `screenshot`, `install`, `get-preferences`, `set-preferences`, `launch`,

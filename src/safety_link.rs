@@ -62,9 +62,19 @@ impl Heartbeat {
         self.last = Some(Instant::now());
         let Some(now) = uptime_ms() else { return };
         let line = format!("{now} {} {} {frames}\n", std::process::id(), self.version);
-        // In place (the directory is shared): the supervisor tolerates a torn read.
-        let _ = std::fs::write(dir.join("beat"), line);
+        // In place, in the launcher's inbox (the run directory itself is root's): the supervisor
+        // tolerates a torn read.
+        let inbox = inbox(dir);
+        if std::fs::write(inbox.join("beat"), &line).is_err() {
+            let _ = std::fs::create_dir_all(&inbox);
+            let _ = std::fs::write(inbox.join("beat"), line);
+        }
     }
+}
+
+/// Where the launcher writes (`run/inbox`): the heartbeat, requests and its log.
+fn inbox(dir: &Path) -> PathBuf {
+    dir.join("inbox")
 }
 
 pub fn degraded(dir: Option<&Path>) -> bool {
@@ -75,7 +85,7 @@ pub fn degraded(dir: Option<&Path>) -> bool {
 pub fn request(dir: Option<&Path>, word: &str) -> bool {
     let Some(dir) = dir else { return false };
     dir.join("supervisor.pid").exists()
-        && std::fs::write(dir.join("request"), format!("{word}\n")).is_ok()
+        && std::fs::write(inbox(dir).join("request"), format!("{word}\n")).is_ok()
 }
 
 /// Sends stderr to the run directory's launcher log (rotated at 512 KiB) for remote debugging.
@@ -84,6 +94,8 @@ pub fn capture_log(dir: Option<&Path>) {
     {
         use std::os::unix::io::AsRawFd;
         let Some(dir) = dir else { return };
+        let dir = inbox(dir);
+        let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("launcher.log");
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
             let _ = std::fs::rename(&path, dir.join("launcher.log.old"));
@@ -256,7 +268,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut beat = Heartbeat::new(Some(dir.clone()));
         beat.tick(42);
-        let line = std::fs::read_to_string(dir.join("beat")).unwrap();
+        let line = std::fs::read_to_string(dir.join("inbox/beat")).unwrap();
         let parts: Vec<_> = line.split_whitespace().collect();
         assert_eq!(parts.len(), 4);
         assert_eq!(parts[1], std::process::id().to_string());
@@ -269,6 +281,10 @@ mod tests {
         assert!(!request(Some(&dir), "lg-home"));
         std::fs::write(dir.join("supervisor.pid"), "1").unwrap();
         assert!(request(Some(&dir), "lg-home"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("inbox/request")).unwrap(),
+            "lg-home\n"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -56,7 +56,7 @@ if ! app_dir >/dev/null; then
   exit 0
 fi
 
-mkdir -p "$RUN" && chmod 1777 "$RUN"
+mkdir -p "$RUN/inbox" && chmod 0755 "$RUN" && chmod 1777 "$RUN/inbox"
 
 TAKEOVER=1
 [ -f "$S/enabled" ] || TAKEOVER=0

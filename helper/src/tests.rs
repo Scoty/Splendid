@@ -754,3 +754,109 @@ fn followed_logs_return_only_new_complete_lines_and_survive_rotation() {
         vec![(LogSource::Supervisor, vec!["rotated".to_string()])]
     );
 }
+
+#[test]
+fn a_rewritten_snapshot_manifest_is_refused_too() {
+    // Replacing a file AND its manifest entry together (both on the shared partition) is caught by
+    // the manifest hash kept in root's own state.
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    let evil = b"evil";
+    f.put(&format!("{}/{EXE}", safety::LKG_DIR), evil);
+    let manifest = format!("{}/.splendid-lkg.json", safety::LKG_DIR);
+    let mut meta: Value = serde_json::from_slice(&f.read(&manifest)).unwrap();
+    meta["files"][EXE] = json!({
+        "size": evil.len(),
+        "sha256": format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(evil)),
+    });
+    f.put(&manifest, &serde_json::to_vec_pretty(&meta).unwrap());
+    assert_eq!(
+        safety::verify_lkg(&f).unwrap_err(),
+        "Snapshot manifest changed"
+    );
+}
+
+#[test]
+fn root_never_follows_or_waits_on_files_others_can_plant() {
+    let f = Fixture::new();
+    let _ = system::mkdir(&f, crate::INBOX);
+    // A symlink where root reads: refused, not followed.
+    f.put(
+        "/var/lib/splendid/agent.json",
+        b"{\"token\":\"secret-token-secret\"}",
+    );
+    std::os::unix::fs::symlink(
+        f.path(Path::new("/var/lib/splendid/agent.json")),
+        f.path(Path::new(safety::REQUEST)),
+    )
+    .unwrap();
+    assert!(system::text(&f, safety::REQUEST).is_none());
+    fs::remove_file(f.path(Path::new(safety::REQUEST))).unwrap();
+    // A FIFO: refused at once instead of blocking the supervisor forever.
+    let fifo = std::ffi::CString::new(f.path(Path::new(safety::BEAT)).to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o666) }, 0);
+    let started = std::time::Instant::now();
+    assert!(system::text(&f, safety::BEAT).is_none());
+    assert!(started.elapsed() < Duration::from_secs(1));
+    // Appending through a symlink is refused as well.
+    std::os::unix::fs::symlink(
+        f.path(Path::new("/var/lib/splendid/agent.json")),
+        f.path(Path::new("/var/run/splendid/inbox/journal")),
+    )
+    .unwrap();
+    assert!(system::append(&f, "/var/run/splendid/inbox/journal", "1").is_err());
+    assert!(String::from_utf8_lossy(&f.read("/var/lib/splendid/agent.json")).ends_with('}'));
+}
+
+#[test]
+fn unknown_request_words_are_neither_obeyed_nor_echoed() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let _ = system::mkdir(&f, crate::INBOX);
+    f.put(safety::REQUEST, b"$(reboot) secret\n");
+    s.tick(&[]);
+    assert!(!system::exists(&f, safety::REQUEST));
+    let log = String::from_utf8_lossy(&f.read(safety::LOG)).into_owned();
+    assert!(log.contains("unknown request ignored"));
+    assert!(!log.contains("secret"));
+}
+
+#[test]
+fn only_requests_the_paired_server_signed_are_obeyed() {
+    use splendid_protocol::{Command, SigningKey};
+    let key = SigningKey::from_seed([9; 32]);
+    let public = key.public_hex();
+    let command = Command::Restart;
+    let sign = |nonce: &str, id: u64| {
+        key.sign_hex(&splendid_protocol::request_message(
+            "tv-1", nonce, id, &command,
+        ))
+    };
+    let ok = |last, id, signature: &str| {
+        crate::agent::signed_by_server(&public, "tv-1", "nonce-1", last, id, &command, signature)
+    };
+    assert!(ok(0, 1, &sign("nonce-1", 1)));
+    assert!(!ok(1, 1, &sign("nonce-1", 1)), "replayed id");
+    assert!(
+        !ok(0, 1, &sign("nonce-2", 1)),
+        "signed for another connection"
+    );
+    assert!(
+        !ok(0, 1, &SigningKey::from_seed([1; 32]).sign_hex(b"x")),
+        "another key"
+    );
+    assert!(!ok(0, 1, ""), "unsigned");
+    // Pairing needs a real key.
+    assert!(
+        crate::agent::configure(
+            &Fixture::new(),
+            "http://192.0.2.10:5299",
+            "0123456789abcdef0123",
+            "00"
+        )
+        .is_err()
+    );
+}

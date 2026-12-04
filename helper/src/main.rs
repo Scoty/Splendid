@@ -29,7 +29,7 @@ Recovery (root):
                          package itself)
 
 Remote debugging (root):
-  remote set URL TOKEN   Connect this TV to a Splendid server
+  remote set URL TOKEN|- KEY  Connect this TV to a Splendid server (- reads the token from stdin)
   remote off             Disconnect it
   telemetry              One telemetry sample as JSON
 
@@ -241,14 +241,26 @@ fn run() -> Result<Option<Value>> {
                 "agent" => agent::run(&system).map(|_| None),
                 "remote" => match arg(1) {
                     Some("set") => {
-                        let (url, token) = (
+                        let (url, token, key) = (
                             arg(2).ok_or("Missing server address")?,
                             arg(3).ok_or("Missing device token")?,
+                            arg(4).ok_or("Missing server key")?,
                         );
+                        // "-": the token comes on standard input, so it never shows in the
+                        // process list.
+                        let token = if token == "-" {
+                            let mut line = String::new();
+                            std::io::stdin()
+                                .read_line(&mut line)
+                                .map_err(|e| e.to_string())?;
+                            line.trim().to_owned()
+                        } else {
+                            token.to_owned()
+                        };
                         if let Some(dir) = splendid_helper::app_dir(&system) {
                             safety::install_tools(&system, &dir)?;
                         }
-                        let reply = agent::configure(&system, url, token)?;
+                        let reply = agent::configure(&system, url, &token, key)?;
                         ensure_supervisor(&system)?;
                         Ok(Some(reply))
                     }
@@ -259,7 +271,7 @@ fn run() -> Result<Option<Value>> {
                         }
                         Ok(Some(json!({"remote": false})))
                     }
-                    _ => Err("Usage: remote set URL TOKEN | remote off".into()),
+                    _ => Err("Usage: remote set URL TOKEN|- KEY | remote off".into()),
                 },
                 _ => Err(format!("Unknown command {command:?}\n\n{USAGE}")),
             }

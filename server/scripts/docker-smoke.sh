@@ -48,6 +48,7 @@ token=$(docker logs "$name" 2>&1 | sed -n 's/.*#\/pair?token=\([A-Za-z0-9._~-]*\
 added=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $token" \
   -d '{"name":"Smoke"}' "$base/api/devices") || fail "add a TV"
 echo "$added" | grep -q '"token"' || fail "no device token"
+echo "$added" | grep -Eq '"key":"[0-9a-f]{64}"' || fail "no server key to pin"
 
 # The token survives a restart (kept in the volume, not regenerated).
 docker restart "$name" >/dev/null

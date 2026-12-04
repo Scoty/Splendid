@@ -33,6 +33,8 @@ services:
       # - /volume1/docker/splendid-server:/data
     restart: unless-stopped
     read_only: true
+    mem_limit: 512m
+    pids_limit: 256
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 

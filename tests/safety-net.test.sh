@@ -53,7 +53,8 @@ boot
 check "takeover requested" 'grep -qx "supervise --boot" "$T/helper.args"'
 check "boot counted" '[ "$(cat "$T/var/lib/splendid/boot-attempts")" = 1 ]'
 check "stale block released first" 'head -1 "$T/luna.log" | grep -q releaseBlockSystemApp'
-check "run dir is world-writable sticky" '[ -d "$T/var/run/splendid" ] && ls -ld "$T/var/run/splendid" | grep -q "^drwxrwxrwt"'
+check "run dir is root's alone" 'ls -ld "$T/var/run/splendid" | grep -q "^drwxr-xr-x"'
+check "the launcher's inbox is world-writable sticky" 'ls -ld "$T/var/run/splendid/inbox" | grep -q "^drwxrwxrwt"'
 check "log written" 'grep -q "supervisor started (takeover=1)" "$T/var/lib/webosbrew/splendid-boot.log"'
 teardown
 
@@ -116,12 +117,15 @@ rm "$T/var/lib/splendid/bin/splendid-helper"
 echo 4242 >"$T/var/run/supervisor.pid.unused"
 mkdir -p "$T/var/run/splendid" "$T/proc/31337" "$T/proc/31338"
 echo 777 >"$T/var/run/splendid/supervisor.pid"
+mkdir -p "$T/proc/777"
+printf '/var/lib/splendid/bin/splendid-helper\0supervise\0' >"$T/proc/777/cmdline"
 ln -s "/$APP/splendid" "$T/proc/31337/exe"
 ln -s "/usr/bin/com.webos.app.home" "$T/proc/31338/exe"
 echo "1 0 0:1 /var/lib/splendid/stage /usr/palm/applications/com.webos.app.home rw - ext4 /dev/x rw" >"$T/proc/self/mountinfo"
 sh "$HERE/tv/splendidctl" emergency >/dev/null
 check "safe mode written" 'grep -q emergency "$T/var/lib/splendid/safe-mode"'
 check "supervisor stopped" 'grep -qx "kill 777" "$T/kill.log"'
+check "only the helper's own pid is signalled" '! grep -q "kill 1$" "$T/kill.log"'
 check "only the launcher is killed" 'grep -qx "kill -9 31337" "$T/kill.log" && ! grep -q 31338 "$T/kill.log"'
 check "takeover unmounted" 'grep -q "umount .*/usr/palm/applications/com.webos.app.home" "$T/umount.log"'
 check "SAM re-read: block then release" 'grep -n blockSystemApp "$T/luna.log" | head -1 | grep -q "^1:.*/blockSystemApp" && grep -q releaseBlockSystemApp "$T/luna.log"'

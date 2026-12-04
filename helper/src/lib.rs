@@ -30,6 +30,9 @@ pub const HELPER: &str = "splendid-helper";
 pub const STATE: &str = "/var/lib/splendid";
 /// Volatile run state (tmpfs): heartbeat, start log, markers. Cleared by every reboot.
 pub const RUN: &str = "/var/run/splendid";
+/// The one place the launcher (not root) writes: its heartbeat, requests and log. `RUN` itself is
+/// root's (0755), so nothing unprivileged can plant a file or symlink where root writes.
+pub const INBOX: &str = "/var/run/splendid/inbox";
 /// Homebrew Channel boot hook. No dot in the name: BusyBox run-parts skips such files.
 pub const HOOK: &str = "/var/lib/webosbrew/init.d/50-splendid";
 pub const BOOT_LOG: &str = "/var/lib/webosbrew/splendid-boot.log";

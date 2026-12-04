@@ -310,8 +310,21 @@ pub fn toast(system: &impl System, message: &str) {
     );
 }
 
+/// Opens for reading without following a symlink in the last component and without blocking on
+/// a FIFO: the supervisor (root) reads files that unprivileged processes can create.
+pub fn open_read(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
 pub fn read(system: &impl System, path: impl AsRef<Path>, limit: usize) -> Result<Vec<u8>> {
-    let file = fs::File::open(system.path(path.as_ref()))
+    let file = open_read(&system.path(path.as_ref()))
         .map_err(|e| format!("{}: {e}", path.as_ref().display()))?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > limit as u64 {
@@ -346,6 +359,18 @@ pub fn exists(system: &impl System, path: impl AsRef<Path>) -> bool {
 
 /// Atomic replace: a private temporary file in the same directory, fsync, rename.
 pub fn write(system: &impl System, path: impl AsRef<Path>, bytes: &[u8], mode: u32) -> Result<()> {
+    write_owned(system, path, bytes, mode, None)
+}
+
+/// [`write`], with the new file given to `owner` (uid, gid) through its descriptor before the
+/// rename: in a directory someone else owns, a chown by path afterwards could be redirected.
+pub fn write_owned(
+    system: &impl System,
+    path: impl AsRef<Path>,
+    bytes: &[u8],
+    mode: u32,
+    owner: Option<(u32, u32)>,
+) -> Result<()> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let destination = system.path(path.as_ref());
     let name = destination
@@ -369,6 +394,12 @@ pub fn write(system: &impl System, path: impl AsRef<Path>, bytes: &[u8], mode: u
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
     let result = (|| {
         file.write_all(bytes)?;
+        #[cfg(unix)]
+        if let Some((uid, gid)) = owner {
+            std::os::unix::fs::fchown(&file, Some(uid), Some(gid))?;
+        }
+        #[cfg(not(unix))]
+        let _ = owner;
         file.sync_all()?;
         fs::rename(&tmp, &destination)
     })();
@@ -390,11 +421,19 @@ pub fn write_json(
 
 /// Appends one line (O_APPEND), creating the file. Used for small logs and journals.
 pub fn append(system: &impl System, path: impl AsRef<Path>, line: &str) -> Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options
         .open(system.path(path.as_ref()))
         .map_err(|e| e.to_string())?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("Not a regular file".into());
+    }
     file.write_all(line.as_bytes())
         .and_then(|_| file.write_all(b"\n"))
         .map_err(|e| e.to_string())

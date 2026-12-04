@@ -481,7 +481,8 @@ const WAKE_OFF: &str = "/var/lib/webosbrew/splendid-autostart-disabled";
 fn root_features(change: Option<RootSet>) -> Result<Option<RootStatus>, String> {
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     // Stop the running watcher and its subscription before switching.
-    let stop = "p=$(cat /tmp/splendid-wake.pid 2>/dev/null); if [ -n \"$p\" ]; then pkill -P \"$p\"; kill \"$p\"; fi; rm -f /tmp/splendid-wake.pid";
+    // The pid file is root's (/var/run); the pid must be a number naming the watcher itself.
+    let stop = "p=$(cat /var/run/splendid-wake.pid 2>/dev/null); case \"$p\" in ''|*[!0-9]*) ;; *) if grep -q splendid-wake /proc/$p/cmdline 2>/dev/null; then pkill -P \"$p\"; kill \"$p\"; fi;; esac; rm -f /var/run/splendid-wake.pid";
     let apply = match change {
         None => String::new(),
         Some(RootSet::Wake(true)) => format!(

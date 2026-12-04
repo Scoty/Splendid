@@ -6,10 +6,10 @@
 # Installed and switched by Splendid Settings › System › Root features.
 # Disable: touch /var/lib/webosbrew/splendid-autostart-disabled
 if [ -z "$SPLENDID_WAKE_CHILD" ]; then
-  SPLENDID_WAKE_CHILD=1 nohup "$0" > /tmp/splendid-wake.log 2>&1 < /dev/null &
+  SPLENDID_WAKE_CHILD=1 nohup "$0" > /var/run/splendid-wake.log 2>&1 < /dev/null &
   exit 0
 fi
-pidfile=/tmp/splendid-wake.pid
+pidfile=/var/run/splendid-wake.pid
 if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
   exit 0
 fi

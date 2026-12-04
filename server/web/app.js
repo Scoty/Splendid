@@ -332,7 +332,7 @@ function addDevice() {
               h(
                 'code',
                 { class: 'copy' },
-                `sh /media/developer/apps/usr/palm/applications/uk.scoty.splendid/tv/splendidctl remote set ${server} ${added.token}`,
+                `printf '%s' ${added.token} | sh /media/developer/apps/usr/palm/applications/uk.scoty.splendid/tv/splendidctl remote set ${server} - ${added.key}`,
               ),
               h('p', { class: 'mt-14' }, 'The TV connects within a few seconds and appears here.'),
               h(
@@ -824,7 +824,7 @@ function refresh(id, type) {
     ['Home', h('span', { class: 'pill ' + tone }, home)],
     ['Installed', s.installed],
     ['Last known good', s.lastKnownGood],
-    ['Bad builds', (s.badVersions || []).join(', ')],
+    ['Bad builds', Array.isArray(s.badVersions) ? s.badVersions.join(', ') : ''],
     ['Boot attempts', s.bootAttempts],
     ['Trips', s.trips],
     ['Supervisor', s.supervisor ? 'running' : 'stopped'],

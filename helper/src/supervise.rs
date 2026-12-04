@@ -91,7 +91,9 @@ impl<'a, S: System> Supervisor<'a, S> {
     pub fn boot(&mut self, allow_takeover: bool) {
         let system = self.system;
         let _ = system::mkdir(system, crate::RUN);
-        let _ = system::chmod(system, crate::RUN, 0o1777);
+        let _ = system::chmod(system, crate::RUN, 0o755);
+        let _ = system::mkdir(system, crate::INBOX);
+        let _ = system::chmod(system, crate::INBOX, 0o1777);
         if !allow_takeover || !system::exists(system, safety::ENABLED) {
             safety::log(system, "boot: takeover not requested");
             return;
@@ -364,6 +366,12 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// All takeover changes go through here, so they never race each other.
     fn handle_request(&mut self, request: &str) {
         let system = self.system;
+        // Anyone on the TV can write the inbox: only the known words are acted on or logged.
+        const WORDS: [&str; 5] = ["lg-home", "stock", "resume", "restart", "rollback"];
+        if !WORDS.contains(&request) {
+            safety::log(system, "unknown request ignored");
+            return;
+        }
         safety::log(system, &format!("request: {request}"));
         match request {
             "lg-home" => self.release(true, "lg-home", "Opening LG Home"),
@@ -409,7 +417,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                     Err(e) => safety::log(system, &format!("rollback refused: {e}")),
                 }
             }
-            other => safety::log(system, &format!("unknown request {other:?} ignored")),
+            _ => {}
         }
         self.publish();
     }

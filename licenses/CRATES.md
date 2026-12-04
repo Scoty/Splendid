@@ -16,7 +16,7 @@ crates' own sources.
 | base64 | 0.22.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/marshallpierce/rust-base64 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/marshallpierce/rust-base64 |
 | bitflags | 1.3.2 | MIT/Apache-2.0 | Launcher (TV) | https://github.com/bitflags/bitflags |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/bitflags/bitflags |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | Launcher (TV), Server (Docker) | https://github.com/bitflags/bitflags |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/utils |
 | block-buffer | 0.12.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/RustCrypto/utils |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Launcher (TV) | https://github.com/Lokathor/bytemuck |
@@ -31,11 +31,15 @@ crates' own sources.
 | crc32fast | 1.5.3 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/srijs/rust-crc32fast |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/traits |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/RustCrypto/traits |
+| curve25519-dalek | 4.1.3 | BSD-3-Clause | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek |
+| curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | Server (Docker) | https://github.com/dalek-cryptography/curve25519-dalek |
 | data-encoding | 2.11.1 | MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/ia0/data-encoding |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/jhpratt/deranged |
 | digest | 0.10.7 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/traits |
 | digest | 0.11.3 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/RustCrypto/traits |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/yaahc/displaydoc |
+| ed25519 | 2.2.3 | Apache-2.0 OR MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/signatures/tree/master/ed25519 |
+| ed25519-dalek | 2.2.0 | BSD-3-Clause | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek |
 | errno | 0.3.15 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/lambda-fairy/rust-errno |
 | euclid | 0.22.14 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/servo/euclid |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Launcher (TV) | https://github.com/smol-rs/fastrand |
@@ -98,7 +102,7 @@ crates' own sources.
 | num_threads | 0.1.8 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/jhpratt/num_threads |
 | num-conv | 0.2.2 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/jhpratt/num-conv |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/rust-num/num-traits |
-| once_cell | 1.21.4 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/matklad/once_cell |
+| once_cell | 1.21.4 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/matklad/once_cell |
 | owned_ttf_parser | 0.25.1 | Apache-2.0 | Launcher (TV) | https://github.com/alexheretic/owned-ttf-parser |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/servo/rust-url/ |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | Server (Docker) | https://github.com/taiki-e/pin-project-lite |
@@ -121,6 +125,7 @@ crates' own sources.
 | rand_core | 0.6.4 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/rust-random/rand |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rust-random/rand |
 | ring | 0.17.14 | Apache-2.0 AND ISC | Launcher (TV), Helper and safety net (TV) | https://github.com/briansmith/ring |
+| rustc_version | 0.4.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/djc/rustc-version-rs |
 | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/rustls |
 | rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/pki-types |
 | rustls-webpki | 0.103.16 | ISC | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/webpki |
@@ -128,6 +133,7 @@ crates' own sources.
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/bluss/scopeguard |
 | sdl2 | 0.38.0 | MIT | Launcher (TV) | https://github.com/Rust-SDL2/rust-sdl2 |
 | sdl2-sys | 0.38.0 | MIT AND Zlib | Launcher (TV) | https://github.com/rust-sdl2/rust-sdl2 |
+| semver | 1.0.28 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dtolnay/semver |
 | serde | 1.0.229 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/serde-rs/serde |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/serde-rs/serde |
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/serde-rs/serde |
@@ -139,6 +145,7 @@ crates' own sources.
 | sha2 | 0.10.9 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/hashes |
 | shlex | 2.0.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/comex/rust-shlex |
 | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/vorner/signal-hook |
+| signature | 2.2.0 | Apache-2.0 OR MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/traits/tree/master/signature |
 | simd-adler32 | 0.3.10 | MIT | Launcher (TV) | https://github.com/mcountryman/simd-adler32 |
 | slab | 0.4.12 | MIT | Server (Docker) | https://github.com/tokio-rs/slab |
 | smallvec | 1.16.4 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/servo/rust-smallvec |
@@ -146,7 +153,7 @@ crates' own sources.
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | Launcher (TV), Server (Docker) | https://github.com/rust-lang/socket2 |
 | spin | 0.9.9 | MIT | Launcher (TV) | https://github.com/mvdnes/spin-rs.git |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/storyyeller/stable_deref_trait |
-| subtle | 2.6.1 | BSD-3-Clause | Launcher (TV), Helper and safety net (TV) | https://github.com/dalek-cryptography/subtle |
+| subtle | 2.6.1 | BSD-3-Clause | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dalek-cryptography/subtle |
 | syn | 2.0.119 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/dtolnay/syn |
 | syn | 3.0.9 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dtolnay/syn |
 | sync_wrapper | 1.0.2 | Apache-2.0 | Server (Docker) | https://github.com/Actyx/sync_wrapper |
@@ -160,9 +167,13 @@ crates' own sources.
 | tokio | 1.54.1 | MIT | Server (Docker) | https://github.com/tokio-rs/tokio |
 | tokio-macros | 2.7.2 | MIT | Server (Docker) | https://github.com/tokio-rs/tokio |
 | tokio-tungstenite | 0.29.0 | MIT | Server (Docker) | https://github.com/snapview/tokio-tungstenite |
+| tokio-util | 0.7.20 | MIT | Server (Docker) | https://github.com/tokio-rs/tokio |
 | tower | 0.5.3 | MIT | Server (Docker) | https://github.com/tower-rs/tower |
+| tower-http | 0.6.11 | MIT | Server (Docker) | https://github.com/tower-rs/tower-http |
 | tower-layer | 0.3.3 | MIT | Server (Docker) | https://github.com/tower-rs/tower |
 | tower-service | 0.3.3 | MIT | Server (Docker) | https://github.com/tower-rs/tower |
+| tracing | 0.1.44 | MIT | Server (Docker) | https://github.com/tokio-rs/tracing |
+| tracing-core | 0.1.36 | MIT | Server (Docker) | https://github.com/tokio-rs/tracing |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/harfbuzz/ttf-parser |
 | tungstenite | 0.29.0 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/snapview/tungstenite-rs |
 | tungstenite | 0.30.0 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/snapview/tungstenite-rs |
@@ -185,7 +196,7 @@ crates' own sources.
 | zerocopy | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | Launcher (TV), Server (Docker) | https://github.com/google/zerocopy |
 | zerofrom | 0.1.8 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
 | zerofrom-derive | 0.1.8 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
-| zeroize | 1.9.1 | Apache-2.0 OR MIT | Launcher (TV), Helper and safety net (TV) | https://github.com/RustCrypto/utils |
+| zeroize | 1.9.1 | Apache-2.0 OR MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/utils |
 | zerotrie | 0.2.5 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
 | zerovec | 0.11.9 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
 | zerovec-derive | 0.11.7 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |

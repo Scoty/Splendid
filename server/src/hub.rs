@@ -14,6 +14,13 @@ use std::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 const LOG_LINES: usize = 2_000;
+/// Longer log lines are cut: a TV cannot grow the server's memory with a few huge lines.
+const LOG_LINE_BYTES: usize = 8 * 1024;
+/// Per message, and per buffer in bytes.
+const LOG_LINES_PER_MESSAGE: usize = 500;
+const LOG_BUFFER_BYTES: usize = 1024 * 1024;
+/// A status larger than this is replaced by a note.
+const STATUS_BYTES: usize = 64 * 1024;
 const HISTORY: usize = 720; // one hour at 5 s
 
 #[derive(Default, Serialize)]
@@ -33,6 +40,9 @@ pub struct DeviceState {
 struct Connection {
     generation: u64,
     tx: mpsc::UnboundedSender<ServerMessage>,
+    /// From this connection's `Hello`: what every request on it is signed over.
+    agent_id: String,
+    nonce: String,
 }
 
 #[derive(Default)]
@@ -44,19 +54,33 @@ struct Inner {
 
 pub struct Hub {
     inner: Mutex<Inner>,
+    key: splendid_protocol::SigningKey,
     next_id: AtomicU64,
     next_generation: AtomicU64,
     pub events: broadcast::Sender<Value>,
 }
 
-impl Default for Hub {
-    fn default() -> Self {
+impl Hub {
+    pub fn new(key: splendid_protocol::SigningKey) -> Self {
         Self {
             inner: Mutex::default(),
+            key,
             next_id: AtomicU64::new(1),
             next_generation: AtomicU64::new(1),
             events: broadcast::channel(512).0,
         }
+    }
+}
+
+/// Cuts a string to at most `max` bytes on a character boundary.
+fn cut(text: &mut String, max: usize) {
+    if text.len() > max {
+        let mut end = max;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
     }
 }
 
@@ -67,14 +91,25 @@ impl Hub {
             .send(json!({"device": device, "type": kind, "data": data}));
     }
 
-    /// Registers a new agent connection, replacing (and so closing) an older one.
-    pub fn connect(&self, device: &str) -> (u64, mpsc::UnboundedReceiver<ServerMessage>) {
+    /// Registers a new agent connection (after its `Hello`), replacing (and so closing) an older
+    /// one.
+    pub fn connect(
+        &self,
+        device: &str,
+        hello: &splendid_protocol::Hello,
+    ) -> (u64, mpsc::UnboundedReceiver<ServerMessage>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let mut inner = self.inner.lock().unwrap();
-        inner
-            .connections
-            .insert(device.into(), Connection { generation, tx });
+        inner.connections.insert(
+            device.into(),
+            Connection {
+                generation,
+                tx,
+                agent_id: hello.device_id.clone(),
+                nonce: hello.nonce.clone(),
+            },
+        );
         // Commands sent over an older connection will never be answered.
         inner.pending.retain(|_, (d, _)| d != device);
         let state = inner.states.entry(device.into()).or_default();
@@ -127,12 +162,33 @@ impl Hub {
         let state = inner.states.entry(device.into()).or_default();
         state.last_seen = Some(now);
         let (kind, data) = match message {
-            AgentMessage::Hello(hello) => {
+            AgentMessage::Hello(mut hello) => {
+                for text in [
+                    &mut hello.device_id,
+                    &mut hello.nonce,
+                    &mut hello.helper_version,
+                ] {
+                    cut(text, 128);
+                }
+                for text in [&mut hello.model, &mut hello.webos, &mut hello.app_version]
+                    .into_iter()
+                    .flatten()
+                {
+                    cut(text, 128);
+                }
+                hello.commands.truncate(64);
+                hello.commands.iter_mut().for_each(|c| cut(c, 64));
                 let data = serde_json::to_value(&hello).unwrap_or_default();
                 state.hello = Some(hello);
                 ("hello", data)
             }
             AgentMessage::Status { status } => {
+                let status =
+                    if serde_json::to_vec(&status).map_or(usize::MAX, |b| b.len()) > STATUS_BYTES {
+                        json!({"error": "status too large"})
+                    } else {
+                        status
+                    };
                 state.status = Some(status.clone());
                 ("status", status)
             }
@@ -145,11 +201,16 @@ impl Hub {
                 state.telemetry = Some(telemetry);
                 ("telemetry", data)
             }
-            AgentMessage::Log { source, lines } => {
+            AgentMessage::Log { source, mut lines } => {
+                if lines.len() > LOG_LINES_PER_MESSAGE {
+                    lines.drain(..lines.len() - LOG_LINES_PER_MESSAGE);
+                }
+                lines.iter_mut().for_each(|l| cut(l, LOG_LINE_BYTES));
                 let buffer = state.logs.entry(source).or_default();
                 buffer.extend(lines.iter().cloned());
-                while buffer.len() > LOG_LINES {
-                    buffer.pop_front();
+                let mut bytes: usize = buffer.iter().map(String::len).sum();
+                while buffer.len() > LOG_LINES || bytes > LOG_BUFFER_BYTES {
+                    bytes -= buffer.pop_front().map_or(0, |l| l.len());
                 }
                 ("log", json!({"source": source, "lines": lines}))
             }
@@ -173,9 +234,22 @@ impl Hub {
             let Some(connection) = inner.connections.get(device) else {
                 return Err("The TV is not connected".into());
             };
+            // Signed for this TV and this connection: the TV pinned the server's key at pairing
+            // and refuses anything else, so a stranger on the network cannot command it.
+            let message = splendid_protocol::request_message(
+                &connection.agent_id,
+                &connection.nonce,
+                id,
+                &command,
+            );
+            let signature = self.key.sign_hex(&message);
             connection
                 .tx
-                .send(ServerMessage::Request { id, command })
+                .send(ServerMessage::Request {
+                    id,
+                    command,
+                    signature,
+                })
                 .map_err(|_| "The TV is not connected".to_owned())?;
             inner.pending.insert(id, (device.into(), tx));
         }
@@ -235,10 +309,27 @@ impl Hub {
 mod tests {
     use super::*;
 
+    fn test_hub() -> Hub {
+        Hub::new(splendid_protocol::SigningKey::from_seed([3; 32]))
+    }
+
+    fn test_hello() -> splendid_protocol::Hello {
+        splendid_protocol::Hello {
+            protocol: splendid_protocol::PROTOCOL,
+            device_id: "tv-agent".into(),
+            nonce: "n".into(),
+            model: None,
+            webos: None,
+            app_version: None,
+            helper_version: "0".into(),
+            commands: vec![],
+        }
+    }
+
     #[tokio::test]
     async fn replies_resolve_only_their_own_device_and_disconnect_fails_pending() {
-        let hub = std::sync::Arc::new(Hub::default());
-        let (generation, mut rx) = hub.connect("tv-a");
+        let hub = std::sync::Arc::new(test_hub());
+        let (generation, mut rx) = hub.connect("tv-a", &test_hello());
         let h = hub.clone();
         let waiter = tokio::spawn(async move {
             h.request("tv-a", Command::Status, Duration::from_secs(5))
@@ -286,8 +377,8 @@ mod tests {
 
     #[test]
     fn logs_and_history_are_bounded() {
-        let hub = Hub::default();
-        hub.connect("tv");
+        let hub = test_hub();
+        hub.connect("tv", &test_hello());
         for i in 0..(LOG_LINES + 10) {
             hub.on_message(
                 "tv",
@@ -309,5 +400,30 @@ mod tests {
             );
         }
         assert_eq!(hub.history("tv").as_array().unwrap().len(), HISTORY);
+        // Huge lines are cut, and a buffer never holds more than its byte budget.
+        let hub = test_hub();
+        hub.connect("tv", &test_hello());
+        for _ in 0..300 {
+            hub.on_message(
+                "tv",
+                AgentMessage::Log {
+                    source: LogSource::System,
+                    lines: vec!["x".repeat(100_000); 3],
+                },
+            );
+        }
+        let logs = hub.logs("tv", LogSource::System);
+        assert!(
+            logs.iter()
+                .all(|l| l.len() <= LOG_LINE_BYTES + '…'.len_utf8())
+        );
+        assert!(logs.iter().map(String::len).sum::<usize>() <= LOG_BUFFER_BYTES);
+        hub.on_message(
+            "tv",
+            AgentMessage::Status {
+                status: json!({"x": "y".repeat(STATUS_BYTES)}),
+            },
+        );
+        assert_eq!(hub.snapshot("tv")["status"]["error"], "status too large");
     }
 }

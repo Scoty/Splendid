@@ -70,6 +70,18 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+fn parse_seed(text: &str) -> Option<[u8; 32]> {
+    let text = text.trim();
+    if text.len() != 64 {
+        return None;
+    }
+    let mut seed = [0u8; 32];
+    for (i, byte) in seed.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(seed)
+}
+
 pub struct Store {
     pub root: PathBuf,
 }
@@ -95,6 +107,28 @@ impl Store {
         let token = random_token(24);
         write_private(&path, token.as_bytes())?;
         Ok(token)
+    }
+
+    /// The server's Ed25519 signing key: TVs pin its public half at pairing and refuse any
+    /// request it did not sign. Kept as a 32-byte seed (hex, 0600) in the data folder.
+    pub fn signing_key(&self) -> std::io::Result<splendid_protocol::SigningKey> {
+        let path = self.root.join("server-key");
+        let seed = match std::fs::read_to_string(&path) {
+            Ok(text) => parse_seed(&text).ok_or_else(|| {
+                std::io::Error::other(
+                    "server-key is damaged: restore it or delete it and pair every TV again",
+                )
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut seed = [0u8; 32];
+                getrandom::fill(&mut seed).map_err(std::io::Error::other)?;
+                let text: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+                write_private(&path, text.as_bytes())?;
+                seed
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(splendid_protocol::SigningKey::from_seed(seed))
     }
 
     pub fn devices(&self) -> Vec<Device> {
@@ -194,6 +228,13 @@ mod tests {
             admin,
             "kept across restarts"
         );
+        let key = store.signing_key().unwrap().public_hex();
+        assert_eq!(
+            store.signing_key().unwrap().public_hex(),
+            key,
+            "the key is kept too"
+        );
+        assert!(splendid_protocol::valid_public_key(&key));
         assert!(store.build_path("../x.ipk").is_none());
         assert!(
             store

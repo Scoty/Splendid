@@ -36,12 +36,12 @@ pub const AGENT_CONFIG: &str = "/var/lib/splendid/agent.json";
 /// Same filesystem as the installed app on webOS, so snapshots can use hard links.
 pub const LKG_DIR: &str = "/media/developer/splendid/lkg";
 
-pub const BEAT: &str = "/var/run/splendid/beat";
+pub const BEAT: &str = "/var/run/splendid/inbox/beat";
 pub const STARTS: &str = "/var/run/splendid/starts";
 pub const RELEASED: &str = "/var/run/splendid/released";
 pub const DEGRADED: &str = "/var/run/splendid/degraded";
 /// One-word request to the supervisor: lg-home, stock, resume, restart, rollback.
-pub const REQUEST: &str = "/var/run/splendid/request";
+pub const REQUEST: &str = "/var/run/splendid/inbox/request";
 pub const PID: &str = "/var/run/splendid/supervisor.pid";
 pub const STATUS: &str = "/var/run/splendid/status.json";
 pub const TELEMETRY: &str = "/var/run/splendid/telemetry.json";
@@ -305,27 +305,35 @@ pub fn snapshot(system: &impl System, app_dir: &str, version: &str) -> Result<()
     copy_tree(&source, &staging, true)?;
     let files = manifest(&staging)?;
     let meta = json!({ "version": version, "files": files });
-    fs::write(
-        staging.join(".splendid-lkg.json"),
-        serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let manifest_bytes = serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string())?;
+    fs::write(staging.join(".splendid-lkg.json"), &manifest_bytes).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(&target);
     fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+    // The manifest's own hash lives in root's state directory: the snapshot sits on a partition
+    // other processes can write, so it cannot vouch for itself.
     system::write_json(
         system,
         LKG_META,
-        &json!({ "version": version, "at": now_text(system) }),
+        &json!({
+            "version": version,
+            "at": now_text(system),
+            "manifest": format!("{:x}", Sha256::digest(&manifest_bytes)),
+        }),
     )
 }
 
 /// Checks a snapshot against its manifest. Returns its version.
 pub fn verify_lkg(system: &impl System) -> Result<String> {
     let dir = system.path(Path::new(LKG_DIR));
-    let meta: Value = serde_json::from_slice(
-        &fs::read(dir.join(".splendid-lkg.json")).map_err(|_| "No last-known-good build")?,
-    )
-    .map_err(|e| e.to_string())?;
+    let manifest_bytes =
+        fs::read(dir.join(".splendid-lkg.json")).map_err(|_| "No last-known-good build")?;
+    let pinned = system::json(system, LKG_META).map_err(|_| "No last-known-good build")?;
+    if pinned["manifest"].as_str()
+        != Some(format!("{:x}", Sha256::digest(&manifest_bytes)).as_str())
+    {
+        return Err("Snapshot manifest changed".into());
+    }
+    let meta: Value = serde_json::from_slice(&manifest_bytes).map_err(|e| e.to_string())?;
     let version = meta["version"]
         .as_str()
         .filter(|v| valid_version(v))

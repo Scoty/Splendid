@@ -13,7 +13,7 @@ use serde_json::Value;
 pub use telemetry::Telemetry;
 
 /// Bumped on incompatible changes. The server refuses agents with another major.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -40,6 +40,10 @@ pub enum AgentMessage {
 pub struct Hello {
     pub protocol: u32,
     pub device_id: String,
+    /// Fresh random hex for this connection: every request the server sends on it is signed over
+    /// it, so a request cannot be replayed on another connection (see [`request_message`]).
+    #[serde(default)]
+    pub nonce: String,
     pub model: Option<String>,
     pub webos: Option<String>,
     pub app_version: Option<String>,
@@ -64,6 +68,10 @@ pub enum ServerMessage {
     Request {
         id: u64,
         command: Command,
+        /// Ed25519 signature (hex) of [`request_message`] by the server's key, which the TV
+        /// pinned when it was paired. The TV ignores a request without a valid one.
+        #[serde(default)]
+        signature: String,
     },
     /// Keep-alive; the agent answers nothing.
     Ping,
@@ -248,11 +256,12 @@ mod tests {
         let request = ServerMessage::Request {
             id: 7,
             command: Command::Key { key: Key::Back },
+            signature: "ab".into(),
         };
         let text = serde_json::to_string(&request).unwrap();
         assert_eq!(
             text,
-            r#"{"type":"request","id":7,"command":{"name":"key","key":"back"}}"#
+            r#"{"type":"request","id":7,"command":{"name":"key","key":"back"},"signature":"ab"}"#
         );
         assert_eq!(
             serde_json::from_str::<ServerMessage>(&text).unwrap(),
@@ -301,5 +310,114 @@ mod tests {
         assert!(Command::Rollback.destructive());
         assert!(!Command::Status.destructive());
         assert!(!Command::Key { key: Key::Ok }.destructive());
+    }
+}
+
+/// What the server signs for a request: the TV's id and this connection's nonce (from `Hello`),
+/// the request id (strictly increasing on a connection) and the command as JSON. Both sides build
+/// it from the parsed values, so it does not depend on how the frame was written.
+pub fn request_message(device_id: &str, nonce: &str, id: u64, command: &Command) -> Vec<u8> {
+    let command = serde_json::to_string(command).unwrap_or_default();
+    format!("splendid-request/1\n{device_id}\n{nonce}\n{id}\n{command}").into_bytes()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let text = text.trim();
+    if text.len() != N * 2 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The server's signing key, from its 32-byte secret seed.
+pub struct SigningKey(ed25519_dalek::SigningKey);
+
+impl SigningKey {
+    pub fn from_seed(seed: [u8; 32]) -> Self {
+        Self(ed25519_dalek::SigningKey::from_bytes(&seed))
+    }
+    /// The public key (hex) a TV pins at pairing.
+    pub fn public_hex(&self) -> String {
+        hex(self.0.verifying_key().as_bytes())
+    }
+    pub fn sign_hex(&self, message: &[u8]) -> String {
+        use ed25519_dalek::Signer;
+        hex(&self.0.sign(message).to_bytes())
+    }
+}
+
+/// A public key as `remote set` takes it: 64 hex characters.
+pub fn valid_public_key(text: &str) -> bool {
+    unhex::<32>(text).is_some_and(|k| ed25519_dalek::VerifyingKey::from_bytes(&k).is_ok())
+}
+
+/// Checks a request signature against the pinned public key.
+pub fn verify_hex(public_key: &str, message: &[u8], signature: &str) -> bool {
+    let (Some(key), Some(signature)) = (unhex::<32>(public_key), unhex::<64>(signature)) else {
+        return false;
+    };
+    let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&key) else {
+        return false;
+    };
+    key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(&signature))
+        .is_ok()
+}
+
+#[cfg(test)]
+mod signing_tests {
+    use super::*;
+
+    #[test]
+    fn requests_verify_only_as_signed() {
+        let key = SigningKey::from_seed([7; 32]);
+        let public = key.public_hex();
+        assert!(valid_public_key(&public));
+        assert!(!valid_public_key("00"));
+        let command = Command::Launch {
+            app_id: "com.webos.app.browser".into(),
+        };
+        let message = request_message("tv-1", "n1", 5, &command);
+        let signature = key.sign_hex(&message);
+        assert!(verify_hex(&public, &message, &signature));
+        // Another connection, id, TV or command: refused.
+        for other in [
+            request_message("tv-1", "n2", 5, &command),
+            request_message("tv-1", "n1", 6, &command),
+            request_message("tv-2", "n1", 5, &command),
+            request_message("tv-1", "n1", 5, &Command::Reboot),
+        ] {
+            assert!(!verify_hex(&public, &other, &signature));
+        }
+        let stranger = SigningKey::from_seed([8; 32]).public_hex();
+        assert!(!verify_hex(&stranger, &message, &signature));
+        assert!(!verify_hex(&public, &message, ""));
+        // The message is the same after a round trip through JSON.
+        let wire = serde_json::to_string(&ServerMessage::Request {
+            id: 5,
+            command: command.clone(),
+            signature: signature.clone(),
+        })
+        .unwrap();
+        let ServerMessage::Request {
+            id,
+            command: parsed,
+            signature: sig,
+        } = serde_json::from_str(&wire).unwrap()
+        else {
+            panic!()
+        };
+        assert!(verify_hex(
+            &public,
+            &request_message("tv-1", "n1", id, &parsed),
+            &sig
+        ));
     }
 }

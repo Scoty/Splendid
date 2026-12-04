@@ -1,10 +1,12 @@
 //! The remote agent: an outbound WebSocket from the TV to a Splendid server.
 //!
-//! Configured in `/var/lib/splendid/agent.json` (`splendidctl remote set URL TOKEN`):
-//! `{"url": "https://splendid.example:8090", "token": "...", "deviceId": "...", "enabled": true}`.
-//! The TV connects out, so the server needs no route to the TV. Only the typed commands of
-//! [`splendid_protocol::Command`] exist; takeover changes are handed to the supervisor through
-//! its request file so they never race.
+//! Configured in `/var/lib/splendid/agent.json` (`splendidctl remote set URL TOKEN KEY`):
+//! `{"url": "https://splendid.example:5299", "token": "...", "serverKey": "...", "deviceId": "...",
+//! "enabled": true}`. The TV connects out, so the server needs no route to the TV. Only the typed
+//! commands of [`splendid_protocol::Command`] exist, and the TV obeys a request only when the
+//! server key pinned at pairing signed it for this TV and this connection (`request_message`):
+//! someone who can see or answer the traffic (plain HTTP on a LAN) cannot command the TV.
+//! Takeover changes are handed to the supervisor through its request file so they never race.
 use crate::{
     APP, Result, safety,
     system::{self, System},
@@ -25,7 +27,7 @@ use std::{
 };
 use tungstenite::{Message, client::IntoClientRequest, stream::MaybeTlsStream};
 
-pub const LAUNCHER_LOG: &str = "/var/run/splendid/launcher.log";
+pub const LAUNCHER_LOG: &str = "/var/run/splendid/inbox/launcher.log";
 const PREFERENCE_DIRS: [&str; 3] = [
     "/media/developer/uk.scoty.splendid",
     "/media/developer/temp/uk.scoty.splendid",
@@ -61,8 +63,12 @@ pub fn socket_url(base: &str) -> Result<String> {
 /// The last `lines` lines of a file, reading at most the last 1 MiB.
 pub fn tail(system: &impl System, path: &str, lines: usize) -> Result<Vec<String>> {
     let mut file =
-        std::fs::File::open(system.path(Path::new(path))).map_err(|e| format!("{path}: {e}"))?;
-    let len = file.metadata().map_err(|e| e.to_string())?.len();
+        system::open_read(&system.path(Path::new(path))).map_err(|e| format!("{path}: {e}"))?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err(format!("{path}: not a regular file"));
+    }
+    let len = metadata.len();
     let start = len.saturating_sub(1024 * 1024);
     file.seek(SeekFrom::Start(start))
         .map_err(|e| e.to_string())?;
@@ -96,10 +102,17 @@ impl Follower {
         let mut out = vec![];
         for (source, offset) in self.offsets.iter_mut() {
             let path = system.path(Path::new(log_path(*source)));
-            let Ok(mut file) = std::fs::File::open(&path) else {
+            let Ok(mut file) = system::open_read(&path) else {
                 continue;
             };
-            let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            let Ok(metadata) = file
+                .metadata()
+                .map_err(|_| ())
+                .and_then(|m| if m.is_file() { Ok(m) } else { Err(()) })
+            else {
+                continue;
+            };
+            let len = metadata.len();
             if len < *offset {
                 *offset = 0;
             }
@@ -153,7 +166,8 @@ fn request_supervisor(system: &impl System, word: &str) -> Result<Value> {
 }
 
 fn screenshot(system: &impl System) -> Result<Value> {
-    let path = format!("/tmp/splendid-shot-{}.png", std::process::id());
+    // Unpredictable: the capture service writes it, and /tmp is shared.
+    let path = format!("/tmp/splendid-shot-{}.png", random_hex(12));
     let param = json!({"path": path, "method": "DISPLAY", "format": "PNG"});
     let taken = system::luna(
         system,
@@ -325,17 +339,17 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
                 .unwrap_or_else(|| format!("{}/preferences.json", PREFERENCE_DIRS[0]));
             // Keep the launcher's ownership: write in place through the atomic writer, then
             // restart it so it reads the new file.
-            let owner = std::fs::metadata(system.path(Path::new(&path))).ok();
-            system::write(system, &path, &bytes, 0o600)?;
             #[cfg(unix)]
-            if let Some(meta) = owner {
+            let owner = {
                 use std::os::unix::fs::MetadataExt;
-                let _ = std::os::unix::fs::chown(
-                    system.path(Path::new(&path)),
-                    Some(meta.uid()),
-                    Some(meta.gid()),
-                );
-            }
+                std::fs::symlink_metadata(system.path(Path::new(&path)))
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .map(|m| (m.uid(), m.gid()))
+            };
+            #[cfg(not(unix))]
+            let owner = None;
+            system::write_owned(system, &path, &bytes, 0o600, owner)?;
             let _ = request_supervisor(system, "restart");
             Ok(json!({"path": path}))
         }
@@ -358,7 +372,45 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
     }
 }
 
-fn hello(system: &impl System, device_id: &str) -> Hello {
+/// A request is obeyed only when the pinned server key signed it for this TV and this connection,
+/// with an id above every one already obeyed on it (no replays within the connection).
+pub fn signed_by_server(
+    key: &str,
+    device_id: &str,
+    nonce: &str,
+    last_id: u64,
+    id: u64,
+    command: &Command,
+    signature: &str,
+) -> bool {
+    id > last_id
+        && splendid_protocol::verify_hex(
+            key,
+            &splendid_protocol::request_message(device_id, nonce, id, command),
+            signature,
+        )
+}
+
+/// Fresh random hex (from the kernel); a time-and-pid digest only if that cannot be read.
+fn random_hex(bytes: usize) -> String {
+    use std::io::Read;
+    let mut buf = vec![0u8; bytes];
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut buf))
+        .is_err()
+    {
+        let seed = format!(
+            "{}{:?}{:?}",
+            std::process::id(),
+            Instant::now(),
+            std::time::SystemTime::now()
+        );
+        buf = Sha256::digest(seed.as_bytes())[..bytes.min(32)].to_vec();
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hello(system: &impl System, device_id: &str, nonce: &str) -> Hello {
     let model = system::luna(
         system,
         "com.webos.service.tv.systemproperty",
@@ -370,6 +422,7 @@ fn hello(system: &impl System, device_id: &str) -> Hello {
     Hello {
         protocol: PROTOCOL,
         device_id: device_id.into(),
+        nonce: nonce.into(),
         model,
         webos: system::text(system, "/etc/starfish-release"),
         app_version: crate::app_dir(system).and_then(|d| safety::installed_version(system, &d)),
@@ -416,8 +469,13 @@ pub fn run(system: &(impl System + Sync)) -> Result<()> {
             .ok_or("No device token")?
             .to_owned();
         let device_id = config["deviceId"].as_str().unwrap_or(APP).to_owned();
+        let key = config["serverKey"]
+            .as_str()
+            .filter(|k| splendid_protocol::valid_public_key(k))
+            .ok_or("No server key: pair the TV again (splendidctl remote set URL TOKEN KEY)")?
+            .to_owned();
         let started = Instant::now();
-        match session(system, &base, &token, &device_id) {
+        match session(system, &base, &token, &key, &device_id) {
             Ok(()) => {}
             Err(e) => safety::log(system, &format!("agent: {e}")),
         }
@@ -429,7 +487,13 @@ pub fn run(system: &(impl System + Sync)) -> Result<()> {
     }
 }
 
-fn session(system: &(impl System + Sync), base: &str, token: &str, device_id: &str) -> Result<()> {
+fn session(
+    system: &(impl System + Sync),
+    base: &str,
+    token: &str,
+    key: &str,
+    device_id: &str,
+) -> Result<()> {
     let mut request = socket_url(base)?
         .into_client_request()
         .map_err(|e| e.to_string())?;
@@ -441,9 +505,14 @@ fn session(system: &(impl System + Sync), base: &str, token: &str, device_id: &s
     );
     let (mut socket, _) = tungstenite::connect(request).map_err(|e| format!("connect: {e}"))?;
     set_timeout(&mut socket);
-    if !send(&mut socket, &AgentMessage::Hello(hello(system, device_id))) {
+    let nonce = random_hex(16);
+    if !send(
+        &mut socket,
+        &AgentMessage::Hello(hello(system, device_id, &nonce)),
+    ) {
         return Err("hello not sent".into());
     }
+    let mut last_id = 0u64;
     safety::log(system, &format!("agent connected to {base}"));
     let (tx, rx) = mpsc::channel::<AgentMessage>();
     let mut follower = Follower::default();
@@ -454,7 +523,27 @@ fn session(system: &(impl System + Sync), base: &str, token: &str, device_id: &s
         loop {
             match socket.read() {
                 Ok(Message::Text(text)) => match serde_json::from_str::<ServerMessage>(&text) {
-                    Ok(ServerMessage::Request { id, command }) => {
+                    Ok(ServerMessage::Request {
+                        id,
+                        command,
+                        signature,
+                    }) => {
+                        if !signed_by_server(
+                            key, device_id, &nonce, last_id, id, &command, &signature,
+                        ) {
+                            safety::log(
+                                system,
+                                "agent: refused a request the paired server did not sign",
+                            );
+                            let _ = tx.send(AgentMessage::Reply(Reply {
+                                id,
+                                ok: false,
+                                result: Value::Null,
+                                error: Some("Refused: not signed by the paired server".into()),
+                            }));
+                            continue;
+                        }
+                        last_id = id;
                         if let Command::Follow { source, on } = &command {
                             if *on {
                                 follower.start(system, *source);
@@ -531,11 +620,15 @@ fn session(system: &(impl System + Sync), base: &str, token: &str, device_id: &s
     })
 }
 
-/// Writes the agent configuration (root only, 0600: it holds the device token).
-pub fn configure(system: &impl System, url: &str, token: &str) -> Result<Value> {
+/// Writes the agent configuration (root only, 0600: it holds the device token) with the server
+/// key to pin.
+pub fn configure(system: &impl System, url: &str, token: &str, key: &str) -> Result<Value> {
     socket_url(url)?;
     if token.len() < 16 || !token.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("The device token must be at least 16 printable characters".into());
+    }
+    if !splendid_protocol::valid_public_key(key) {
+        return Err("The server key must be the 64 hex characters the server shows".into());
     }
     let device_id = system::json(system, safety::AGENT_CONFIG)
         .ok()
@@ -550,7 +643,13 @@ pub fn configure(system: &impl System, url: &str, token: &str) -> Result<Value> 
             format!("tv-{:x}", Sha256::digest(seed.as_bytes()))[..19].to_owned()
         });
     system::mkdir(system, crate::STATE)?;
-    let config = json!({"url": url, "token": token, "deviceId": device_id, "enabled": true});
+    let config = json!({
+        "url": url,
+        "token": token,
+        "serverKey": key.to_ascii_lowercase(),
+        "deviceId": device_id,
+        "enabled": true
+    });
     let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
     system::write(system, safety::AGENT_CONFIG, &bytes, 0o600)?;
     safety::install_hook(system)?;

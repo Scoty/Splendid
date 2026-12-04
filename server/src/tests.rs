@@ -30,7 +30,8 @@ async fn start() -> (SocketAddr, Shared, std::path::PathBuf) {
     let app = Arc::new(App {
         config,
         store,
-        hub: Hub::default(),
+        hub: Hub::new(splendid_protocol::SigningKey::from_seed([5; 32])),
+        server_key: splendid_protocol::SigningKey::from_seed([5; 32]).public_hex(),
         admin,
         hosts,
     });
@@ -71,9 +72,16 @@ async fn http(
     }
     request.push_str("\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();
-    stream.write_all(body).await.unwrap();
+    // The server may answer (and close) before the whole body is sent: a refused upload.
+    let _ = stream.write_all(body).await;
     let mut reply = vec![];
-    stream.read_to_end(&mut reply).await.unwrap();
+    let mut buf = vec![0u8; 65536];
+    loop {
+        match stream.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => reply.extend_from_slice(&buf[..n]),
+        }
+    }
     let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     let head = String::from_utf8_lossy(&reply[..split]).into_owned();
     let status = head.split(' ').nth(1).unwrap().parse().unwrap();
@@ -121,20 +129,38 @@ async fn send(agent: &mut Agent, message: &AgentMessage) {
         .unwrap();
 }
 
+/// The next request, checked the way the TV checks it: signed by the server's key for this TV
+/// and this connection's nonce.
 async fn next_request(agent: &mut Agent) -> (u64, Command) {
+    let public = splendid_protocol::SigningKey::from_seed([5; 32]).public_hex();
     loop {
         if let tungstenite::Message::Text(text) = agent.next().await.unwrap().unwrap()
-            && let ServerMessage::Request { id, command } = serde_json::from_str(&text).unwrap()
+            && let ServerMessage::Request {
+                id,
+                command,
+                signature,
+            } = serde_json::from_str(&text).unwrap()
         {
+            let message = splendid_protocol::request_message("tv-local", NONCE, id, &command);
+            assert!(
+                splendid_protocol::verify_hex(&public, &message, &signature),
+                "signed"
+            );
+            let forged =
+                splendid_protocol::request_message("tv-local", "other-nonce", id, &command);
+            assert!(!splendid_protocol::verify_hex(&public, &forged, &signature));
             return (id, command);
         }
     }
 }
 
+const NONCE: &str = "0123456789abcdef";
+
 fn hello(protocol: u32) -> AgentMessage {
     AgentMessage::Hello(Hello {
         protocol,
         device_id: "tv-local".into(),
+        nonce: NONCE.into(),
         model: Some("OLED65C5".into()),
         webos: Some("10.2.0".into()),
         app_version: Some("0.1.0".into()),
@@ -218,6 +244,14 @@ async fn browser_guards() {
     .await;
     assert_eq!(cross.status, 403);
     // Builds: only ar archives with plain names.
+    // Without the token the body is not even read.
+    let big = vec![b'!'; 4 * 1024 * 1024];
+    assert_eq!(
+        http(addr, "POST", "/api/builds?name=a.ipk", &[], &big)
+            .await
+            .status,
+        401
+    );
     let not_ipk = http(addr, "POST", "/api/builds?name=a.ipk", &[AUTH], b"<html>").await;
     assert_eq!(not_ipk.status, 400);
     let bad_name = http(
@@ -245,6 +279,11 @@ async fn tv_round_trip() {
     assert_eq!(
         added["url"],
         json!(format!("http://tv-server.test:{}", addr.port()))
+    );
+    assert_eq!(
+        added["key"],
+        json!(splendid_protocol::SigningKey::from_seed([5; 32]).public_hex()),
+        "the pairing command carries the key to pin"
     );
 
     // Unknown tokens cannot connect; the admin token is not a device token.
