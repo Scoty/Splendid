@@ -20,8 +20,6 @@ use std::{
 use time::OffsetDateTime;
 #[path = "album_view.rs"]
 mod album_view;
-#[path = "game_view.rs"]
-mod game_view;
 #[path = "library_view.rs"]
 mod library_view;
 #[path = "mini_view.rs"]
@@ -970,9 +968,6 @@ pub fn scene_with_pill(
     } else {
         movie_view::warm(&mut out, state);
     }
-    if state.game.is_some() || state.game_closing.is_some() {
-        game_view::game_card(&mut out, state, assets);
-    }
     if state.album.is_some() || state.album_closing.is_some() {
         album_view::album_card(&mut out, state, assets);
     }
@@ -1546,7 +1541,6 @@ fn brand_mark(out: &mut Scene, assets: &Assets, app: &App, rect: Rect, language:
                 "live-tv" => ("tv", language.t("liveTV")),
                 "homebrew" => ("coffee", language.t("homebrew")),
                 "browser" => ("globe", language.t("browser")),
-                "moonlight" => ("moonlight", "Moonlight"),
                 "gaming" => ("gaming", app.title.as_str()),
                 _ => ("generic", app.title.as_str()),
             };
@@ -4006,7 +4000,6 @@ fn keyboard(out: &mut Scene, state: &State, assets: &Assets) {
     out.text(
         match state.keyboard_field {
             TextField::HomeAddress => "Home Assistant server",
-            TextField::MoonlightAddress => "PC IPv4 address",
             TextField::Location => language.t("cityPostcode"),
             TextField::Name => language.t("greetingName"),
             TextField::InputName => language.t("inputName"),

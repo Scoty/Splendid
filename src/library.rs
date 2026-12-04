@@ -43,7 +43,7 @@ pub struct LibItem {
 #[derive(Clone, Debug)]
 pub struct Library {
     pub games: bool,
-    /// Stack source: "media" (media), "moonlight", "jellyfin" or "plex".
+    /// Stack source: "jellyfin" or "plex".
     pub source: String,
     /// Album lists: square cards.
     pub square: bool,
@@ -433,7 +433,7 @@ pub fn poll() -> Vec<Reply> {
     service().replies.lock().unwrap().try_iter().collect()
 }
 
-use crate::state::{Direction, Effect, GameCard, State, TextField};
+use crate::state::{Direction, Effect, State, TextField};
 
 impl State {
     /// View Library on a Home row: the page with every card of that stack.
@@ -442,36 +442,25 @@ impl State {
             return vec![];
         };
         let config = self.preferences.stacks[stack].clone();
-        let games = config.source == "moonlight";
-        let server = matches!(config.source.as_str(), "jellyfin" | "plex");
-        let tabs: Vec<(String, String)> = if server {
-            vec![(
-                config.collection.clone(),
-                crate::stacks::collection_label(&config),
-            )]
-        } else {
-            crate::stacks::GAME_COLLECTIONS
-                .iter()
-                .map(|(id, label)| ((*id).to_owned(), (*label).to_owned()))
-                .collect()
-        };
+        if !matches!(config.source.as_str(), "jellyfin" | "plex") {
+            return vec![];
+        }
+        let tabs = vec![(
+            config.collection.clone(),
+            crate::stacks::collection_label(&config),
+        )];
         // Every Library opens on its leftmost tab.
         let tab = 0;
-        let title = if config.source == "jellyfin" {
-            "Jellyfin".to_owned()
-        } else if config.source == "plex" {
-            "Plex".to_owned()
+        let title = if config.source == "plex" {
+            "Plex"
         } else {
-            "Games".to_owned()
-        };
-        let mut library = Library::new(games, title, tabs, tab, Target::StackCard(row, index));
+            "Jellyfin"
+        }
+        .to_owned();
+        let mut library = Library::new(false, title, tabs, tab, Target::StackCard(row, index));
         library.source = config.source.clone();
         library.square =
             config.source == "jellyfin" && crate::jellyfin::music_collection(&config.collection);
-        if games {
-            library.items = self.library_game_items(&library);
-            library.loaded = 1;
-        }
         self.library = Some(library);
         self.library_closing = None;
         self.focus_tweens.clear();
@@ -491,42 +480,6 @@ impl State {
         self.dirty = true;
     }
 
-    fn library_game_items(&self, library: &Library) -> Vec<LibItem> {
-        let query = library.query.trim().to_lowercase();
-        self.preferences
-            .games
-            .select(
-                library.tab_id(),
-                &self.moonlight_items,
-                &self.moonlight_games,
-            )
-            .into_iter()
-            .filter(|item| query.is_empty() || item.title.to_lowercase().contains(&query))
-            .map(|item| LibItem {
-                id: item.id,
-                title: item.title,
-                poster_url: String::new(),
-                poster: item.poster,
-            })
-            .collect()
-    }
-
-    /// The Apollo list changed: the open games Library shows it at once.
-    pub fn library_games_changed(&mut self) {
-        let Some(library) = self.library.as_ref().filter(|l| l.games) else {
-            return;
-        };
-        let items = self.library_game_items(library);
-        if let Some(library) = self.library.as_mut() {
-            library.items = items;
-            library.total = library.items.len();
-            library.grid_focus = library
-                .grid_focus
-                .min(library.items.len().saturating_sub(1));
-        }
-        self.dirty = true;
-    }
-
     /// Back, tabs, search (and its clear button) from left to right.
     pub fn library_header(&self) -> Vec<Target> {
         let Some(library) = self.library.as_ref() else {
@@ -542,31 +495,22 @@ impl State {
     }
 
     fn library_select_tab(&mut self, tab: usize) {
-        let games = {
-            let Some(library) = self.library.as_mut() else {
-                return;
-            };
-            library.pending_tab = None;
-            if library.tab == tab && library.query.is_empty() {
-                return;
-            }
-            library.tab = tab;
-            library.query.clear();
-            library.reset();
-            library.games
+        let Some(library) = self.library.as_mut() else {
+            return;
         };
-        if games {
-            self.library_games_changed();
-            if let Some(library) = self.library.as_mut() {
-                library.loaded = 1;
-            }
+        library.pending_tab = None;
+        if library.tab == tab && library.query.is_empty() {
+            return;
         }
+        library.tab = tab;
+        library.query.clear();
+        library.reset();
         self.dirty = true;
     }
 
     /// Search typed on the keyboard takes effect.
     pub fn library_commit_search(&mut self) {
-        let games = {
+        {
             let Some(library) = self.library.as_mut() else {
                 return;
             };
@@ -576,13 +520,6 @@ impl State {
             }
             library.query = typed;
             library.reset();
-            library.games
-        };
-        if games {
-            self.library_games_changed();
-            if let Some(library) = self.library.as_mut() {
-                library.loaded = 1;
-            }
         }
         if self.library.as_ref().is_some_and(|l| l.items.is_empty()) {
             self.focus = Target::LibSearch;
@@ -590,18 +527,8 @@ impl State {
         self.dirty = true;
     }
 
-    /// Typing in the games Library filters as each letter comes.
-    pub fn library_typed(&mut self) {
-        if self.library.as_ref().is_some_and(|l| l.games) {
-            if let Some(library) = self.library.as_mut() {
-                library.query = library.draft.trim().to_owned();
-                library.scroll = 0.;
-                library.scroll_goal = 0.;
-                library.grid_focus = 0;
-            }
-            self.library_games_changed();
-        }
-    }
+    /// Server libraries search when the keyboard closes, not per letter.
+    pub fn library_typed(&mut self) {}
 
     fn library_grid_entry(&self) -> Option<Target> {
         let library = self.library.as_ref()?;
@@ -719,22 +646,6 @@ impl State {
             id: i.id,
         };
         let item = card(item);
-        if library.games {
-            let hdr = self
-                .moonlight_games
-                .iter()
-                .find(|g| g.id == item.id)
-                .is_some_and(|g| g.hdr);
-            self.game = Some(GameCard::new(
-                &item,
-                &self.preferences.moonlight.host_name,
-                self.moonlight_online,
-                hdr,
-                Target::LibCard(index),
-            ));
-            self.focus = Target::GamePlay;
-            return vec![Effect::GameInfo(item.id, item.title.clone())];
-        }
         if crate::jellyfin::is_album(item.id) {
             return self.open_album(item, Target::LibCard(index));
         }

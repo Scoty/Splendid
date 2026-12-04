@@ -62,7 +62,7 @@ pub const HOME_ROW_MAX: usize = 20;
 
 /// Whether rows of this source end with the View Library card.
 pub fn has_library(source: &str) -> bool {
-    matches!(source, "moonlight" | "jellyfin" | "plex")
+    matches!(source, "jellyfin" | "plex")
 }
 
 /// Posters the n-th visible row shows on Home (the library card not counted).
@@ -106,48 +106,23 @@ fn visible_rows(state: &crate::state::State) -> impl Iterator<Item = (usize, &St
 }
 
 /// (id, name, available now).
-pub const SOURCES: [(&str, &str, bool); 3] = [
-    ("moonlight", "Moonlight", true),
-    ("jellyfin", "Jellyfin", true),
-    ("plex", "Plex", true),
-];
-/// Games stack categories (Moonlight); history is kept by Splendid.
-pub const GAME_COLLECTIONS: [(&str, &str); 4] = [
-    ("recent", "Recently played"),
-    ("added", "Recently added"),
-    ("all", "All games"),
-    ("favorites", "Favorites"),
-];
+pub const SOURCES: [(&str, &str, bool); 2] =
+    [("jellyfin", "Jellyfin", true), ("plex", "Plex", true)];
 /// Collection, Type, Card shape, Show on Home, Move up, Move down, Remove.
 pub const OPTION_COUNT: usize = 7;
 
 /// Sources whose stack options have no Type row and end with a sign-out row:
 /// Collection, Card shape, Show on Home, Move up, Move down, Sign out, Remove.
 pub fn compact(source: &str) -> bool {
-    matches!(source, "moonlight" | "jellyfin" | "plex")
+    matches!(source, "jellyfin" | "plex")
 }
-pub fn option_count(source: &str) -> usize {
-    if source == "moonlight" {
-        7
-    } else {
-        OPTION_COUNT
-    }
+pub fn option_count(_source: &str) -> usize {
+    OPTION_COUNT
 }
 
 /// Every "what" choice: the fixed ones, then bookmark folders and collections
 /// (id, label) from the linked account.
 pub fn collection_choices(state: &crate::state::State, stack: usize) -> Vec<(String, String)> {
-    if state
-        .preferences
-        .stacks
-        .get(stack)
-        .is_some_and(|s| s.source == "moonlight")
-    {
-        return GAME_COLLECTIONS
-            .iter()
-            .map(|(id, label)| ((*id).to_owned(), (*label).to_owned()))
-            .collect();
-    }
     if state
         .preferences
         .stacks
@@ -177,15 +152,6 @@ pub fn collection_choices(state: &crate::state::State, stack: usize) -> Vec<(Str
 
 /// Home row title for a collection and type, e.g. "New Movies".
 pub fn row_title(stack: &StackConfig) -> String {
-    if stack.source == "moonlight" {
-        return match stack.collection.as_str() {
-            "recent" => "Recently played",
-            "added" => "Recently added games",
-            "favorites" => "Favorite games",
-            _ => "Games",
-        }
-        .to_owned();
-    }
     if matches!(stack.source.as_str(), "jellyfin" | "plex") {
         return collection_label(stack);
     }
@@ -199,13 +165,6 @@ pub fn source_name(id: &str) -> &'static str {
         .map_or("Media server", |s| s.1)
 }
 pub fn collection_label(stack: &StackConfig) -> String {
-    if stack.source == "moonlight" {
-        return GAME_COLLECTIONS
-            .iter()
-            .find(|c| c.0 == stack.collection)
-            .map_or("All games", |c| c.1)
-            .to_owned();
-    }
     if stack.source == "jellyfin" {
         return crate::jellyfin::COLLECTIONS
             .iter()
@@ -225,7 +184,7 @@ pub fn collection_label(stack: &StackConfig) -> String {
 #[serde(default)]
 pub struct StackConfig {
     pub name: String,
-    /// "moonlight", "jellyfin", "plex".
+    /// "jellyfin" or "plex".
     pub source: String,
     /// "fresh", "popular", "hot", "continue", "history", "bookmark:<id>", "pick:<id>".
     pub collection: String,

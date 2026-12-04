@@ -17,9 +17,6 @@ pub mod album;
 #[path = "mini.rs"]
 pub mod mini;
 pub use album::AlbumCard;
-#[path = "game.rs"]
-pub mod game;
-pub use game::GameCard;
 #[path = "movie.rs"]
 pub mod movie;
 pub use movie::MovieCard;
@@ -117,24 +114,12 @@ pub enum Target {
     StackSource(usize),
     StackOpt(usize),
     StackPick(usize),
-    /// Link page rows: 0 server address, 1 Connect.
-    MoonlightHost(usize),
-    MoonlightRetry,
-    MoonlightCancelButton,
     /// Jellyfin sign-in rows: servers found, then "Enter address with your phone".
     JellyfinServer(usize),
     JellyfinNewCode,
     JellyfinCancel,
     PlexNewCode,
     PlexCancel,
-    GameClose,
-    GamePlay,
-    GameWake,
-    GameQuit,
-    GameFavorite,
-    GameTrailer,
-    /// Screenshot thumbnail on the game card.
-    GameShot(usize),
     /// Album card: close, Play, Shuffle, a song row.
     AlbumClose,
     AlbumPlay,
@@ -245,8 +230,6 @@ pub enum SettingsLevel {
     /// Add Stack: choose a source.
     StackAdd,
     /// media X (media) device-code link.
-    MoonlightHosts,
-    MoonlightPin,
     /// Jellyfin server choice and Quick Connect code.
     JellyfinLink,
     /// plex.tv PIN sign-in.
@@ -319,7 +302,6 @@ pub enum TextField {
     Name,
     InputName,
     HomeAddress,
-    MoonlightAddress,
     /// Library page search.
     Library,
 }
@@ -359,24 +341,10 @@ pub enum Effect {
     PlexCancel,
     /// Fetch the Plex libraries offered as row contents.
     PlexViews,
-    MoonlightProbe(String),
-    MoonlightDiscover(String),
-    MoonlightPair(crate::moonlight::Host),
-    MoonlightCancel,
-    MoonlightWake,
-    MoonlightPlay(i64),
-    /// Close the running game on the PC (Apollo /cancel).
-    MoonlightQuit,
-    /// Rebuild every Games stack from the last Apollo list (no network).
-    MoonlightRefilter,
-    /// Look the game up on Steam for its card (id, title).
-    GameInfo(i64, String),
     /// Songs and cover of a Jellyfin album card.
     AlbumDetails(i64),
     /// Play an album from this song, in order or shuffled.
     AlbumPlay(i64, usize, bool),
-    /// Play the Steam trailer of the open game card in Splendid's player.
-    GameTrailer,
     /// Fetch cards for every configured stack.
     StacksRefresh,
     /// Fetch the account's bookmark folders and kino.pub collections.
@@ -467,25 +435,6 @@ pub struct State {
     /// Libraries of the Plex server: ("section:<key>", title).
     pub plex_views: Vec<(String, String)>,
     /// Typed media X site before it is saved.
-    pub moonlight_hosts: Vec<crate::moonlight::Host>,
-    pub moonlight_retry_host: Option<crate::moonlight::Host>,
-    pub moonlight_pair_error: bool,
-    pub moonlight_discovery_start: Option<Instant>,
-    pub moonlight_pin: Option<String>,
-    pub moonlight_status: Option<String>,
-    pub moonlight_ip_draft: String,
-    pub moonlight_online: bool,
-    pub moonlight_games: Vec<crate::moonlight::Game>,
-    /// The whole Apollo list; Games stacks pick from it (`moonlight_refilter`).
-    pub moonlight_items: Vec<crate::stacks::StackItem>,
-    /// Steam store details per Apollo app id, filled in the background.
-    pub game_info: std::collections::HashMap<i64, crate::steam::GameInfo>,
-    pub moonlight_pending: Option<i64>,
-    /// Splendid started a Moonlight stream; on return ask Apollo whether it still runs.
-    pub moonlight_launched: bool,
-    pub game: Option<GameCard>,
-    /// The game card fading out after Close/Back, as on the movie card.
-    pub game_closing: Option<(Box<GameCard>, Instant)>,
     pub album: Option<AlbumCard>,
     pub album_closing: Option<(Box<AlbumCard>, Instant)>,
     /// Background music and its queue.
@@ -675,21 +624,6 @@ impl State {
             plex_error: false,
             plex_qr: vec![],
             plex_views: vec![],
-            moonlight_hosts: Vec::new(),
-            moonlight_retry_host: None,
-            moonlight_pair_error: false,
-            moonlight_discovery_start: None,
-            moonlight_pin: None,
-            moonlight_status: None,
-            moonlight_ip_draft: String::new(),
-            moonlight_online: false,
-            moonlight_games: Vec::new(),
-            moonlight_items: Vec::new(),
-            game_info: Default::default(),
-            moonlight_pending: None,
-            moonlight_launched: false,
-            game: None,
-            game_closing: None,
             album: None,
             album_closing: None,
             music: Default::default(),
@@ -1081,80 +1015,14 @@ impl State {
     pub fn stop_kinetic(&mut self) {
         self.kinetic_velocity = 0.;
     }
-    /// Close the game card: focus goes back to its Home card, which has not
-    /// moved, and the card fades out over it.
-    pub fn close_game(&mut self) {
-        if let Some(g) = self.game.take() {
-            self.focus = g.restore.clone();
-            self.game_closing = Some((Box::new(g), Instant::now()));
-            self.dirty = true;
-        }
-    }
-    pub fn game_tick(&mut self) {
-        if self
-            .game_closing
-            .as_ref()
-            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() >= movie::CLOSE_TIME)
-        {
-            self.game_closing = None;
-            self.dirty = true;
-        }
-        if self.game_closing.is_some() && !self.preferences.reduced_motion {
-            self.dirty = true;
-        }
-        let Some(g) = self.game.as_mut() else {
-            return;
-        };
-        let info = self.game_info.get(&g.id);
-        let now = Instant::now();
-        if g.shown.is_none()
-            && (info.is_some() || g.opened.elapsed().as_secs_f32() >= game::GAME_WAIT)
-        {
-            g.shown = Some(now);
-            self.dirty = true;
-        }
-        if g.backdrop_at.is_none() && info.is_some_and(|i| i.steam_id > 0 && i.hero.is_some()) {
-            g.backdrop_at = Some(now);
-            self.dirty = true;
-        }
-        // A frame is drawn only when dirty: keep drawing through the entrance.
-        if self.game_animating() {
-            self.dirty = true;
-        }
-    }
-    pub fn game_animating(&self) -> bool {
-        if self.preferences.reduced_motion {
-            return false;
-        }
-        self.game.as_ref().is_some_and(|g| {
-            g.opened.elapsed().as_secs_f32() < movie::OPEN_TIME
-                || g.shown
-                    .is_none_or(|t| t.elapsed().as_secs_f32() < movie::REVEAL_TIME)
-                || g.backdrop_at
-                    .is_some_and(|t| t.elapsed().as_secs_f32() < movie::BACKDROP_TIME)
-        })
-    }
     pub fn tick(&mut self) {
         self.screensaver_tick();
         if self.ambient_animating() {
             self.dirty = true;
         }
         self.movie_tick();
-        self.game_tick();
         self.album_tick();
         self.library_tick();
-        if self.settings_level == SettingsLevel::MoonlightHosts
-            && self.moonlight_hosts.is_empty()
-            && self
-                .moonlight_discovery_start
-                .is_some_and(|at| at.elapsed() > Duration::from_secs(8))
-            && self.moonlight_status.as_deref() == Some("Searching for PCs…")
-        {
-            self.moonlight_status = Some(
-                "No PCs found. Check Sunshine and make sure your PC is on the same network.".into(),
-            );
-            self.dirty = true;
-        }
         if !self.preferences.reduced_motion && self.kinetic_velocity.abs() >= 3. {
             let dt = self.kinetic_last.elapsed().as_secs_f32().min(0.05);
             self.kinetic_last = Instant::now();
@@ -1394,7 +1262,6 @@ impl State {
             || (self.stack_scroll.1 - self.stack_scroll.2).abs() > 0.35
             || self.stack_return.is_some()
             || self.movie_animating()
-            || self.game_animating()
             || self.album_animating()
             || self.album_closing.is_some()
             || self.library.as_ref().is_some_and(|l| l.animating())
@@ -1748,8 +1615,6 @@ impl State {
                 }
                 SettingsLevel::WallpaperPhotos => Target::Background(0),
                 SettingsLevel::StackAdd => Target::StackSource(0),
-                SettingsLevel::MoonlightHosts => Target::MoonlightHost(0),
-                SettingsLevel::MoonlightPin => Target::MoonlightCancelButton,
                 SettingsLevel::JellyfinLink => Target::JellyfinServer(0),
                 SettingsLevel::PlexLink => Target::PlexCancel,
                 SettingsLevel::StackConfig(_) => Target::StackOpt(0),
@@ -1828,8 +1693,6 @@ impl State {
         // closes; its rows keep their scroll for the card to return to.
         if self.movie.is_some()
             || self.movie_closing.is_some()
-            || self.game.is_some()
-            || self.game_closing.is_some()
             || self.album.is_some()
             || self.album_closing.is_some()
             || self.library.is_some()
@@ -2151,7 +2014,6 @@ impl State {
         }
         if self.playback.is_none()
             && self.movie.is_none()
-            && self.game.is_none()
             && self.album.is_none()
             && self.overlay.is_none()
             && self.ha_camera.is_none()
@@ -2226,77 +2088,6 @@ impl State {
         }
         if self.album.is_some() {
             return self.album_direction(direction);
-        }
-        if self.game.is_some() {
-            let online = self.game.as_ref().is_some_and(|g| g.online);
-            let running = self.game.as_ref().is_some_and(|g| g.running);
-            let trailer = self.game.as_ref().is_some_and(|g| {
-                self.game_info
-                    .get(&g.id)
-                    .is_some_and(|i| i.steam_id > 0 && !i.trailer.is_empty())
-            });
-            // Screenshots on the card: as many as the layout fitted.
-            let shots: Vec<Target> = controls
-                .iter()
-                .filter(|c| matches!(c.target, Target::GameShot(_)))
-                .map(|c| c.target.clone())
-                .collect();
-            let full = self.game.as_ref().map_or(0, |g| {
-                self.game_info
-                    .get(&g.id)
-                    .map_or(0, |i| i.screenshots_full.len())
-            });
-            if let Some(g) = self.game.as_mut()
-                && let Some(n) = g.shot
-            {
-                // Viewer open: left and right page through, up/down do nothing.
-                if full > 0 {
-                    g.shot = Some(match direction {
-                        Direction::Left => (n + full - 1) % full,
-                        Direction::Right => (n + 1) % full,
-                        _ => n,
-                    });
-                    self.dirty = true;
-                }
-                return vec![];
-            }
-            // Rows: close (top), buttons, screenshots. Left/right move inside a
-            // row, up/down between rows.
-            let mut targets = vec![Target::GamePlay];
-            if running {
-                targets.push(Target::GameQuit);
-            }
-            if !online {
-                targets.push(Target::GameWake);
-            }
-            if trailer {
-                targets.push(Target::GameTrailer);
-            }
-            targets.push(Target::GameFavorite);
-            let next = match (&self.focus, direction) {
-                (Target::GameClose, Direction::Down | Direction::Left) => Some(Target::GamePlay),
-                (Target::GameClose, _) => None,
-                (Target::GameShot(_), Direction::Up) => Some(Target::GamePlay),
-                (Target::GameShot(n), Direction::Left) => n.checked_sub(1).map(Target::GameShot),
-                (Target::GameShot(n), Direction::Right) => shots
-                    .iter()
-                    .find(|t| **t == Target::GameShot(n + 1))
-                    .cloned(),
-                (Target::GameShot(_), Direction::Down) => None,
-                (focus, direction) => {
-                    let current = targets.iter().position(|t| t == focus).unwrap_or(0);
-                    match direction {
-                        Direction::Left => current.checked_sub(1).map(|i| targets[i].clone()),
-                        Direction::Right => targets.get(current + 1).cloned(),
-                        Direction::Up => Some(Target::GameClose),
-                        Direction::Down => shots.first().cloned(),
-                    }
-                }
-            };
-            if let Some(next) = next {
-                self.focus(next, controls);
-            }
-            return vec![];
         }
         if self.library.is_some() && self.overlay.is_none() {
             return self.library_direction(direction);
@@ -2678,7 +2469,6 @@ impl State {
                             7
                         },
                     )),
-                    Target::MoonlightHost(i) => Some((i, self.moonlight_hosts.len() + 2)),
                     Target::StackPick(i) => Some((
                         i,
                         match self.settings_level {
@@ -2696,7 +2486,6 @@ impl State {
                         Target::StackRow(_) => Target::StackRow(n),
                         Target::StackSource(_) => Target::StackSource(n),
                         Target::StackOpt(_) => Target::StackOpt(n),
-                        Target::MoonlightHost(_) => Target::MoonlightHost(n),
                         _ => Target::StackPick(n),
                     };
                     let next = match direction {
@@ -3254,15 +3043,6 @@ impl State {
                 self.dirty = true;
                 return;
             }
-            if self.keyboard_field == TextField::MoonlightAddress {
-                self.moonlight_ip_draft.extend(
-                    text.chars()
-                        .filter(|c| c.is_ascii_digit() || *c == '.')
-                        .take(15),
-                );
-                self.dirty = true;
-                return;
-            }
             if self.keyboard_field == TextField::Library {
                 if let Some(library) = self.library.as_mut() {
                     let room = 80usize.saturating_sub(library.draft.chars().count());
@@ -3319,8 +3099,6 @@ impl State {
         if self.text_input_active() {
             if self.keyboard_field == TextField::HomeAddress {
                 self.ha_address_draft.pop();
-            } else if self.keyboard_field == TextField::MoonlightAddress {
-                self.moonlight_ip_draft.pop();
             } else if self.keyboard_field == TextField::Library {
                 if let Some(library) = self.library.as_mut() {
                     library.draft.pop();
@@ -3363,14 +3141,6 @@ impl State {
     fn commit_text_input(&mut self) -> Vec<Effect> {
         if self.keyboard_field == TextField::Library {
             self.library_commit_search();
-            return vec![];
-        }
-        if self.keyboard_field == TextField::MoonlightAddress {
-            let ip = std::mem::take(&mut self.moonlight_ip_draft);
-            if !ip.is_empty() {
-                self.moonlight_status = Some("Checking PC address…".into());
-                return vec![Effect::MoonlightProbe(ip)];
-            }
             return vec![];
         }
         if self.keyboard_field == TextField::HomeAddress {
@@ -3433,8 +3203,6 @@ impl State {
             self.greeting_name_draft = query;
         } else if self.keyboard_field == TextField::InputName {
             self.input_name = query;
-        } else if self.keyboard_field == TextField::MoonlightAddress {
-            self.moonlight_ip_draft = query;
         } else if self.keyboard_field == TextField::Library {
             if let Some(library) = self.library.as_mut() {
                 library.draft = query;
@@ -3450,7 +3218,6 @@ impl State {
     pub fn editing_text(&self) -> &str {
         match self.keyboard_field {
             TextField::HomeAddress => &self.ha_address_draft,
-            TextField::MoonlightAddress => &self.moonlight_ip_draft,
             TextField::Location => &self.weather.query,
             TextField::Name => &self.greeting_name_draft,
             TextField::InputName => &self.input_name,
@@ -3482,7 +3249,6 @@ impl State {
             self.overlay = Some(Overlay::SystemKeyboard);
             self.focus = match field {
                 TextField::HomeAddress => Target::SmartAddress,
-                TextField::MoonlightAddress => Target::MoonlightHost(self.moonlight_hosts.len()),
                 TextField::Location => Target::WeatherQuery,
                 TextField::Name => Target::GreetingName,
                 TextField::InputName => Target::InputRename,
@@ -3513,7 +3279,6 @@ impl State {
     fn keyboard_return(&self) -> Target {
         match self.keyboard_field {
             TextField::HomeAddress => Target::SmartAddress,
-            TextField::MoonlightAddress => Target::MoonlightHost(self.moonlight_hosts.len()),
             TextField::Location => Target::WeatherSearch,
             TextField::Name => Target::GreetingName,
             TextField::InputName => Target::InputRename,
@@ -3584,54 +3349,13 @@ impl State {
         if self.album.is_some() {
             return self.album_activate();
         }
-        if self.game.is_none()
-            && self.overlay.is_none()
+        if self.overlay.is_none()
             && self.ha_camera.is_none()
             && let Some(effects) = self.widget_activate()
         {
             return effects;
         }
-        if let Some(g) = self.game.as_mut()
-            && g.shot.is_some()
-        {
-            g.shot = None;
-            self.dirty = true;
-            return vec![];
-        }
-        if let Some(Target::GameShot(n)) = self.game.as_ref().map(|_| self.focus.clone()) {
-            if let Some(g) = self.game.as_mut() {
-                g.shot = Some(n);
-                self.dirty = true;
-            }
-            return vec![];
-        }
-        if let Some(game) = self.game.as_ref() {
-            let id = game.id;
-            match self.focus {
-                Target::GameClose => {
-                    self.close_game();
-                    return vec![];
-                }
-                Target::GameWake => return vec![Effect::MoonlightWake],
-                Target::GameQuit => return vec![Effect::MoonlightQuit],
-                Target::GamePlay => {
-                    self.preferences.games.record_play(id);
-                    return vec![
-                        Effect::Save,
-                        Effect::MoonlightPlay(id),
-                        Effect::MoonlightRefilter,
-                    ];
-                }
-                Target::GameTrailer => return vec![Effect::GameTrailer],
-                Target::GameFavorite => {
-                    self.preferences.games.toggle_favorite(id);
-                    return vec![Effect::Save, Effect::MoonlightRefilter];
-                }
-                _ => return vec![],
-            }
-        }
         if self.overlay.is_none()
-            && self.game.is_none()
             && let Some(effects) = self.library_activate()
         {
             return effects;
@@ -3663,25 +3387,6 @@ impl State {
                     return self.open_library(row, index);
                 }
                 let items = self.stack_items.get(stack).map_or(&[][..], Vec::as_slice);
-                if self.preferences.stacks[stack].source == "moonlight" {
-                    if let Some(item) = items.get(index).cloned() {
-                        let hdr = self
-                            .moonlight_games
-                            .iter()
-                            .find(|g| g.id == item.id)
-                            .is_some_and(|g| g.hdr);
-                        self.game = Some(GameCard::new(
-                            &item,
-                            &self.preferences.moonlight.host_name,
-                            self.moonlight_online,
-                            hdr,
-                            Target::StackCard(row, index),
-                        ));
-                        self.focus = Target::GamePlay;
-                        return vec![Effect::GameInfo(item.id, item.title.clone())];
-                    }
-                    return vec![];
-                }
                 if let Some(item) = items.get(index).filter(|i| crate::jellyfin::is_album(i.id)) {
                     return self.open_album(item.clone(), Target::StackCard(row, index));
                 }
@@ -3692,50 +3397,6 @@ impl State {
                     }
                     _ => vec![],
                 };
-            }
-            Target::MoonlightHost(i) => {
-                if let Some(host) = self.moonlight_hosts.get(i).cloned() {
-                    self.moonlight_pin = None;
-                    self.moonlight_retry_host = Some(host.clone());
-                    self.moonlight_pair_error = false;
-                    self.moonlight_status = Some("Waiting for Sunshine PIN approval…".into());
-                    // Never focus Back when entering PIN: a repeated OK would
-                    // immediately cancel pairing and return to host list.
-                    self.settings_push(SettingsLevel::MoonlightPin, Target::MoonlightCancelButton);
-                    return vec![Effect::MoonlightPair(host)];
-                }
-                if i == self.moonlight_hosts.len() {
-                    self.open_keyboard(TextField::MoonlightAddress);
-                    return vec![];
-                }
-                self.moonlight_hosts.clear();
-                self.moonlight_discovery_start = Some(Instant::now());
-                self.moonlight_status = Some("Searching for PCs…".into());
-                self.focus = Target::MoonlightHost(0);
-                return vec![Effect::MoonlightDiscover(
-                    self.preferences.moonlight.address.clone(),
-                )];
-            }
-            Target::MoonlightCancelButton => {
-                // A second remote OK from the preceding host selection must not
-                // cancel the newly opened pairing sheet during its entrance.
-                if self
-                    .panel_started
-                    .is_some_and(|t| t.elapsed() < Duration::from_millis(1000))
-                {
-                    return vec![];
-                }
-                return self.back();
-            }
-            Target::MoonlightRetry => {
-                if let Some(host) = self.moonlight_retry_host.clone() {
-                    self.moonlight_pin = None;
-                    self.moonlight_pair_error = false;
-                    self.moonlight_status = Some("Waiting for Sunshine PIN approval…".into());
-                    self.focus = Target::MoonlightCancelButton;
-                    return vec![Effect::MoonlightPair(host)];
-                }
-                return vec![];
             }
             Target::JellyfinServer(i) => {
                 if let Some(server) = self.jellyfin_servers.get(i) {
@@ -3768,34 +3429,6 @@ impl State {
                 if !source.2 {
                     self.notify(format!("{} stacks are coming soon", source.1));
                     return vec![];
-                }
-                if source.0 == "moonlight" && self.preferences.moonlight.paired {
-                    let first = !self
-                        .preferences
-                        .stacks
-                        .iter()
-                        .any(|s| s.source == "moonlight");
-                    let mut stack = crate::stacks::StackConfig {
-                        source: "moonlight".into(),
-                        collection: if first { "all" } else { "recent" }.into(),
-                        ..Default::default()
-                    };
-                    stack.name = crate::stacks::row_title(&stack);
-                    self.preferences.stacks.push(stack);
-                    self.stack_items.push(vec![]);
-                    let i = self.preferences.stacks.len() - 1;
-                    self.settings_level = SettingsLevel::Section;
-                    self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
-                    return vec![Effect::Save, Effect::MoonlightRefilter];
-                }
-                if source.0 == "moonlight" {
-                    self.moonlight_hosts.clear();
-                    self.moonlight_discovery_start = Some(Instant::now());
-                    self.moonlight_status = Some("Searching for PCs…".into());
-                    self.settings_push(SettingsLevel::MoonlightHosts, Target::MoonlightHost(0));
-                    return vec![Effect::MoonlightDiscover(
-                        self.preferences.moonlight.address.clone(),
-                    )];
                 }
                 if source.0 == "plex" && !self.preferences.plex.linked() {
                     self.plex_code = None;
@@ -3920,18 +3553,6 @@ impl State {
                                 }
                             }
                             self.notify("Signed out of Jellyfin");
-                        }
-                        5 => {
-                            self.preferences.moonlight = Default::default();
-                            for (j, s) in self.preferences.stacks.iter().enumerate() {
-                                if s.source == "moonlight"
-                                    && let Some(v) = self.stack_items.get_mut(j)
-                                {
-                                    v.clear();
-                                }
-                            }
-                            self.moonlight_games.clear();
-                            self.moonlight_status = Some("Splendid unpaired".into());
                         }
                         6 => {
                             self.preferences.stacks.remove(i);
@@ -4803,7 +4424,6 @@ impl State {
                 "Delete" => self.delete(),
                 "Clear" => match self.keyboard_field {
                     TextField::HomeAddress => self.ha_address_draft.clear(),
-                    TextField::MoonlightAddress => self.moonlight_ip_draft.clear(),
                     TextField::Location => self.weather.edit(String::new()),
                     TextField::Name => self.greeting_name_draft.clear(),
                     TextField::InputName => self.input_name.clear(),
@@ -4836,16 +4456,6 @@ impl State {
         self.pointer = false;
         self.dirty = true;
         if self.moving.take().is_some() {
-            return vec![];
-        }
-        if let Some(g) = self.game.as_mut()
-            && g.shot.is_some()
-        {
-            g.shot = None;
-            return vec![];
-        }
-        if self.game.is_some() {
-            self.close_game();
             return vec![];
         }
         if self.album.is_some() {
@@ -4936,27 +4546,17 @@ impl State {
                     SettingsLevel::Section,
                     Target::StackRow(self.preferences.stacks.len()),
                 ),
-                SettingsLevel::MoonlightHosts => {
-                    self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(0))
-                }
                 SettingsLevel::PlexLink => {
-                    self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(2));
+                    self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(1));
                     self.plex_code = None;
                     self.plex_status = None;
                     self.plex_qr.clear();
                     return vec![Effect::PlexCancel];
                 }
                 SettingsLevel::JellyfinLink => {
-                    self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(1));
+                    self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(0));
                     self.jellyfin_reset();
                     return vec![Effect::JellyfinCancel];
-                }
-                SettingsLevel::MoonlightPin => {
-                    self.settings_pop(SettingsLevel::MoonlightHosts, Target::MoonlightHost(0));
-                    self.moonlight_status = Some("Select a PC to pair".into());
-                    self.moonlight_pin = None;
-                    self.moonlight_pair_error = false;
-                    return vec![Effect::MoonlightCancel];
                 }
                 SettingsLevel::StackConfig(i) => {
                     self.settings_pop(SettingsLevel::Section, Target::StackRow(i))
@@ -5153,7 +4753,6 @@ impl State {
         let quiet = self.page == Page::Home
             && self.playback.is_none()
             && self.movie.is_none()
-            && self.game.is_none()
             && self.album.is_none()
             && self.library.is_none()
             && self.overlay.is_none()

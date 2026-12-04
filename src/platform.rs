@@ -34,7 +34,6 @@ pub fn redirect_to_home() -> Result<bool, String> {
 pub enum Request {
     Refresh,
     Launch(String),
-    MoonlightLaunch(crate::moonlight::MoonlightLink, i64),
     /// Close another app (best effort; webOS may refuse without root).
     CloseApp(String),
     /// Open Splendid's web player app with these launch parameters. They hold
@@ -94,10 +93,12 @@ impl Platform {
                     Request::Root(change) => Response::Root(if webos {
                         root_features(change)
                     } else {
-                        Ok(std::env::var_os("SPLENDID_ROOT_PREVIEW").map(|_| RootStatus {
-                            wake: true,
-                            home_auto_launch: Some(false),
-                        }))
+                        Ok(
+                            std::env::var_os("SPLENDID_ROOT_PREVIEW").map(|_| RootStatus {
+                                wake: true,
+                                home_auto_launch: Some(false),
+                            }),
+                        )
                     }),
                     Request::WebPlayer(params) => Response::Launched(if webos {
                         // Launch directly. A getAppInfo preflight may require extra
@@ -122,13 +123,6 @@ impl Platform {
                                 launch_error
                             }
                         })
-                    } else {
-                        Ok(())
-                    }),
-                    Request::MoonlightLaunch(link, id) => Response::Launched(if webos {
-                        call("luna://com.webos.applicationManager/launch",
-                            json!({"id":"com.limelight.webos","params":crate::moonlight::launch_params(&link,id)}))
-                        .map(|_| ())
                     } else {
                         Ok(())
                     }),
@@ -375,17 +369,8 @@ fn root_features(change: Option<RootSet>) -> Result<Option<RootStatus>, String> 
             if on { "on" } else { "off" }
         ),
     };
-    // Gamepad watcher for a double Start+Select during a stream (pad_watch).
-    // Restarted when Splendid was updated, so it always runs the current binary.
-    let bin = "/media/developer/apps/usr/palm/applications/uk.scoty.splendid/splendid";
-    let pid = crate::pad_watch::PIDFILE;
-    let pad = format!(
-        "p=$(cat {pid} 2>/dev/null); if [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null; then \
-         [ {bin} -nt {pid} ] && kill \"$p\" && p=; else p=; fi; \
-         if [ -z \"$p\" ] && [ -x {bin} ]; then nohup {bin} --pad-watch > /tmp/splendid-pad-watch.log 2>&1 < /dev/null & fi; "
-    );
     let command = format!(
-        "if [ \"$(id -u)\" != 0 ]; then echo noroot; exit 0; fi; {apply}{pad}echo root; \
+        "if [ \"$(id -u)\" != 0 ]; then echo noroot; exit 0; fi; {apply}echo root; \
          if [ -f {WAKE_SCRIPT} ] && [ ! -e {WAKE_OFF} ]; then echo wake; fi; \
          /usr/bin/luna-send -n 1 -w 4000 luna://com.webos.settingsservice/getSystemSettings '{{\"category\":\"general\",\"keys\":[\"homeAutoLaunch\"]}}'"
     );

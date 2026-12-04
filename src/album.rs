@@ -1,8 +1,12 @@
 //! Album card (mockup "Музыка: альбом", 25.10): the movie card's panel with
 //! the cover on the left and the songs on the right. Jellyfin fills it.
 use super::{Direction, Effect, State, Target, movie};
+
 use crate::stacks::StackItem;
 use std::time::Instant;
+
+/// How long a card waits for its details before showing what the stack had.
+const CARD_WAIT: f32 = 1.6;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Song {
@@ -145,7 +149,7 @@ impl State {
         // Nothing came back in time: show the card with what the stack had.
         if let Some(card) = self.album.as_mut()
             && card.shown.is_none()
-            && card.opened.elapsed().as_secs_f32() >= super::game::GAME_WAIT * 4.
+            && card.opened.elapsed().as_secs_f32() >= CARD_WAIT * 4.
         {
             card.shown = Some(Instant::now());
             self.dirty = true;
@@ -266,7 +270,7 @@ mod tests {
 
     #[test]
     fn song_window_follows_focus() {
-        let mut card = AlbumCard::new(&StackItem::default(), Target::GamePlay);
+        let mut card = AlbumCard::new(&StackItem::default(), Target::AlbumPlay);
         card.album = Some(Album {
             songs: vec![Song::default(); 12],
             ..Default::default()

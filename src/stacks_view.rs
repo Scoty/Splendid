@@ -28,8 +28,8 @@ fn rows(state: &State) -> Vec<(String, &'static str, CardShape, Vec<StackItem>, 
     #[cfg(debug_assertions)]
     if rows.is_empty() && std::env::var_os("SPLENDID_STACK_PREVIEW").is_some() {
         rows.push((
-            "Games".into(),
-            "Moonlight",
+            "Continue Watching".into(),
+            "Jellyfin",
             CardShape::Poster,
             vec![StackItem::default(); 12],
             true,
@@ -171,7 +171,6 @@ fn library_card(out: &mut Scene, assets: &Assets, r: Rect, f: f32) {
 fn source_label(source: &str) -> &'static str {
     match source {
         "media" => "Media",
-        "moonlight" => "Moonlight",
         "jellyfin" => "Jellyfin",
         "plex" => "Plex",
         _ => "",

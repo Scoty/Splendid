@@ -222,7 +222,10 @@ pub fn start(
                 reply(
                     &mut stream,
                     "200 OK",
-                    &html_page("Splendid Home Assistant", "Scan the QR on your TV to sign in."),
+                    &html_page(
+                        "Splendid Home Assistant",
+                        "Scan the QR on your TV to sign in.",
+                    ),
                 );
             } else if method == "GET" && route.starts_with("/token?") {
                 let query = route.split_once('?').map(|(_, query)| query).unwrap_or("");

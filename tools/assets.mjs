@@ -20,11 +20,6 @@ for (const legacy of ['app-icons', 'icons.json', 'colors.json']) {
 for (const directory of ['wallpapers', 'thumbnails', 'logos', 'ui-icons', 'surfaces', 'splash']) {
   await fs.mkdir(path.join(out, directory), { recursive: true });
 }
-// The genuine Moonlight logo belongs to the shipped assets, never the monitor placeholder.
-await sharp(path.join(source, 'moonlight-brand.svg'))
-  .resize(576, 576)
-  .png()
-  .toFile(path.join(out, 'moonlight-brand.png'));
 
 // Decode the existing licensed font, rather than introducing a different font.
 const font = path.join(out, 'font.woff2');
@@ -185,7 +180,6 @@ const surfaces = {
   jellyfin: ['#25283f', '#101422'],
   homebrew: ['#7c6042', '#3f392d'],
   kodi: ['#0a749b', '#08445e'],
-  moonlight: ['#435d8f', '#252e59'],
   gaming: ['#435d8f', '#252e59'],
   browser: ['#192a43', '#0d1628'],
   'hbo-max': ['#181818', '#080808'],

@@ -48,8 +48,8 @@ impl App {
         let identity = format!("{id} {title}").to_lowercase();
         let generic = [
             ("kodi", "kodi", "Streaming"),
-            ("moonlight", "moonlight", "Gaming"),
-            ("limelight", "moonlight", "Gaming"),
+            ("moonlight", "gaming", "Gaming"),
+            ("limelight", "gaming", "Gaming"),
             ("game", "gaming", "Gaming"),
             ("hbchannel", "homebrew", "Utilities"),
         ]
@@ -291,13 +291,10 @@ pub struct Preferences {
     pub accent: Accent,
     /// Home stack rows (Settings › Stacks).
     pub stacks: Vec<crate::stacks::StackConfig>,
-    pub moonlight: crate::moonlight::MoonlightLink,
     /// Jellyfin sign-in (Quick Connect). The token is never logged.
     pub jellyfin: crate::jellyfin::JellyfinLink,
     /// Plex sign-in (plex.tv PIN). Tokens are never logged.
     pub plex: crate::plex::PlexLink,
-    /// Played, first seen and favourite games (kept across re-pairing).
-    pub games: crate::moonlight::GameLibrary,
     /// Last playback position, keyed by media item ID; never stores URLs or tokens.
     pub playback_progress: BTreeMap<String, u64>,
     /// Play opens Splendid's own player instead of the TV's (Settings › Player).
@@ -345,10 +342,8 @@ impl Default for Preferences {
             smart_home: SmartHomePreferences::default(),
             accent: Accent::default(),
             stacks: vec![],
-            moonlight: Default::default(),
             jellyfin: Default::default(),
             plex: Default::default(),
-            games: Default::default(),
             playback_progress: BTreeMap::new(),
             luma_player: true,
             widgets: Default::default(),
@@ -448,7 +443,7 @@ impl Preferences {
             .clamp(PHRASE_PCT_MIN, PHRASE_PCT_MAX);
         // Discard unsupported saved row sources while preserving linked media services.
         self.stacks
-            .retain(|stack| matches!(stack.source.as_str(), "moonlight" | "jellyfin" | "plex"));
+            .retain(|stack| matches!(stack.source.as_str(), "jellyfin" | "plex"));
         let catalog = crate::video_catalog::all();
         self.video_excluded
             .retain(|id| catalog.iter().any(|v| &v.id == id));

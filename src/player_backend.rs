@@ -296,8 +296,9 @@ mod native {
             self.handle
         }
         pub fn window_create(&self) -> Option<CString> {
-            let f = self
-                .sym::<unsafe extern "C" fn() -> *const c_char>(b"splendid_cinema_window_create\0")?;
+            let f = self.sym::<unsafe extern "C" fn() -> *const c_char>(
+                b"splendid_cinema_window_create\0",
+            )?;
             let id = unsafe { f() };
             (!id.is_null()).then(|| unsafe { CStr::from_ptr(id) }.to_owned())
         }
@@ -521,7 +522,9 @@ impl Backend {
         self.note(format!("open via C facade, video {}x{}", size.0, size.1));
         if let Some(f) = self
             .native
-            .sym::<unsafe extern "C" fn(*mut libc::c_void, i32, i32)>(b"splendid_cinema_video_size\0")
+            .sym::<unsafe extern "C" fn(*mut libc::c_void, i32, i32)>(
+                b"splendid_cinema_video_size\0",
+            )
         {
             unsafe { f(h, size.0, size.1) };
         }

@@ -313,9 +313,6 @@ impl State {
             return None;
         }
         let stack = crate::stacks::row_stack(self, row)?;
-        if self.preferences.stacks[stack].source == "moonlight" {
-            return None;
-        }
         // The focused card first, then its neighbours on screen, one per
         // frame: by the time OK lands on one, its banner is usually on disk.
         let items = self.stack_items.get(stack)?;

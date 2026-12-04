@@ -1580,164 +1580,8 @@ fn stack_add(out: &mut Scene, state: &State, assets: &Assets) {
     }
 }
 
-/// Sunshine hosts are resolved asynchronously by the Moonlight service.
-fn moonlight_brand_preview(out: &mut Scene, assets: &Assets, name: &str, detail: &str) {
-    let icon_size = 288.;
-    let group_h = icon_size + S24 + 44. + S8 + 40.;
-    let y = TOP + (MAX_HEIGHT - group_h) / 2.;
-    let x = LEFT + (LEFT_W - icon_size) / 2.;
-    // Official Moonlight mark, not the generic monitor-play icon.
-    out.image(
-        assets.path("moonlight-brand.png"),
-        Rect::new(x, y, icon_size, icon_size),
-        icon_size / 2.,
-        true,
-    );
-    out.text(
-        trunc(assets, name, text(31., 600, 0.), LEFT_W - 2. * S24),
-        Rect::new(LEFT + S24, y + icon_size + S24, LEFT_W - 2. * S24, 44.),
-        text(31., 600, 0.),
-        WHITE,
-        true,
-    );
-    out.text(
-        trunc(assets, detail, text(25., 500, 0.), LEFT_W - 2. * S24),
-        Rect::new(
-            LEFT + S24,
-            y + icon_size + S24 + 44. + S8,
-            LEFT_W - 2. * S24,
-            40.,
-        ),
-        text(25., 500, 0.),
-        c(0xffffff, 0.68),
-        true,
-    );
-}
-fn moonlight_hosts(out: &mut Scene, state: &State, assets: &Assets) {
-    panels(out, MAX_HEIGHT);
-    let start = out.draw.len();
-    moonlight_brand_preview(
-        out,
-        assets,
-        "Moonlight",
-        "Find a Sunshine PC on your network",
-    );
-    out.settings_sidebar_range = start..out.draw.len();
-    for (i, host) in state.moonlight_hosts.iter().take(7).enumerate() {
-        let detail = if host.online {
-            format!("{} · Online", host.address)
-        } else {
-            format!("{} · Offline", host.address)
-        };
-        cell(
-            out,
-            state,
-            assets,
-            Target::MoonlightHost(i),
-            list_cell(i),
-            CellContent {
-                name: &host.name,
-                value: Some(&detail),
-                desc: None,
-                chevron: true,
-                checked: false,
-                partial: false,
-            },
-        );
-    }
-    let n = state.moonlight_hosts.len();
-    cell(
-        out,
-        state,
-        assets,
-        Target::MoonlightHost(n),
-        list_cell(n),
-        CellContent {
-            name: "Enter IP address",
-            value: Some("Manual entry"),
-            desc: None,
-            chevron: true,
-            checked: false,
-            partial: false,
-        },
-    );
-    cell(
-        out,
-        state,
-        assets,
-        Target::MoonlightHost(n + 1),
-        list_cell(n + 1),
-        CellContent {
-            name: "Search again",
-            value: Some("Scan local network"),
-            desc: None,
-            chevron: true,
-            checked: false,
-            partial: false,
-        },
-    );
-    if let Some(status) = &state.moonlight_status {
-        out.text(
-            status,
-            Rect::new(
-                RIGHT + S32,
-                list_cell(n + 2).y + S16,
-                WIDTH - 2. * S32,
-                105.,
-            ),
-            text(25., 500, 0.),
-            c(0xffffff, 0.75),
-            false,
-        );
-    }
-    if n <= 3 {
-        moonlight_steps(out, state);
-    }
-}
-/// What has to happen before Splendid can pair: Splendid streams through the Moonlight
-/// app, so that app must be installed, set up and paired with the PC first.
-fn moonlight_steps(out: &mut Scene, state: &State) {
-    let apps = &state.inventory.apps;
-    let missing = !apps.is_empty() && !apps.iter().any(|a| a.id == "com.limelight.webos");
-    let steps = [
-        if missing {
-            "1. Install Moonlight from Homebrew Channel. It is not on this TV yet"
-        } else {
-            "1. Install Moonlight from Homebrew Channel"
-        },
-        "2. Open Moonlight, pair it with your PC and pick resolution, FPS and bitrate",
-        "3. Come back and pair Splendid too. The PC asks for a second PIN",
-    ];
-    let line = 44.;
-    let x = RIGHT + S32;
-    let w = WIDTH - 2. * S32;
-    let mut y = TOP + MAX_HEIGHT - S32 - line * steps.len() as f32 - 40.;
-    out.text(
-        "BEFORE YOU PAIR",
-        Rect::new(x, y, w, 32.),
-        text(20., 700, 0.06),
-        c(0xffffff, 0.6),
-        false,
-    );
-    y += 40.;
-    for (i, step) in steps.iter().enumerate() {
-        let ink = if i == 0 && missing {
-            c(0xffd60a, 1.)
-        } else {
-            c(0xffffff, 0.8)
-        };
-        out.text(
-            *step,
-            Rect::new(x, y, w, line),
-            text(25., 500, 0.),
-            ink,
-            false,
-        );
-        y += line;
-    }
-}
 // 24px animated circular spinner; never confuse it with a standalone status dot.
-fn moonlight_pin_spinner(out: &mut Scene, x: f32, y: f32, state: &State, ink: Color) {
+fn pin_spinner(out: &mut Scene, x: f32, y: f32, state: &State, ink: Color) {
     let phase = state
         .panel_started
         .map(|at| (at.elapsed().as_millis() / 95) as usize % 12)
@@ -1753,153 +1597,6 @@ fn moonlight_pin_spinner(out: &mut Scene, x: f32, y: f32, state: &State, ink: Co
             4.,
         );
         out.shape(dot, 2., [ink[0], ink[1], ink[2], alpha]);
-    }
-}
-fn moonlight_pin(out: &mut Scene, state: &State, assets: &Assets) {
-    panels(out, MAX_HEIGHT);
-    let start = out.draw.len();
-    let host = state.moonlight_retry_host.as_ref();
-    let name = host.map(|h| h.name.as_str()).unwrap_or("PC");
-    moonlight_brand_preview(
-        out,
-        assets,
-        &format!("Pair with {name}"),
-        "Splendid pairs separately from the Moonlight app",
-    );
-    out.settings_sidebar_range = start..out.draw.len();
-
-    // One vertically and horizontally centred group; gaps follow the 8px grid.
-    let center = RIGHT + WIDTH / 2.;
-    let block_h = 76. + S16 + 48. + 40. + 192. + S32 + 64. + 40. + 84.;
-    let block_y = TOP + (MAX_HEIGHT - block_h) / 2.;
-    out.text(
-        "Enter this PIN in Sunshine",
-        Rect::new(RIGHT + S32, block_y, WIDTH - 2. * S32, 76.),
-        TextStyle::new(52.)
-            .display(true)
-            .weight(700)
-            .tracking(-0.015),
-        WHITE,
-        true,
-    );
-    let ip = host.map(|h| h.address.as_str()).unwrap_or("your PC");
-    let instructions = format!("Open https://{ip}:47990  ›  PIN, device name Splendid");
-    let instruction_y = block_y + 76. + S16;
-    out.text(
-        trunc(assets, &instructions, text(25., 500, 0.), WIDTH - 2. * S32),
-        Rect::new(RIGHT + S32, instruction_y, WIDTH - 2. * S32, 48.),
-        text(25., 500, 0.),
-        c(0xffffff, 0.76),
-        true,
-    );
-
-    let tile_w = 152.;
-    let tile_h = 192.;
-    let gap = S24;
-    let x0 = center - (4. * tile_w + 3. * gap) / 2.;
-    let tile_y = instruction_y + 48. + 40.;
-    let pin = state.moonlight_pin.as_deref().unwrap_or("");
-    let digits = pin.chars().collect::<Vec<_>>();
-    for i in 0..4 {
-        let r = Rect::new(x0 + i as f32 * (tile_w + gap), tile_y, tile_w, tile_h);
-        out.shape(r, 28., c(0xffffff, 0.085));
-        out.border(r, 28., 1., c(0xffffff, 0.15));
-        // No placeholder glyphs: empty tiles until the PIN exists.
-        let digit = digits.get(i).map(|d| d.to_string()).unwrap_or_default();
-        out.text(
-            &digit,
-            Rect::new(r.x, r.y + 26., r.w, 140.),
-            TextStyle::new(120.)
-                .display(true)
-                .weight(750)
-                .tracking(0.)
-                .tabular(),
-            WHITE,
-            true,
-        );
-    }
-
-    let paired = state.preferences.moonlight.paired;
-    let (status, ink) = if state.moonlight_pair_error {
-        let raw = state
-            .moonlight_status
-            .as_deref()
-            .unwrap_or("Pairing failed");
-        let reason = raw.split_once(": ").map(|(_, r)| r).unwrap_or(raw);
-        (reason.to_owned(), c(0xff6961, 1.))
-    } else if paired {
-        (format!("Paired with {name}"), c(0x30d158, 1.))
-    } else if state.moonlight_status.as_deref().is_some_and(|v| {
-        v.contains("Step 2/")
-            || v.contains("Step 3/")
-            || v.contains("Step 4/")
-            || v.contains("Step 5/")
-    }) {
-        ("Connecting…".into(), c(0xffffff, 0.95))
-    } else {
-        ("Waiting for the PIN…".into(), c(0xffffff, 0.85))
-    };
-    let status_y = tile_y + tile_h + S32;
-    let status_style = text(28., 600, 0.);
-    let waiting = !paired && !state.moonlight_pair_error;
-    let icon_space = if waiting || paired { 36. } else { 0. };
-    let max_width = WIDTH - 2. * S48 - icon_space;
-    let status = trunc(assets, &status, status_style, max_width);
-    let text_width = assets.width(&status, status_style).min(max_width);
-    let text_x = center - (text_width + icon_space) / 2. + icon_space;
-    if waiting {
-        moonlight_pin_spinner(out, text_x - 36., status_y + 10., state, ink);
-    } else if paired {
-        out.icon(
-            assets,
-            "check",
-            Rect::new(text_x - 36., status_y + 10., 24., 24.),
-            ink,
-        );
-    }
-    out.text(
-        &status,
-        Rect::new(text_x, status_y, text_width + 2., 64.),
-        status_style,
-        ink,
-        false,
-    );
-
-    let actions_y = status_y + 64. + 40.;
-    let button_w = if state.moonlight_pair_error {
-        272.
-    } else {
-        256.
-    };
-    let gap = S24;
-    let total_buttons = if state.moonlight_pair_error {
-        2. * button_w + gap
-    } else {
-        button_w
-    };
-    let base = center - total_buttons / 2.;
-    let draw_button = |out: &mut Scene, target: Target, label: &str, x: f32| {
-        let rect = Rect::new(x, actions_y, button_w, 84.);
-        // Shared two-state control: grey at rest, accent gradient with focus.
-        let level = state.focus_level(&target);
-        let ink = super::movie_view::two_state(out, state, rect, 42., level);
-        out.text(
-            label,
-            Rect::new(rect.x, rect.y + 20., rect.w, 46.),
-            text(31., 650, 0.),
-            ink,
-            true,
-        );
-        out.control(target, rect, false);
-    };
-    draw_button(out, Target::MoonlightCancelButton, "Cancel", base);
-    if state.moonlight_pair_error {
-        draw_button(
-            out,
-            Target::MoonlightRetry,
-            "Try again",
-            base + button_w + gap,
-        );
     }
 }
 
@@ -2069,7 +1766,7 @@ fn sign_in_status(
     let text_w = assets.width(&status, style).min(w - icon);
     let text_x = center - (text_w + icon) / 2. + icon;
     if !error {
-        moonlight_pin_spinner(out, text_x - 36., y + 10., state, ink);
+        pin_spinner(out, text_x - 36., y + 10., state, ink);
     }
     out.text(
         &status,
@@ -2229,7 +1926,11 @@ fn stack_config(out: &mut Scene, state: &State, assets: &Assets, i: usize) {
             if jellyfin {
                 ("Sign out", Some(account.as_str()), false)
             } else {
-                ("Unpair Splendid", Some("Delete Splendid credentials"), false)
+                (
+                    "Unpair Splendid",
+                    Some("Delete Splendid credentials"),
+                    false,
+                )
             },
             ("Remove", None, false),
         ];
@@ -2472,8 +2173,6 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
             stacks_list(out, state, assets)
         }
         SettingsLevel::StackAdd => stack_add(out, state, assets),
-        SettingsLevel::MoonlightHosts => moonlight_hosts(out, state, assets),
-        SettingsLevel::MoonlightPin => moonlight_pin(out, state, assets),
         SettingsLevel::JellyfinLink => jellyfin_link(out, state, assets),
         SettingsLevel::PlexLink => plex_link(out, state, assets),
         SettingsLevel::StackConfig(i) => stack_config(out, state, assets, i),

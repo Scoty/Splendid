@@ -12,10 +12,8 @@ mod library;
 mod luna;
 mod media;
 mod model;
-mod moonlight;
 mod motion;
 mod music;
-mod pad_watch;
 mod phone_link;
 mod platform;
 mod player;
@@ -30,7 +28,6 @@ mod smart_home_pairing;
 mod smart_home_ws;
 mod stacks;
 mod state;
-mod steam;
 mod storage;
 mod typography;
 mod ui_sound;
@@ -286,100 +283,6 @@ fn effects(
             Effect::Quit => return false,
             Effect::Weather(command) => weather.send(command),
             Effect::HomeAssistant(command) => home.send(command),
-            Effect::MoonlightProbe(ip) => moonlight_service().send(moonlight::Command::Probe(ip)),
-            Effect::MoonlightDiscover(ip) => {
-                moonlight_service().send(moonlight::Command::Discover(ip))
-            }
-            Effect::MoonlightPair(host) => {
-                moonlight_service().send(moonlight::Command::Pair(
-                    host,
-                    state.preferences.moonlight.clone(),
-                ));
-            }
-            Effect::MoonlightCancel => moonlight_service().send(moonlight::Command::Cancel),
-            Effect::MoonlightWake => {
-                moonlight_service().send(moonlight::Command::Wake(
-                    state.preferences.moonlight.mac.clone(),
-                ));
-                state.moonlight_status = Some("Sending Wake-on-LAN…".into());
-            }
-            Effect::MoonlightRefilter => moonlight_refilter(state),
-            Effect::GameTrailer => {
-                let trailer = state.game.as_ref().and_then(|g| {
-                    let info = state.game_info.get(&g.id)?;
-                    (!info.trailer.is_empty()).then(|| {
-                        (
-                            info.trailer.clone(),
-                            format!("{} · Trailer", g.title),
-                            info.hero.clone(),
-                        )
-                    })
-                });
-                if let Some((url, title, poster)) = trailer {
-                    let request = player::OpenRequest {
-                        url,
-                        title,
-                        source: player::Source::Youtube,
-                        resume_ms: 0,
-                        duration_ms: 0,
-                        poster,
-                        audio: vec![],
-                        subtitles: vec![],
-                        qualities: vec![],
-                        chapters: vec![],
-                        item_id: None,
-                        episode_line: None,
-                        prev_episode: None,
-                        next_episode: None,
-                        selected_subtitle: None,
-                        report: None,
-                        music: None,
-                    };
-                    if let Ok(request) = request.sanitize() {
-                        open_player(state, platform, request);
-                    }
-                }
-            }
-            Effect::GameInfo(id, title) => {
-                if !state.game_info.contains_key(&id) {
-                    steam_service().request(id, &title);
-                }
-            }
-            Effect::MoonlightQuit => {
-                if let Some(game) = state.game.as_mut() {
-                    game.running = false;
-                }
-                state.moonlight_pending = None;
-                state.moonlight_status = Some("Closing the game…".into());
-                moonlight_service().send(moonlight::Command::QuitGame(
-                    state.preferences.moonlight.clone(),
-                ));
-            }
-            Effect::MoonlightPlay(id) => {
-                if state.preferences.moonlight.paired {
-                    if state.moonlight_online {
-                        if platform.webos {
-                            state.launching = true;
-                            state.moonlight_launched = true;
-                            platform.send(Request::MoonlightLaunch(
-                                state.preferences.moonlight.clone(),
-                                id,
-                            ));
-                        } else {
-                            state.notify("Desktop preview: launch Moonlight");
-                        }
-                    } else {
-                        state.moonlight_pending = Some(id);
-                        state.moonlight_status = Some("Waking PC…".into());
-                        moonlight_service().send(moonlight::Command::WakeAndWait(
-                            state.preferences.moonlight.mac.clone(),
-                            state.preferences.moonlight.address.clone(),
-                        ));
-                    }
-                } else {
-                    state.notify("Connect Splendid to Sunshine first");
-                }
-            }
             Effect::StacksRefresh => stacks_refresh(state),
             Effect::JellyfinDiscover => {
                 let saved = state.preferences.jellyfin.server.clone();
@@ -760,9 +663,6 @@ fn bitcoin_worker() -> std::sync::mpsc::Receiver<Option<String>> {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--pad-watch") {
-        pad_watch::run();
-    }
     if let Err(error) = run() {
         eprintln!("Splendid native: {error}");
         std::process::exit(1);
@@ -1186,234 +1086,6 @@ fn jellyfin_device_id(state: &mut State) -> String {
     state.preferences.jellyfin.device_id.clone()
 }
 
-fn steam_service() -> &'static steam::Service {
-    static SERVICE: std::sync::OnceLock<steam::Service> = std::sync::OnceLock::new();
-    SERVICE.get_or_init(|| {
-        let cache = if std::path::Path::new("/media/developer/uk.scoty.splendid").exists() {
-            std::path::PathBuf::from("/media/developer/uk.scoty.splendid/moonlight-cache")
-        } else {
-            std::env::temp_dir().join("splendid-moonlight-cache")
-        };
-        steam::Service::new(cache)
-    })
-}
-fn moonlight_service() -> &'static moonlight::Service {
-    static SERVICE: std::sync::OnceLock<moonlight::Service> = std::sync::OnceLock::new();
-    SERVICE.get_or_init(|| {
-        let cache = if std::path::Path::new("/media/developer/uk.scoty.splendid").exists() {
-            std::path::PathBuf::from("/media/developer/uk.scoty.splendid/moonlight-cache")
-        } else {
-            std::env::temp_dir().join("splendid-moonlight-cache")
-        };
-        moonlight::Service::new(cache)
-    })
-}
-fn moonlight_tick(state: &mut State, preferences_path: &std::path::Path, platform: &Platform) {
-    if let Ok(rx) = steam_service().receiver.try_lock() {
-        while let Ok((id, info)) = rx.try_recv() {
-            state.game_info.insert(id, info);
-            state.dirty = true;
-        }
-    }
-    while let Ok(update) = moonlight_service().receiver.lock().unwrap().try_recv() {
-        state.dirty = true;
-        match update {
-            moonlight::Update::Found(host) => {
-                let validated_ip = host.address.clone();
-                // mDNS may emit more than one IP for the same PC.
-                // Never replace the pairing PIN status while the approval is pending.
-                if let Some(existing) = state.moonlight_hosts.iter_mut().find(|h| {
-                    h.address == host.address || (!host.uuid.is_empty() && h.uuid == host.uuid)
-                }) {
-                    *existing = host;
-                } else {
-                    state.moonlight_hosts.push(host);
-                }
-                if state.page == state::Page::Settings
-                    && state.settings_level == state::SettingsLevel::MoonlightHosts
-                {
-                    state.moonlight_status = Some("Select a PC to pair".into());
-                }
-                // Keep the last validated LAN IP even before PIN succeeds.
-                if !validated_ip.is_empty()
-                    && !state.preferences.moonlight.paired
-                    && state.preferences.moonlight.address != validated_ip
-                {
-                    state.preferences.moonlight.address = validated_ip;
-                    let _ = storage::save(preferences_path, &state.preferences);
-                }
-            }
-            moonlight::Update::DiscoveryDone => {
-                if state.settings_level == state::SettingsLevel::MoonlightHosts
-                    && state.moonlight_hosts.is_empty()
-                {
-                    state.moonlight_status = Some(
-                        "No PCs found. Check Sunshine and network. Use Enter IP address.".into(),
-                    );
-                }
-            }
-            moonlight::Update::Identity(link) => {
-                if !state.preferences.moonlight.paired {
-                    state.preferences.moonlight = link;
-                    let _ = storage::save(preferences_path, &state.preferences);
-                }
-            }
-            moonlight::Update::Pin(pin) => state.moonlight_pin = Some(pin),
-            moonlight::Update::PairProgress(message) => {
-                if state.settings_level == state::SettingsLevel::MoonlightPin
-                    && !state.moonlight_pair_error
-                {
-                    state.moonlight_status = Some(message);
-                }
-            }
-            moonlight::Update::PairError(message) => {
-                if state.settings_level == state::SettingsLevel::MoonlightPin {
-                    state.moonlight_pair_error = true;
-                    state.moonlight_status = Some(message);
-                    state.focus = Target::MoonlightRetry;
-                }
-            }
-            moonlight::Update::Status(message) => {
-                if state.settings_level != state::SettingsLevel::MoonlightPin {
-                    state.moonlight_status = Some(message);
-                }
-            }
-            moonlight::Update::HostOnline(online) => {
-                state.moonlight_online = online;
-                if let Some(game) = state.game.as_mut() {
-                    game.online = online;
-                }
-                if online && let Some(id) = state.moonlight_pending.take() {
-                    if platform.webos {
-                        state.launching = true;
-                        state.moonlight_launched = true;
-                        platform.send(Request::MoonlightLaunch(
-                            state.preferences.moonlight.clone(),
-                            id,
-                        ));
-                    } else {
-                        state.notify("Desktop preview: would launch Moonlight");
-                    }
-                }
-            }
-            moonlight::Update::Paired(link) => {
-                state.preferences.moonlight = link;
-                let existing = state
-                    .preferences
-                    .stacks
-                    .iter()
-                    .position(|s| s.source == "moonlight");
-                match existing {
-                    Some(0) => {}
-                    Some(i) => {
-                        let stack = state.preferences.stacks.remove(i);
-                        state.preferences.stacks.insert(0, stack);
-                        if i < state.stack_items.len() {
-                            let items = state.stack_items.remove(i);
-                            state.stack_items.insert(0, items);
-                        }
-                    }
-                    None => {
-                        state.preferences.stacks.insert(
-                            0,
-                            stacks::StackConfig {
-                                source: "moonlight".into(),
-                                name: "Games".into(),
-                                ..Default::default()
-                            },
-                        );
-                        state.stack_items.insert(0, vec![]);
-                    }
-                }
-                state.moonlight_status = Some(format!(
-                    "Paired with {}",
-                    state.preferences.moonlight.host_name
-                ));
-                let _ = storage::save(preferences_path, &state.preferences);
-                // Show Games as the first Home row, not a Settings detail page.
-                state.open(0);
-                moonlight_service().send(moonlight::Command::Fetch(
-                    state.preferences.moonlight.clone(),
-                ));
-            }
-            moonlight::Update::Running(id) => {
-                if id == 0 {
-                    state.moonlight_launched = false;
-                    if let Some(game) = state.game.as_mut() {
-                        game.running = false;
-                    }
-                } else {
-                    let item = state
-                        .preferences
-                        .stacks
-                        .iter()
-                        .position(|s| s.source == "moonlight")
-                        .and_then(|row| state.stack_items.get(row).map(|items| (row, items)))
-                        .and_then(|(row, items)| {
-                            items
-                                .iter()
-                                .position(|i| i.id == id)
-                                .map(|index| (row, index, items[index].clone()))
-                        });
-                    if let Some((row, index, item)) = item {
-                        let hdr = state.moonlight_games.iter().any(|g| g.id == id && g.hdr);
-                        let mut card = state::GameCard::new(
-                            &item,
-                            &state.preferences.moonlight.host_name,
-                            true,
-                            hdr,
-                            Target::StackCard(row, index),
-                        );
-                        card.running = true;
-                        if !state.game_info.contains_key(&id) {
-                            steam_service().request(id, &item.title);
-                        }
-                        state.movie = None;
-                        state.game = Some(card);
-                        state.moonlight_online = true;
-                        state.focus = Target::GamePlay;
-                    }
-                }
-                state.dirty = true;
-            }
-            moonlight::Update::GameQuit(result) => {
-                state.moonlight_status = None;
-                match result {
-                    Ok(()) => {
-                        state.moonlight_launched = false;
-                        state.close_game();
-                        state.notify(format!(
-                            "Game closed on {}",
-                            state.preferences.moonlight.host_name
-                        ));
-                        platform.send(Request::CloseApp("com.limelight.webos".into()));
-                    }
-                    Err(error) => {
-                        if let Some(game) = state.game.as_mut() {
-                            game.running = true;
-                        }
-                        state.notify(error);
-                    }
-                }
-                state.dirty = true;
-            }
-            moonlight::Update::Items(items, games) => {
-                if state.preferences.games.note_seen(&games) {
-                    let _ = storage::save(preferences_path, &state.preferences);
-                }
-                // Ask Steam for the whole row now, so a card opens complete.
-                for game in &games {
-                    if !state.game_info.contains_key(&game.id) {
-                        steam_service().request(game.id, &game.title);
-                    }
-                }
-                state.moonlight_items = items;
-                state.moonlight_games = games;
-                moonlight_refilter(state);
-            }
-        }
-    }
-}
 /// The open Library page: apply its replies, ask for the next page and for
 /// the posters around the screen.
 fn library_tick(state: &mut State, preferences_path: &std::path::Path) {
@@ -1431,30 +1103,6 @@ fn library_tick(state: &mut State, preferences_path: &std::path::Path) {
     state.library_posters();
 }
 
-/// Every Games stack shows its own category of the one Apollo list.
-fn moonlight_refilter(state: &mut State) {
-    let rows: Vec<(usize, String)> = state
-        .preferences
-        .stacks
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.source == "moonlight")
-        .map(|(i, s)| (i, s.collection.clone()))
-        .collect();
-    for (row, collection) in rows {
-        let picked = state.preferences.games.select(
-            &collection,
-            &state.moonlight_items,
-            &state.moonlight_games,
-        );
-        if state.stack_items.len() <= row {
-            state.stack_items.resize(row + 1, vec![]);
-        }
-        state.stack_items[row] = picked;
-    }
-    state.library_games_changed();
-    state.dirty = true;
-}
 /// Plays a request: on the TV in the web player app (the TV's own web video
 /// element, as media X uses), elsewhere in the built-in preview.
 fn open_player(state: &mut State, platform: &Platform, request: player::OpenRequest) {
@@ -1584,19 +1232,6 @@ fn stacks_refresh(state: &mut State) {
             jellyfin_service().send(jellyfin::Command::Fetch(
                 state.preferences.jellyfin.clone(),
                 wanted,
-            ));
-        }
-    }
-    if state.preferences.moonlight.paired {
-        // One Apollo list feeds every Games stack.
-        if state
-            .preferences
-            .stacks
-            .iter()
-            .any(|s| s.source == "moonlight")
-        {
-            moonlight_service().send(moonlight::Command::Fetch(
-                state.preferences.moonlight.clone(),
             ));
         }
     }
@@ -1854,69 +1489,22 @@ fn run() -> Result<(), String> {
         storage::load(&preferences_path)?
     };
     let mut state = State::new(initial_preferences);
-    let _ = moonlight_service();
-    // Desktop game-card mockup and game Home row, using synthetic preview entries.
-    #[cfg(debug_assertions)]
-    if std::env::var_os("SPLENDID_GAME_PREVIEW").is_some() {
-        let item = stacks::StackItem {
-            title: std::env::var("SPLENDID_GAME_PREVIEW")
-                .ok()
-                .filter(|t| t.len() > 1)
-                .unwrap_or_else(|| "Cyberpunk 2077".into()),
-            id: 123,
-            poster: None,
-        };
-        steam_service().request(item.id, &item.title);
-        state.game = Some(state::GameCard::new(
-            &item,
-            "BEAST",
-            true,
-            true,
-            Target::Nav(0),
-        ));
-        state.focus = Target::GamePlay;
-        // Desktop QA of the entrance: Steam answered, frozen this many seconds in.
-        if let Some(at) = std::env::var("SPLENDID_GAME_PREVIEW_AT")
-            .ok()
-            .and_then(|v| v.parse::<f32>().ok())
-        {
-            if let Ok((id, info)) = steam_service()
-                .receiver
-                .lock()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(20))
-            {
-                state.game_info.insert(id, info);
-            }
-            if let Some(g) = state.game.as_mut() {
-                let now = Instant::now();
-                g.opened = now - std::time::Duration::from_secs(2);
-                g.shown = Some(now - std::time::Duration::from_secs_f32(at));
-                g.backdrop_at = g.shown;
-            }
-        }
-    }
     #[cfg(debug_assertions)]
     if std::env::var_os("SPLENDID_STACK_PREVIEW").is_some() && state.preferences.stacks.is_empty() {
         state.preferences.stacks.push(stacks::StackConfig {
-            name: "Games".into(),
-            source: "moonlight".into(),
+            name: "Continue Watching".into(),
+            source: "jellyfin".into(),
             ..Default::default()
         });
         state.stack_items.push(vec![
             stacks::StackItem {
-                title: "Cyberpunk 2077".into(),
+                title: "Sample film".into(),
                 id: 1,
                 poster: None,
             },
             stacks::StackItem {
-                title: "Hogwarts Legacy".into(),
+                title: "Sample series".into(),
                 id: 2,
-                poster: None,
-            },
-            stacks::StackItem {
-                title: "Resident Evil".into(),
-                id: 3,
                 poster: None,
             },
         ]);
@@ -2063,53 +1651,12 @@ fn run() -> Result<(), String> {
             }
         }
     }
-    #[cfg(debug_assertions)]
-    if let Ok(stage) = std::env::var("SPLENDID_MOONLIGHT_PREVIEW") {
-        state.page = state::Page::Settings;
-        state.section = state::STACKS_SECTION;
-        let host = moonlight::Host {
-            name: "BEAST".into(),
-            address: "192.168.1.140".into(),
-            uuid: "test-host".into(),
-            online: true,
-            https_port: 47984,
-            ..Default::default()
-        };
-        state.moonlight_hosts.push(host.clone());
-        state.moonlight_retry_host = Some(host);
-        state.moonlight_status = Some("Waiting for the PIN…".into());
-        if stage.starts_with("pin") {
-            state.settings_level = state::SettingsLevel::MoonlightPin;
-            state.moonlight_pin = Some("4829".into());
-            state.focus = Target::MoonlightCancelButton;
-            match stage.as_str() {
-                "pin_pairing" => {
-                    state.moonlight_status = Some("Step 3/5: verifying host identity…".into())
-                }
-                "pin_paired" => {
-                    state.preferences.moonlight.paired = true;
-                    state.moonlight_status = Some("Paired with BEAST".into());
-                }
-                "pin_error" => {
-                    state.moonlight_pair_error = true;
-                    state.moonlight_status = Some(
-                        "Pairing step 2/5: Connection could not be completed. Try again.".into(),
-                    );
-                    state.focus = Target::MoonlightRetry;
-                }
-                _ => {}
-            }
-        } else {
-            state.settings_level = state::SettingsLevel::MoonlightHosts;
-            state.focus = Target::MoonlightHost(0);
-        }
-    }
-    // Desktop QA of the Library page: SPLENDID_LIBRARY_PREVIEW=movies|games|albums[:focused card[:scroll]].
+    // Desktop QA of the Library page    // Desktop QA of the Library page: SPLENDID_LIBRARY_PREVIEW=movies|games|albums[:focused card[:scroll]].
     #[cfg(debug_assertions)]
     if let Ok(spec) = std::env::var("SPLENDID_LIBRARY_PREVIEW") {
         let mut parts = spec.split(':');
         let kind = parts.next().unwrap_or_default();
-        let games = kind == "games";
+        let games = false;
         let albums = kind == "albums";
         let focus: usize = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
         let scroll: f32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.);
@@ -2329,7 +1876,10 @@ fn run() -> Result<(), String> {
             std::env::var_os("WAYLAND_DISPLAY"),
         )
     })?;
-    eprintln!("Splendid SDL video driver: {}", video.current_video_driver());
+    eprintln!(
+        "Splendid SDL video driver: {}",
+        video.current_video_driver()
+    );
     startup_stage("SDL video");
     let attributes = video.gl_attr();
     if webos {
@@ -2666,7 +2216,10 @@ fn run() -> Result<(), String> {
                 // Each new video frame is a legitimate repaint, not an animation timer.
                 state.dirty = true;
                 if player.frame_count() <= 3 || player.frame_count() % 300 == 0 {
-                    eprintln!("Splendid video GPU frame #{} uploaded", player.frame_count());
+                    eprintln!(
+                        "Splendid video GPU frame #{} uploaded",
+                        player.frame_count()
+                    );
                     let path = "/media/developer/uk.scoty.splendid/splendid-gpu-frames.txt";
                     use std::io::Write;
                     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -2867,7 +2420,6 @@ fn run() -> Result<(), String> {
             }
         }
 
-        moonlight_tick(&mut state, &preferences_path, &platform);
         // A cursor resting near the left/right edge of a Home row scrolls it,
         // faster the closer it is to the screen edge (like the stock LG home).
         let edge_dt = edge_at.elapsed().as_secs_f32().min(0.05);
@@ -3096,16 +2648,6 @@ fn run() -> Result<(), String> {
                     WindowEvent::Shown | WindowEvent::Restored | WindowEvent::FocusGained => {
                         visible = true;
                         state.dirty = true;
-                        // Double Start+Select on a TV gamepad (pad_watch): close the game.
-                        let quit = std::fs::remove_file(pad_watch::FLAG).is_ok();
-                        if quit && state.preferences.moonlight.paired {
-                            pending.push(Effect::MoonlightQuit);
-                        } else if state.moonlight_launched && state.preferences.moonlight.paired {
-                            // Back from a stream (Home on the remote): offer Resume / Close game.
-                            moonlight_service().send(moonlight::Command::CheckRunning(
-                                state.preferences.moonlight.clone(),
-                            ));
-                        }
                         if webos {
                             pending.push(Effect::Refresh);
                         }
@@ -3289,10 +2831,7 @@ fn run() -> Result<(), String> {
                             } else {
                                 d.previous.1 - py
                             };
-                            if state.library.is_some()
-                                && state.movie.is_none()
-                                && state.game.is_none()
-                            {
+                            if state.library.is_some() && state.movie.is_none() {
                                 state.library_drag(d.previous.1 - py);
                                 let seconds = d.previous_at.elapsed().as_secs_f32().max(0.006);
                                 d.velocity = ((d.previous.1 - py) / seconds).clamp(-3500., 3500.);
@@ -3431,7 +2970,6 @@ fn run() -> Result<(), String> {
                         state.movie_release(movie_scroll(&state, d.horizontal), d.velocity);
                         press = None;
                     } else if state.library.is_some()
-                        && state.game.is_none()
                         && let Some(d) = drag.take_if(|d| d.moved)
                     {
                         state.library_release(d.velocity);
@@ -3522,7 +3060,6 @@ fn run() -> Result<(), String> {
                 Event::MouseWheel { y, .. }
                     if state.overlay.is_none()
                         && state.movie.is_none()
-                        && state.game.is_none()
                         && state.library.is_some() =>
                 {
                     // Library: the wheel moves the grid; focus stays put.
@@ -3674,7 +3211,6 @@ fn run() -> Result<(), String> {
         }
         jellyfin_tick(&mut state, &preferences_path, &platform);
         plex_tick(&mut state, &preferences_path, &platform);
-        moonlight_tick(&mut state, &preferences_path, &platform);
         library_tick(&mut state, &preferences_path);
         if state.music.tick() {
             state.music_changed();
