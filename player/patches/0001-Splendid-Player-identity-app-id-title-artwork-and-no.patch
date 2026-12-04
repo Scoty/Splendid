@@ -1,4 +1,4 @@
-From 2326b9e7a625a78304685744685c175f5f4712f6 Mon Sep 17 00:00:00 2001
+From 1a09b9440f822cd37a4646c47921bd706e09f1ea Mon Sep 17 00:00:00 2001
 From: IfSugar <IfSugar@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 00:00:12 +0200
 Subject: [PATCH 1/3] Splendid Player identity: app id, title, artwork and
@@ -49,7 +49,7 @@ SPLENDID.md states the modifications (GPLv3 section 5a).
  docs/two-installs.md                          |  42 ++---
  docs/webosbrew-package.yml                    |   4 +-
  ipkroot/ctl/control                           |   8 +-
- pkg/appinfo.json                              |   8 +-
+ pkg/appinfo.json                              |  10 +-
  pkg/dev/icon.png                              | Bin 5360 -> 2441 bytes
  pkg/dev/largeIcon.png                         | Bin 9517 -> 3769 bytes
  pkg/icon.png                                  | Bin 5117 -> 2441 bytes
@@ -59,6 +59,19 @@ SPLENDID.md states the modifications (GPLv3 section 5a).
  pkg/largeIcon.png                             | Bin 8974 -> 3769 bytes
  pkg/nightly/icon.png                          | Bin 5622 -> 2441 bytes
  pkg/nightly/largeIcon.png                     | Bin 9989 -> 3769 bytes
+ pkg/resources/be/appinfo.json                 |   2 +-
+ pkg/resources/de/appinfo.json                 |   2 +-
+ pkg/resources/es/appinfo.json                 |   2 +-
+ pkg/resources/fr/appinfo.json                 |   2 +-
+ pkg/resources/it/appinfo.json                 |   2 +-
+ pkg/resources/ja/appinfo.json                 |   2 +-
+ pkg/resources/ko/appinfo.json                 |   2 +-
+ pkg/resources/nl/appinfo.json                 |   2 +-
+ pkg/resources/pl/appinfo.json                 |   2 +-
+ pkg/resources/pt/appinfo.json                 |   2 +-
+ pkg/resources/ru/appinfo.json                 |   2 +-
+ pkg/resources/sv/appinfo.json                 |   2 +-
+ pkg/resources/tr/appinfo.json                 |   2 +-
  pkg/splash.png                                | Bin 35793 -> 81188 bytes
  rust-modules/base/src/eventlog.rs             |   4 +-
  rust-modules/base/src/paths.rs                |  36 ++--
@@ -83,7 +96,7 @@ SPLENDID.md states the modifications (GPLv3 section 5a).
  tools/crash-report.sh                         |   4 +-
  tools/stream-screen.py                        |   6 +-
  tools/tv-session.sh                           |   2 +-
- 74 files changed, 453 insertions(+), 429 deletions(-)
+ 87 files changed, 467 insertions(+), 443 deletions(-)
  create mode 100644 SPLENDID.md
 
 diff --git a/.agents/skills/crash-triage/SKILL.md b/.agents/skills/crash-triage/SKILL.md
@@ -1877,10 +1890,10 @@ index e55a6c6..e145de5 100644
  webOS-Package-Format-Version: 2
  webOS-Packager-Version: nativejelly-mkipk/1
 diff --git a/pkg/appinfo.json b/pkg/appinfo.json
-index 394bab2..eaf963d 100644
+index 394bab2..ec72135 100644
 --- a/pkg/appinfo.json
 +++ b/pkg/appinfo.json
-@@ -1,11 +1,11 @@
+@@ -1,14 +1,14 @@
  {
 -  "id": "com.macluckylab.jellyrust",
 +  "id": "uk.scoty.splendid.player",
@@ -1895,7 +1908,11 @@ index 394bab2..eaf963d 100644
 +  "appDescription": "Native Jellyfin player for the Splendid launcher, based on JellyRust. Not affiliated with Jellyfin or LG.",
    "icon": "icon.png",
    "largeIcon": "largeIcon.png",
-   "iconColor": "#090810",
+-  "iconColor": "#090810",
++  "iconColor": "#0b0d16",
+   "splashBackground": "splash.png",
+   "nativeLifeCycleInterfaceVersion": 2,
+   "handlesRelaunch": false,
 diff --git a/pkg/dev/icon.png b/pkg/dev/icon.png
 index 8fd5a4c042ac048f99bd4b2d00a393b232aeff9d..5e32b247138e68b36cfbbd02a1f814de59f9b5ed 100644
 GIT binary patch
@@ -4927,6 +4944,136 @@ z{@s!1e8%zEykTwne*?jy4+abXaKVRGU3J~fsqlD&NPOiR|9I_9x2=8QsXe>4c6J;G
 zqOyu9v*#|nY}JP^zHId*bO6Fxg3Q_DZ1wFd3}=tCFr0<q>~R)`GxhjyeqgIvzST7u
 P00000NkvXXu0mjfjEPpR
 
+diff --git a/pkg/resources/be/appinfo.json b/pkg/resources/be/appinfo.json
+index 658c03e..475e336 100644
+--- a/pkg/resources/be/appinfo.json
++++ b/pkg/resources/be/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Натыўны кліент Jellyfin для тэлевізараў LG webOS. Не звязаны з Jellyfin."
+ }
+diff --git a/pkg/resources/de/appinfo.json b/pkg/resources/de/appinfo.json
+index 6282b9b..9e06390 100644
+--- a/pkg/resources/de/appinfo.json
++++ b/pkg/resources/de/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Nativer Jellyfin-Client für LG-webOS-Fernseher. Steht in keiner Verbindung zu Jellyfin."
+ }
+diff --git a/pkg/resources/es/appinfo.json b/pkg/resources/es/appinfo.json
+index dc68a70..b18946c 100644
+--- a/pkg/resources/es/appinfo.json
++++ b/pkg/resources/es/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Cliente nativo de Jellyfin para televisores LG webOS. Sin afiliación con Jellyfin."
+ }
+diff --git a/pkg/resources/fr/appinfo.json b/pkg/resources/fr/appinfo.json
+index 2899805..2b98c37 100644
+--- a/pkg/resources/fr/appinfo.json
++++ b/pkg/resources/fr/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Client Jellyfin natif pour les téléviseurs LG webOS. Non affilié à Jellyfin."
+ }
+diff --git a/pkg/resources/it/appinfo.json b/pkg/resources/it/appinfo.json
+index 094ded3..25a2538 100644
+--- a/pkg/resources/it/appinfo.json
++++ b/pkg/resources/it/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Client Jellyfin nativo per TV LG webOS. Non affiliato a Jellyfin."
+ }
+diff --git a/pkg/resources/ja/appinfo.json b/pkg/resources/ja/appinfo.json
+index f362790..0da4fa1 100644
+--- a/pkg/resources/ja/appinfo.json
++++ b/pkg/resources/ja/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "LG webOS テレビ向けのネイティブ Jellyfin クライアント。Jellyfin とは提携していません。"
+ }
+diff --git a/pkg/resources/ko/appinfo.json b/pkg/resources/ko/appinfo.json
+index 7fc822f..76144c7 100644
+--- a/pkg/resources/ko/appinfo.json
++++ b/pkg/resources/ko/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "LG webOS TV용 네이티브 Jellyfin 클라이언트. Jellyfin과 제휴 관계가 없습니다."
+ }
+diff --git a/pkg/resources/nl/appinfo.json b/pkg/resources/nl/appinfo.json
+index c7c86dd..2240b08 100644
+--- a/pkg/resources/nl/appinfo.json
++++ b/pkg/resources/nl/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Native Jellyfin-client voor LG webOS-tv's. Niet gelieerd aan Jellyfin."
+ }
+diff --git a/pkg/resources/pl/appinfo.json b/pkg/resources/pl/appinfo.json
+index ecf666a..2f5f52f 100644
+--- a/pkg/resources/pl/appinfo.json
++++ b/pkg/resources/pl/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Natywny klient Jellyfin dla telewizorów LG webOS. Niepowiązany z Jellyfin."
+ }
+diff --git a/pkg/resources/pt/appinfo.json b/pkg/resources/pt/appinfo.json
+index fdea5f9..25c9848 100644
+--- a/pkg/resources/pt/appinfo.json
++++ b/pkg/resources/pt/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Cliente Jellyfin nativo para TVs LG webOS. Sem afiliação com a Jellyfin."
+ }
+diff --git a/pkg/resources/ru/appinfo.json b/pkg/resources/ru/appinfo.json
+index 3da7e36..8087468 100644
+--- a/pkg/resources/ru/appinfo.json
++++ b/pkg/resources/ru/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Нативный клиент Jellyfin для телевизоров LG webOS. Не связан с Jellyfin."
+ }
+diff --git a/pkg/resources/sv/appinfo.json b/pkg/resources/sv/appinfo.json
+index 9d815e9..a8ccc2d 100644
+--- a/pkg/resources/sv/appinfo.json
++++ b/pkg/resources/sv/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "Nativ Jellyfin-klient för LG webOS-tv-apparater. Inte associerad med Jellyfin."
+ }
+diff --git a/pkg/resources/tr/appinfo.json b/pkg/resources/tr/appinfo.json
+index d1f9d31..c4edafd 100644
+--- a/pkg/resources/tr/appinfo.json
++++ b/pkg/resources/tr/appinfo.json
+@@ -1,4 +1,4 @@
+ {
+-  "title": "JellyRust",
++  "title": "Splendid Player",
+   "appDescription": "LG webOS televizyonlar için yerel Jellyfin istemcisi. Jellyfin ile bağlantısı yoktur."
+ }
 diff --git a/pkg/splash.png b/pkg/splash.png
 index eda38c30475764c627e6dab891c30bc7052bda26..c89d688094b4333146c19b5cedfe027986318962 100644
 GIT binary patch
