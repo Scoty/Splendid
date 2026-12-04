@@ -49,12 +49,13 @@ fn width(assets: &Assets, value: &str, style: TextStyle) -> f32 {
 // ------------------------------------------------------------------ layout
 
 pub(super) fn available(state: &State, kind: Kind) -> bool {
-    match kind {
-        Kind::Weather => state.preferences.show_weather,
-        Kind::Crypto => true,
-        Kind::Hdmi => !state.inventory.inputs.is_empty(),
-        Kind::Smart => !state.preferences.smart_home.server_url.is_empty(),
-    }
+    state.addon_on(kind.addon())
+        && match kind {
+            Kind::Weather => state.preferences.show_weather,
+            Kind::Crypto | Kind::Telemetry => true,
+            Kind::Hdmi => !state.inventory.inputs.is_empty(),
+            Kind::Smart => !state.preferences.smart_home.server_url.is_empty(),
+        }
 }
 pub(super) struct Zone {
     /// (index in preferences, block, screen rect).
@@ -182,6 +183,10 @@ pub(super) fn block(
         }
         Kind::Hdmi => hdmi_block(out, state, assets, index, b.size, r),
         Kind::Smart => smart_block(out, state, assets, index, b.size, r),
+        Kind::Telemetry => {
+            telemetry_block(out, state, assets, b.size, r);
+            true
+        }
     };
     if whole {
         out.focus_ring(r, RADIUS, level, state);
@@ -684,11 +689,28 @@ pub(super) fn sparkline(
     line: f32,
     area: bool,
 ) {
+    sparkline_in(out, series, r, color, line, area, None);
+}
+
+/// A sparkline scaled to `range` (lo, hi) instead of the series' own extremes.
+pub(super) fn sparkline_in(
+    out: &mut Scene,
+    series: &[f64],
+    r: Rect,
+    color: u32,
+    line: f32,
+    area: bool,
+    range: Option<(f64, f64)>,
+) {
     if series.len() < 2 || r.w < 4. {
         return;
     }
-    let lo = series.iter().copied().fold(f64::MAX, f64::min);
-    let hi = series.iter().copied().fold(f64::MIN, f64::max);
+    let (lo, hi) = range.unwrap_or_else(|| {
+        (
+            series.iter().copied().fold(f64::MAX, f64::min),
+            series.iter().copied().fold(f64::MIN, f64::max),
+        )
+    });
     let span = (hi - lo).max(hi.abs() * 1e-6).max(1e-12);
     let value = |u: f32| {
         let p = u * (series.len() - 1) as f32;
@@ -986,6 +1008,237 @@ fn coin_row(out: &mut Scene, state: &State, assets: &Assets, symbol: &str, r: Re
             2.5,
             false,
         );
+    }
+}
+
+// --------------------------------------------------------------- TV status
+
+const CPU_LINE: u32 = 0x7fcdeb;
+
+fn hours_text(hours: f32) -> String {
+    let h = hours.round() as u64;
+    if h >= 1000 {
+        format!("{},{:03} h", h / 1000, h % 1000)
+    } else {
+        format!("{h} h")
+    }
+}
+
+fn uptime_text(seconds: u64) -> String {
+    let (d, h, m) = (
+        seconds / 86_400,
+        seconds % 86_400 / 3600,
+        seconds % 3600 / 60,
+    );
+    if d > 0 {
+        format!("{d} d {h} h")
+    } else if h > 0 {
+        format!("{h} h {m} min")
+    } else {
+        format!("{m} min")
+    }
+}
+
+fn rate_text(kbps: f32) -> String {
+    if kbps >= 1000. {
+        format!("{:.1} Mb/s", kbps / 1000.)
+    } else {
+        format!("{kbps:.0} kb/s")
+    }
+}
+
+/// Rows a TV status block lists right of the CPU chart: (label, value, fill 0..1).
+fn telemetry_rows(state: &State, wide: bool) -> Vec<(&'static str, String, Option<f32>)> {
+    let Some(t) = &state.telemetry else {
+        return vec![];
+    };
+    let mut rows = vec![];
+    if let (Some(total), Some(available)) = (t.mem_total_mb, t.mem_available_mb) {
+        let used = total.saturating_sub(available) as f32;
+        rows.push((
+            "Memory",
+            format!("{:.1} / {:.1} GB", used / 1024., total as f32 / 1024.),
+            Some(used / total.max(1) as f32),
+        ));
+    }
+    if let Some(temp) = t.temperature_c {
+        rows.push((
+            "Temperature",
+            format!("{temp:.0}°C"),
+            Some(((temp - 30.) / 60.).clamp(0., 1.)),
+        ));
+    }
+    if let Some(hours) = t.panel_hours {
+        rows.push(("Panel", hours_text(hours), None));
+    }
+    if let Some(up) = t.uptime_s {
+        rows.push(("Uptime", uptime_text(up), None));
+    }
+    if wide {
+        if let (Some(rx), Some(tx)) = (t.net_rx_kbps, t.net_tx_kbps) {
+            rows.push((
+                "Network",
+                format!("↓ {} · ↑ {}", rate_text(rx), rate_text(tx)),
+                None,
+            ));
+        }
+        if let Some(wear) = t.emmc_wear_percent {
+            rows.push((
+                "Storage wear",
+                format!("≤ {wear}%"),
+                Some(wear as f32 / 100.),
+            ));
+        }
+        if let Some(cores) = t.cores_online {
+            rows.push(("Cores online", cores.to_string(), None));
+        }
+    }
+    rows
+}
+
+fn telemetry_cpu(out: &mut Scene, state: &State, assets: &Assets, r: Rect) {
+    tile_head(out, assets, "cpu", "TV · CPU", r.x, r.y);
+    let cpu = state.telemetry.as_ref().and_then(|t| t.cpu_percent);
+    let style = td(assets, 64.);
+    out.text(
+        cpu.map_or_else(|| "—".to_owned(), |v| format!("{v:.0}%")),
+        Rect::new(r.x, r.y + 34., r.w, 76.),
+        style,
+        WHITE,
+        false,
+    );
+    let load = state
+        .telemetry
+        .as_ref()
+        .and_then(|t| t.load1.map(|l| (l, t.cores_online)));
+    if let Some((load, cores)) = load {
+        out.text(
+            match cores {
+                Some(c) => format!("Load {load:.2} · {c} cores"),
+                None => format!("Load {load:.2}"),
+            },
+            Rect::new(r.x, r.y + 112., r.w, 26.),
+            ts(assets, 18., 500),
+            c(0xffffff, 0.68),
+            false,
+        );
+    }
+    if let Some(t) = &state.telemetry {
+        let mut parts = vec![];
+        if let Some(mem) = t.mem_used_percent() {
+            parts.push(format!("RAM {mem:.0}%"));
+        }
+        if let Some(temp) = t.temperature_c {
+            parts.push(format!("{temp:.0}°C"));
+        }
+        if !parts.is_empty() {
+            out.text(
+                parts.join(" · "),
+                Rect::new(r.x, r.y + 140., r.w, 26.),
+                ts(assets, 18., 500),
+                c(0xffffff, 0.68),
+                false,
+            );
+        }
+    }
+    let series: Vec<f64> = state.telemetry_cpu.iter().copied().collect();
+    if series.len() >= 6 {
+        // Fixed 0-100 scale: an idle TV draws a low line, not a full-height wiggle. The chart
+        // fills from the left as history accumulates (60 samples = 5 minutes).
+        let chart = Rect::new(r.x, r.y + r.h - 100., r.w, 92.);
+        let width = chart.w * (series.len() as f32 / 60.).clamp(0.08, 1.);
+        sparkline_in(
+            out,
+            &series,
+            Rect::new(chart.x, chart.y, width, chart.h),
+            CPU_LINE,
+            3.,
+            true,
+            Some((0., 100.)),
+        );
+    }
+}
+
+fn telemetry_row(
+    out: &mut Scene,
+    assets: &Assets,
+    r: Rect,
+    label: &str,
+    value: &str,
+    fill: Option<f32>,
+) {
+    out.text(
+        label,
+        Rect::new(r.x, r.y, r.w * 0.5, 26.),
+        ts(assets, 18., 500),
+        c(0xffffff, 0.68),
+        false,
+    );
+    out.text(
+        value,
+        Rect::new(r.x + r.w * 0.3, r.y - 2., r.w * 0.7, 28.),
+        ts(assets, 21., 600).right(),
+        WHITE,
+        false,
+    );
+    if let Some(fill) = fill {
+        let bar = Rect::new(r.x, r.y + 32., r.w, 6.);
+        out.shape(bar, 3., c(0xffffff, 0.13));
+        out.shape(
+            Rect::new(bar.x, bar.y, (bar.w * fill.clamp(0., 1.)).max(6.), bar.h),
+            3.,
+            c(CPU_LINE, 0.9),
+        );
+    }
+}
+
+fn telemetry_block(out: &mut Scene, state: &State, assets: &Assets, size: Size, r: Rect) {
+    out.glass(r, RADIUS);
+    let pad = 24.;
+    match size {
+        Size::S | Size::Text => {
+            telemetry_cpu(
+                out,
+                state,
+                assets,
+                Rect::new(r.x + 22., r.y + 22., r.w - 44., r.h - 44.),
+            );
+        }
+        _ => {
+            let left_w = 250.;
+            telemetry_cpu(
+                out,
+                state,
+                assets,
+                Rect::new(r.x + pad, r.y + 22., left_w - pad, r.h - 44.),
+            );
+            let wide = size == Size::L;
+            let rows = telemetry_rows(state, wide);
+            let x = r.x + left_w + 18.;
+            let inner_w = r.w - (x - r.x) - pad;
+            let (columns, per) = if wide { (2, 4) } else { (1, 4) };
+            let col_w = (inner_w - 24. * (columns as f32 - 1.)) / columns as f32;
+            if rows.is_empty() {
+                out.text(
+                    "Reading TV status…",
+                    Rect::new(x, r.y + r.h / 2. - 14., inner_w, 28.),
+                    ts(assets, 20., 500),
+                    c(0xffffff, 0.7),
+                    false,
+                );
+            }
+            for (i, (label, value, fill)) in rows.iter().take(columns * per).enumerate() {
+                let col = i / per;
+                let row = i % per;
+                let rr = Rect::new(
+                    x + col as f32 * (col_w + 24.),
+                    r.y + 30. + row as f32 * 68.,
+                    col_w,
+                    40.,
+                );
+                telemetry_row(out, assets, rr, label, value, *fill);
+            }
+        }
     }
 }
 
@@ -1410,6 +1663,29 @@ fn text_item(state: &State, kind: Kind) -> (Option<String>, Option<String>, Vec<
             (Some("thermometer".into()), None, vec![(line, WHITE)])
         }
         Kind::Hdmi => (None, None, vec![]),
+        Kind::Telemetry => {
+            let line = match &state.telemetry {
+                Some(t) => {
+                    let mut parts = vec![];
+                    if let Some(cpu) = t.cpu_percent {
+                        parts.push(format!("CPU {cpu:.0}%"));
+                    }
+                    if let Some(mem) = t.mem_used_percent() {
+                        parts.push(format!("RAM {mem:.0}%"));
+                    }
+                    if let Some(temp) = t.temperature_c {
+                        parts.push(format!("{temp:.0}°C"));
+                    }
+                    if parts.is_empty() {
+                        "TV status".to_owned()
+                    } else {
+                        parts.join(" · ")
+                    }
+                }
+                None => "TV status".to_owned(),
+            };
+            (Some("cpu".into()), None, vec![(line, WHITE)])
+        }
     }
 }
 /// Width of a text item, for layout and hit boxes.

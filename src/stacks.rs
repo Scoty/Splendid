@@ -102,7 +102,25 @@ fn visible_rows(state: &crate::state::State) -> impl Iterator<Item = (usize, &St
         .stacks
         .iter()
         .enumerate()
-        .filter(|(i, s)| s.show && state.stack_items.get(*i).is_some_and(|v| !v.is_empty()))
+        .filter(|(i, s)| {
+            s.show
+                && source_enabled(state, &s.source)
+                && state.stack_items.get(*i).is_some_and(|v| !v.is_empty())
+        })
+}
+
+/// The add-on that provides a stack source.
+pub fn source_addon(source: &str) -> Option<crate::addons::Addon> {
+    match source {
+        "jellyfin" => Some(crate::addons::Addon::Jellyfin),
+        "plex" => Some(crate::addons::Addon::Plex),
+        _ => None,
+    }
+}
+
+/// Rows of a switched-off add-on are neither fetched nor shown.
+pub fn source_enabled(state: &crate::state::State, source: &str) -> bool {
+    source_addon(source).is_none_or(|addon| state.addon_on(addon))
 }
 
 /// (id, name, available now).

@@ -1,11 +1,11 @@
 //! Host-only SVG compiler. No XML parser or tessellator is linked into the TV app.
+use serde::Deserialize;
 use splendid_vector_geometry as geometry;
 use splendid_vector_geometry::lyon_tessellation::{
     FillRule,
     math::{Point, point},
     path::Path,
 };
-use serde::Deserialize;
 use std::{fs, io::Write, path::PathBuf};
 use usvg::{
     Paint,

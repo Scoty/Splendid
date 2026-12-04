@@ -32,15 +32,35 @@ pub enum Kind {
     Crypto,
     Hdmi,
     Smart,
+    /// TV status: CPU, memory, temperature, OLED panel hours.
+    Telemetry,
 }
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Weather, Self::Crypto, Self::Hdmi, Self::Smart];
+    pub const ALL: [Self; 5] = [
+        Self::Weather,
+        Self::Telemetry,
+        Self::Crypto,
+        Self::Hdmi,
+        Self::Smart,
+    ];
     pub fn title(self) -> &'static str {
         match self {
             Self::Weather => "Weather",
             Self::Crypto => "Crypto",
             Self::Hdmi => "HDMI input",
             Self::Smart => "Smart Home",
+            Self::Telemetry => "TV status",
+        }
+    }
+    /// The add-on that owns this widget.
+    pub fn addon(self) -> crate::addons::Addon {
+        use crate::addons::Addon;
+        match self {
+            Self::Weather => Addon::Weather,
+            Self::Crypto => Addon::Crypto,
+            Self::Hdmi => Addon::Hdmi,
+            Self::Smart => Addon::SmartHome,
+            Self::Telemetry => Addon::Telemetry,
         }
     }
     /// HDMI has no text form and no one-column form.
@@ -212,14 +232,14 @@ pub struct WidgetPrefs {
 impl Default for WidgetPrefs {
     fn default() -> Self {
         Self {
-            text: vec![Kind::Weather, Kind::Crypto, Kind::Smart],
+            text: vec![Kind::Weather, Kind::Telemetry, Kind::Smart],
             blocks: vec![
                 Block {
                     kind: Kind::Weather,
                     size: Size::M,
                 },
                 Block {
-                    kind: Kind::Crypto,
+                    kind: Kind::Telemetry,
                     size: Size::S,
                 },
             ],
@@ -517,6 +537,8 @@ pub fn tick(
     location: Option<&crate::weather::Location>,
     active: bool,
     detail_open: bool,
+    // Add-ons: crypto prices and weather forecasts are only fetched while switched on.
+    (crypto_on, weather_on): (bool, bool),
 ) -> bool {
     let mut changed = false;
     if let Ok(results) = service().results.try_lock() {
@@ -548,7 +570,7 @@ pub fn tick(
     if !active && !detail_open {
         return changed;
     }
-    let crypto = prefs.uses(Kind::Crypto) || detail_open;
+    let crypto = crypto_on && (prefs.uses(Kind::Crypto) || detail_open);
     let wanted = (prefs.exchange, prefs.quote.clone(), prefs.period);
     let stale_quotes = data.quotes_for.as_ref() != Some(&wanted)
         || data
@@ -568,6 +590,7 @@ pub fn tick(
         });
     }
     if let Some(place) = location
+        && weather_on
         && (prefs.uses(Kind::Weather) || detail_open)
         && !data.pending_forecast
     {

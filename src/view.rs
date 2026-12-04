@@ -632,7 +632,7 @@ pub fn scene_with_pill(
 ) -> Scene {
     settings_art::set_now(now);
     let mut out = Scene::new();
-    if state.preferences.background == "video" {
+    if state.effective_background() == "video" {
         // Keep one stable scrim over both the transition still and the live
         // hardware plane. The still fades out only after the first real frame,
         // so there is never a transparent/black gap or a bright-to-dim jump.
@@ -674,7 +674,7 @@ pub fn scene_with_pill(
         );
         let alpha = (start.elapsed().as_secs_f32() / 0.4).min(1.);
         out.draw.push(Draw::TintedImage(
-            assets.path(format!("wallpapers/{}.jpg", state.preferences.background)),
+            assets.path(format!("wallpapers/{}.jpg", state.effective_background())),
             Rect::new(0., 0., 1920., 1080.),
             0.,
             false,
@@ -682,7 +682,7 @@ pub fn scene_with_pill(
         ));
     } else {
         out.image(
-            assets.path(format!("wallpapers/{}.jpg", state.preferences.background)),
+            assets.path(format!("wallpapers/{}.jpg", state.effective_background())),
             Rect::new(0., 0., 1920., 1080.),
             0.,
             false,
@@ -693,14 +693,14 @@ pub fn scene_with_pill(
     // Settings sits on the same wallpaper as every page (the
     // extra dark scrim there looked cheap); its plates are plain glass.
     let dim = 1.;
-    out.frost_source = Some(if state.preferences.background == "video" {
+    out.frost_source = Some(if state.effective_background() == "video" {
         (
             video_still_path(assets, state.preferences.video_index),
             [0.6 * dim, 0.6 * dim, 0.6 * dim, 1.],
         )
     } else {
         (
-            assets.path(format!("wallpapers/{}.jpg", state.preferences.background)),
+            assets.path(format!("wallpapers/{}.jpg", state.effective_background())),
             [dim, dim, dim, 1.],
         )
     });
@@ -932,7 +932,7 @@ pub fn scene_with_pill(
         }
         // Clean wallpaper: the clip's name, small, bottom left, as on tvOS.
         let shown = state.ambient_away(4. * AMBIENT_STAGGER);
-        if shown > 0. && state.preferences.background == "video" {
+        if shown > 0. && state.effective_background() == "video" {
             let name = crate::video_catalog::all()
                 .get(state.preferences.video_index)
                 .map(|v| v.name.trim())
@@ -1598,7 +1598,7 @@ pub(crate) fn section_title(out: &mut Scene, assets: &Assets, label: &str, y: f3
 /// clip has no name; on focus a capsule with ‹ › appears.
 fn video_caption(out: &mut Scene, state: &State, assets: &Assets, y: f32, max_w: f32) {
     let rect_h = 48.;
-    if state.preferences.background != "video" {
+    if state.effective_background() != "video" {
         return;
     }
     let video = crate::video_catalog::all().get(state.preferences.video_index);
@@ -1696,6 +1696,38 @@ struct PhraseLook {
     configured_accent: Option<(u32, u32)>,
     sizes: (u8, u8),
     wrap: f32,
+}
+
+/// The Classic headline ("Good evening, Anna.") laid out by the phrase engine, so it shrinks to
+/// fit beside the widgets like the weather headline instead of being cut off.
+fn classic_greeting(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    now: OffsetDateTime,
+    scroll: f32,
+) -> (f32, f32) {
+    let language = state.preferences.language;
+    let phrase = crate::weather_phrases::Phrase {
+        category: crate::weather_phrases::Category::Still,
+        title: language.greeting(now.hour(), &state.preferences.greeting_name),
+        subtitle: String::new(),
+    };
+    draw_rude_phrase(
+        out,
+        assets,
+        &phrase,
+        scroll,
+        1.,
+        PhraseLook {
+            configured_accent: None,
+            sizes: (
+                state.preferences.phrase_title_pct,
+                state.preferences.phrase_subtitle_pct,
+            ),
+            wrap: widgets_view::phrase_width(state),
+        },
+    )
 }
 
 fn draw_rude_phrase(
@@ -1955,8 +1987,8 @@ fn home(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     // Weather gets a distinct TV-sized widget instead of reducing the greeting.
     let shift = 0.0f32;
     let greeting_start = out.draw.len();
-    let mut greeting_bottom = 0.0f32;
-    let mut greeting_width = 900.0f32;
+    let mut greeting_bottom: f32;
+    let greeting_width: f32;
     if state.preferences.greeting_style == crate::weather_phrases::GreetingStyle::Rude {
         if let Some(phrase) = &state.rude_weather.current {
             let fraction = state.rude_weather.changed_at.map_or(1., |started| {
@@ -2010,34 +2042,11 @@ fn home(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
                 },
             );
         } else {
-            let greeting = language.greeting(now.hour(), &state.preferences.greeting_name);
-            out.text(
-                &greeting,
-                Rect::new(
-                    84.,
-                    PHRASE_TOP - shift - s,
-                    widgets_view::phrase_width(state),
-                    109.,
-                ),
-                text(99., 550, -0.055).display(true).leading(1.05),
-                WHITE,
-                false,
-            );
+            (greeting_bottom, greeting_width) =
+                classic_greeting(out, state, assets, now, s - shift);
         }
     } else {
-        let greeting = language.greeting(now.hour(), &state.preferences.greeting_name);
-        out.text(
-            &greeting,
-            Rect::new(
-                84.,
-                PHRASE_TOP - shift - s,
-                widgets_view::phrase_width(state),
-                95.,
-            ),
-            text(90.4, 500, -0.065).display(true).leading(1.05),
-            WHITE,
-            false,
-        );
+        (greeting_bottom, greeting_width) = classic_greeting(out, state, assets, now, s - shift);
     }
     if greeting_bottom <= 0. {
         greeting_bottom = PHRASE_TOP + 110. - s;
@@ -2976,7 +2985,15 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
         WEATHER_SECTION => weather_settings(out, state, assets),
         crate::state::SMARTHOME_SECTION => smart_home_settings_view::render(out, state, assets),
         SYSTEM_SECTION => {
-            for (position, (index, title, icon)) in [
+            let addons = crate::addons::summary(&state.preferences.addons);
+            let home = match &state.safety {
+                Some(status) => status.summary(),
+                None => "Needs root",
+            };
+            for (position, (index, title, icon, value, chevron)) in [
+                (11, "Add-ons", "puzzle", Some(addons.as_str()), true),
+                (12, "Splendid as Home", "shield", Some(home), true),
+                (13, "TV controls", "tv", None, true),
                 (
                     3,
                     language.t(if state.loading {
@@ -2985,10 +3002,12 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                         "refreshApps"
                     }),
                     "refresh",
+                    None,
+                    false,
                 ),
-                (5, language.t("quitApp"), "power"),
-                (7, "Original LG Home", "tv"),
-                (8, "Video library · full screen", "tv"),
+                (7, "Original LG Home", "tv", None, false),
+                (8, "Video library · full screen", "tv", None, false),
+                (5, language.t("quitApp"), "power", None, false),
             ]
             .into_iter()
             .enumerate()
@@ -3002,10 +3021,10 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                         rect: Rect::new(640., 164.8 + position as f32 * 84. - s, 1120., 72.),
                         title,
                         icon: Some(icon),
-                        value: None,
+                        value,
                         description: None,
                         selected: false,
-                        chevron: false,
+                        chevron,
                     },
                 );
             }
@@ -3027,7 +3046,7 @@ fn root_feature_rows(
     let language = state.preferences.language;
     let x = tvos_settings_view::RIGHT + tvos_settings_view::S32;
     let w = tvos_settings_view::WIDTH - 2. * tvos_settings_view::S32;
-    let mut y = tvos_settings_view::TOP + tvos_settings_view::S32 + 4. * 92. + 16. - state.scroll;
+    let mut y = tvos_settings_view::TOP + tvos_settings_view::S32 + 7. * 92. + 16. - state.scroll;
     out.text(
         "ROOT FEATURES",
         Rect::new(x + 32., y + 6., w - 64., 36.),

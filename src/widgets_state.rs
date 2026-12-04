@@ -520,6 +520,14 @@ impl State {
                 self.widget_detail = Some(Detail::Crypto { coin: 0 });
                 self.change_focus(Target::WidgetCoin(0));
             }
+            Kind::Telemetry => {
+                // The TV status opens the TV controls (Settings › System).
+                self.open_settings();
+                self.section = crate::state::SYSTEM_SECTION;
+                self.settings_level = SettingsLevel::Section;
+                self.change_focus(Target::Setting(13));
+                return vec![];
+            }
             Kind::Hdmi => {
                 let id = hdmi_inputs(self).first().map(|i| i.id.clone());
                 return match id {

@@ -1442,6 +1442,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signature",
+ "splendid-protocol",
  "splendid-vector-geometry",
  "time",
  "tungstenite",

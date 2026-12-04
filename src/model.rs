@@ -301,6 +301,9 @@ pub struct Preferences {
     pub luma_player: bool,
     /// Home widgets right of the headline (Settings › Widgets).
     pub widgets: crate::widgets::WidgetPrefs,
+    /// Built-in add-ons switched on or off (Settings › System › Add-ons); absent ids use the
+    /// add-on's default.
+    pub addons: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for Preferences {
@@ -331,7 +334,7 @@ impl Default for Preferences {
             ui_resolution: UiResolution::Qhd,
             auto_ui_cap: UiResolution::Uhd,
 
-            greeting_style: GreetingStyle::Rude,
+            greeting_style: GreetingStyle::Classic,
             weather_day_history: Vec::new(),
             input_modes: BTreeMap::new(),
             input_names: BTreeMap::new(),
@@ -347,11 +350,17 @@ impl Default for Preferences {
             playback_progress: BTreeMap::new(),
             luma_player: true,
             widgets: Default::default(),
+            addons: Default::default(),
         }
     }
 }
 
 impl Preferences {
+    /// Whether a built-in add-on is switched on (ignores safe start; see `State::addon_on`).
+    pub fn addon(&self, addon: crate::addons::Addon) -> bool {
+        addon.enabled_in(&self.addons)
+    }
+
     pub fn favorites(&self, apps: &[App]) -> Vec<String> {
         self.favorites.clone().unwrap_or_else(|| {
             let mut ids = Vec::new();

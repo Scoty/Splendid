@@ -1,3 +1,4 @@
+mod addons;
 mod aerial_video;
 mod app_artwork;
 mod branding;
@@ -21,6 +22,7 @@ mod player_backend;
 mod plex;
 mod raster;
 mod renderer;
+mod safety_link;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
 mod smart_home;
@@ -29,6 +31,7 @@ mod smart_home_ws;
 mod stacks;
 mod state;
 mod storage;
+mod tv_controls;
 mod typography;
 mod ui_sound;
 mod vector;
@@ -247,6 +250,27 @@ fn effects(
                 }
             }
             Effect::Root(change) => platform.send(Request::Root(change)),
+            Effect::Tv(change) => platform.send(Request::Tv(change)),
+            Effect::Addon(addon, on) => {
+                state.preferences.addons.insert(addon.id().into(), on);
+                match addon {
+                    addons::Addon::SmartHome => home.send(smart_home::Command::Pause(!on)),
+                    addons::Addon::Jellyfin | addons::Addon::Plex if on => stacks_refresh(state),
+                    _ => {}
+                }
+                state.dirty = true;
+                if let Err(error) = storage::save(preferences, &state.preferences) {
+                    eprintln!("Splendid preferences: {error}");
+                }
+            }
+            Effect::Safety(word) => {
+                // A running supervisor takes "open LG Home" through its request file (no root
+                // shell needed); everything else goes through splendidctl as root.
+                let run = safety_link::run_dir(platform.webos);
+                if !(word == "lg-home" && safety_link::request(run.as_deref(), word)) {
+                    platform.send(Request::Safety(word));
+                }
+            }
             effect @ (Effect::Refresh | Effect::Reload) => {
                 state.reload_artwork |= effect == Effect::Reload;
                 if !state.loading {
@@ -587,6 +611,15 @@ fn script(
         }
         "hold" => state.hold(),
         "wait" => vec![],
+        // Real time for time-based transitions in scripted captures: sleep:MILLISECONDS.
+        action if action.starts_with("sleep:") => {
+            let ms = action["sleep:".len()..]
+                .parse::<u64>()
+                .unwrap_or(0)
+                .min(10_000);
+            std::thread::sleep(Duration::from_millis(ms));
+            vec![]
+        }
         action if action.starts_with("notice:") => {
             state.notify(&action["notice:".len()..]);
             vec![]
@@ -1206,7 +1239,7 @@ fn web_player_params(state: &State, request: &player::OpenRequest) -> serde_json
 }
 
 fn stacks_refresh(state: &mut State) {
-    if state.preferences.plex.linked() {
+    if state.preferences.plex.linked() && state.addon_on(addons::Addon::Plex) {
         let wanted = state
             .preferences
             .stacks
@@ -1219,7 +1252,7 @@ fn stacks_refresh(state: &mut State) {
             plex_service().send(plex::Command::Fetch(state.preferences.plex.clone(), wanted));
         }
     }
-    if state.preferences.jellyfin.linked() {
+    if state.preferences.jellyfin.linked() && state.addon_on(addons::Addon::Jellyfin) {
         let wanted = state
             .preferences
             .stacks
@@ -1237,6 +1270,35 @@ fn stacks_refresh(state: &mut State) {
     }
 }
 
+/// TV status every 5 s while a TV status widget is on Home or Settings › System is open.
+fn telemetry_tick(
+    state: &mut State,
+    reader: &mut safety_link::TelemetryReader,
+    at: &mut Option<Instant>,
+    visible: bool,
+) {
+    let wanted = visible
+        && state.addon_on(addons::Addon::Telemetry)
+        && ((state.page == state::Page::Home
+            && state.preferences.widgets.uses(widgets::Kind::Telemetry))
+            || (state.page == state::Page::Settings && state.section == state::SYSTEM_SECTION));
+    if !wanted || at.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        return;
+    }
+    *at = Some(Instant::now());
+    let run = safety_link::run_dir(cfg!(feature = "webos"));
+    if let Some(t) = reader.read(run.as_deref()) {
+        if let Some(cpu) = t.cpu_percent {
+            state.telemetry_cpu.push_back(cpu as f64);
+            while state.telemetry_cpu.len() > 60 {
+                state.telemetry_cpu.pop_front();
+            }
+        }
+        state.telemetry = Some(t);
+        state.dirty = true;
+    }
+}
+
 fn weather_tick(
     state: &mut State,
     service: &weather_service::Service,
@@ -1244,9 +1306,10 @@ fn weather_tick(
     preferences_path: &std::path::Path,
 ) {
     let now = OffsetDateTime::now_utc().unix_timestamp();
+    let weather_on = state.addon_on(addons::Addon::Weather);
     let (command, changed) = state.weather.sync(
         &state.preferences,
-        visible && state.page == state::Page::Home,
+        weather_on && visible && state.page == state::Page::Home,
         now,
     );
     state.dirty |= changed;
@@ -1489,6 +1552,21 @@ fn run() -> Result<(), String> {
         storage::load(&preferences_path)?
     };
     let mut state = State::new(initial_preferences);
+    // The safety net: run directory, log capture and safe start after repeated crashes.
+    let run_dir = safety_link::run_dir(webos);
+    if webos {
+        safety_link::capture_log(run_dir.as_deref());
+    }
+    state.safe_start = safety_link::degraded(run_dir.as_deref());
+    if state.safe_start {
+        state.notify(
+            "Safe start after repeated crashes: add-ons are paused. Settings › System › Splendid as Home",
+        );
+    }
+    let mut heartbeat = safety_link::Heartbeat::new(run_dir.clone());
+    let mut telemetry_reader = safety_link::TelemetryReader::default();
+    let mut telemetry_at: Option<Instant> = None;
+    let mut safety_at: Option<Instant> = None;
     #[cfg(debug_assertions)]
     if std::env::var_os("SPLENDID_STACK_PREVIEW").is_some() && state.preferences.stacks.is_empty() {
         state.preferences.stacks.push(stacks::StackConfig {
@@ -1841,8 +1919,9 @@ fn run() -> Result<(), String> {
     let home_service = smart_home::Service::new(
         smart_home::auth_path(&preferences_path),
         state.preferences.smart_home.server_url.clone(),
+        state.addon_on(addons::Addon::SmartHome),
     );
-    let bitcoin_updates = if webos { Some(bitcoin_worker()) } else { None };
+    let bitcoin_updates = (webos && state.addon_on(addons::Addon::Crypto)).then(bitcoin_worker);
     let platform = Platform::new(webos);
     effects(
         vec![Effect::Refresh, Effect::Root(None)],
@@ -2151,7 +2230,7 @@ fn run() -> Result<(), String> {
             let enabled = visible
                 && presented > 0
                 && Instant::now() >= video_init_after
-                && state.preferences.background == "video"
+                && state.effective_background() == "video"
                 && state.playback.is_none();
             let requested = enabled.then_some(state.preferences.video_index);
             if !enabled {
@@ -2243,7 +2322,7 @@ fn run() -> Result<(), String> {
                 state.video_active = player.active();
                 state.dirty = true;
             }
-            let title = if state.preferences.background == "video" {
+            let title = if state.effective_background() == "video" {
                 Some(player.name(state.preferences.video_index))
             } else {
                 None
@@ -2255,7 +2334,7 @@ fn run() -> Result<(), String> {
         }
         // Decode the stills a swap can show next ahead of time, off the GL
         // thread, so Next Video and the automatic swap never stall a frame.
-        if state.preferences.background == "video" {
+        if state.effective_background() == "video" {
             let prefs = &state.preferences;
             let key = (
                 prefs.video_index,
@@ -2334,6 +2413,35 @@ fn run() -> Result<(), String> {
                         state.dirty = true;
                     }
                 }
+                Response::Tv(tv, error) => {
+                    if let Some(error) = error {
+                        eprintln!("Splendid TV controls: {error}");
+                        state.notify(format!("The TV refused: {error}"));
+                    }
+                    state.tv = Some(tv);
+                    state.dirty = true;
+                }
+                Response::Safety(word, result) => {
+                    match result {
+                        Ok(_) => state.notify(match word {
+                            "enable" => {
+                                "Splendid is your Home now. Hold Home for 1.5 s to reach LG Home."
+                            }
+                            "disable" => "LG Home is back. Splendid stays installed as an app.",
+                            "lg-home" => "Opening LG Home",
+                            "resume" => "Safe mode is off",
+                            "rollback" => "Restoring the last build that worked",
+                            "stock" => "Splendid is paused: LG Home is active",
+                            _ => "Done",
+                        }),
+                        Err(error) => {
+                            eprintln!("Splendid safety net ({word}): {error}");
+                            state.notify(error);
+                        }
+                    }
+                    state.safety = safety_link::read_status(run_dir.as_deref());
+                    state.dirty = true;
+                }
                 Response::Root(result) => {
                     match result {
                         Ok(status) => state.root = status,
@@ -2381,12 +2489,31 @@ fn run() -> Result<(), String> {
             platform.send(Request::Refresh);
         }
         weather_tick(&mut state, &weather_service, visible, &preferences_path);
+        telemetry_tick(
+            &mut state,
+            &mut telemetry_reader,
+            &mut telemetry_at,
+            visible,
+        );
+        if safety_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+            safety_at = Some(Instant::now());
+            let status = safety_link::read_status(run_dir.as_deref());
+            if status != state.safety {
+                state.safety = status;
+                state.dirty = true;
+            }
+        }
+        let widget_addons = (
+            state.addon_on(addons::Addon::Crypto),
+            state.addon_on(addons::Addon::Weather),
+        );
         state.dirty |= widgets::tick(
             &mut state.widget_data,
             &state.preferences.widgets,
             state.preferences.weather_location.as_ref(),
             visible && state.page == state::Page::Home,
             state.widget_detail.is_some(),
+            widget_addons,
         );
         for (id, images) in media::thumbs_poll() {
             state.movie_thumbs(id, images);
@@ -3199,12 +3326,17 @@ fn run() -> Result<(), String> {
             }
         }
         weather_tick(&mut state, &weather_service, visible, &preferences_path);
+        let widget_addons = (
+            state.addon_on(addons::Addon::Crypto),
+            state.addon_on(addons::Addon::Weather),
+        );
         state.dirty |= widgets::tick(
             &mut state.widget_data,
             &state.preferences.widgets,
             state.preferences.weather_location.as_ref(),
             visible && state.page == state::Page::Home,
             state.widget_detail.is_some(),
+            widget_addons,
         );
         for (id, images) in media::thumbs_poll() {
             state.movie_thumbs(id, images);
@@ -3402,7 +3534,7 @@ fn run() -> Result<(), String> {
                     height,
                     webos
                         && (state.playback.is_some()
-                            || (state.preferences.background == "video"
+                            || (state.effective_background() == "video"
                                 && state.video_frame_ready)),
                 );
                 window.gl_swap_window();
@@ -3554,6 +3686,7 @@ fn run() -> Result<(), String> {
         } else {
             100
         };
+        heartbeat.tick(frame);
         queued_event = events.wait_event_timeout(timeout);
     }
     if text_active {

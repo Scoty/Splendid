@@ -445,6 +445,7 @@ pub fn status(system: &impl System) -> Value {
         "badVersions": bad_versions(system),
         "hook": hook_owned(system),
         "supervisor": supervisor_pid(system),
+        "remote": system::exists(system, AGENT_CONFIG),
         "release": system::text(system, "/etc/starfish-release"),
         "appDir": app_dir,
     })

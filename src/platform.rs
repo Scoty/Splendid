@@ -34,8 +34,6 @@ pub fn redirect_to_home() -> Result<bool, String> {
 pub enum Request {
     Refresh,
     Launch(String),
-    /// Close another app (best effort; webOS may refuse without root).
-    CloseApp(String),
     /// Open Splendid's web player app with these launch parameters. They hold
     /// signed URLs and a token, so they are never logged.
     WebPlayer(Value),
@@ -43,6 +41,11 @@ pub enum Request {
     Root(Option<RootSet>),
     /// Which HDMI ports carry a picture right now.
     Signals,
+    /// Read the TV controls, after applying a change when one is given.
+    Tv(Option<crate::tv_controls::Change>),
+    /// A safety-net command through splendidctl as root (enable, disable, lg-home, resume,
+    /// rollback, stock).
+    Safety(&'static str),
 }
 pub enum Response {
     Inventory(Result<(Inventory, Option<String>), String>),
@@ -51,6 +54,9 @@ pub enum Response {
     Root(Result<Option<RootStatus>, String>),
     /// (HDMI port number, picture present).
     Signals(Vec<(u8, bool)>),
+    /// TV controls after a read or change; the error of a refused change.
+    Tv(crate::tv_controls::TvState, Option<String>),
+    Safety(&'static str, Result<String, String>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -85,6 +91,24 @@ impl Platform {
                     } else {
                         Ok((demo_inventory(), None))
                     }),
+                    Request::Tv(change) => {
+                        if webos {
+                            let error = change
+                                .as_ref()
+                                .and_then(|c| crate::tv_controls::apply(&TvLuna, c).err());
+                            Response::Tv(crate::tv_controls::read(&TvLuna), error)
+                        } else {
+                            Response::Tv(crate::tv_controls::demo(), None)
+                        }
+                    }
+                    Request::Safety(word) => Response::Safety(
+                        word,
+                        if webos {
+                            safety_command(word)
+                        } else {
+                            Err("Desktop preview: the safety net runs on the TV".into())
+                        },
+                    ),
                     Request::Signals => Response::Signals(if webos {
                         hdmi_signals().unwrap_or_default()
                     } else {
@@ -126,15 +150,6 @@ impl Platform {
                     } else {
                         Ok(())
                     }),
-                    Request::CloseApp(id) => {
-                        if webos && valid_app_id(&id) {
-                            let _ = call(
-                                "luna://com.webos.service.applicationmanager/closeByAppId",
-                                json!({ "id": id }),
-                            );
-                        }
-                        continue;
-                    }
                     Request::Launch(id) => Response::Launched(if webos {
                         if crate::scroll_preview::is_placeholder(&id) {
                             Err("Scroll preview cards cannot be launched".into())
@@ -199,6 +214,83 @@ fn call(uri: &str, payload: Value) -> Result<Value, String> {
         eprintln!("Splendid TV service: {error}");
         error
     })
+}
+
+/// Luna for TV controls: as root through Homebrew Channel's exec when it has root, else as the app.
+struct TvLuna;
+
+impl crate::tv_controls::Luna for TvLuna {
+    fn call(&self, uri: &str, payload: Value) -> Result<Value, String> {
+        let quoted = format!("'{}'", payload.to_string().replace('\'', "'\\''"));
+        let command = format!(
+            "[ \"$(id -u)\" = 0 ] || exit 1; /usr/bin/luna-send -n 1 -w 4000 {uri} {quoted}"
+        );
+        if let Ok(out) = self.root_shell(&command)
+            && let Some(start) = out.find('{')
+            && let Ok(value) = serde_json::from_str::<Value>(out[start..].trim())
+        {
+            return Ok(value);
+        }
+        call(uri, payload)
+    }
+    fn root_shell(&self, command: &str) -> Result<String, String> {
+        let envelope = call(
+            "luna://org.webosbrew.hbchannel.service/exec",
+            json!({ "command": command }),
+        )?;
+        if envelope.get("returnValue").and_then(Value::as_bool) != Some(true) {
+            return Err("Homebrew Channel refused the command".into());
+        }
+        Ok(envelope
+            .get("stdoutString")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned())
+    }
+}
+
+/// Runs splendidctl as root: the recovery copy when installed, else the package's own.
+fn safety_command(word: &'static str) -> Result<String, String> {
+    if !matches!(
+        word,
+        "enable" | "disable" | "lg-home" | "resume" | "rollback" | "stock"
+    ) {
+        return Err("Unknown safety command".into());
+    }
+    let app = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let quoted = format!("'{}'", app.replace('\'', "'\\''"));
+    let command = format!(
+        "[ \"$(id -u)\" = 0 ] || {{ echo 'Splendid as Home needs a rooted TV (Homebrew Channel)' >&2; exit 1; }}; \
+         S=/var/lib/splendid/bin/splendidctl; [ -x \"$S\" ] || S={quoted}/tv/splendidctl; sh \"$S\" {word} 2>&1"
+    );
+    let envelope = call(
+        "luna://org.webosbrew.hbchannel.service/exec",
+        json!({ "command": command }),
+    )
+    .map_err(|_| "Splendid as Home needs a rooted TV with the Homebrew Channel".to_owned())?;
+    let out = envelope
+        .get("stdoutString")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if envelope.get("returnValue").and_then(Value::as_bool) == Some(true)
+        && !out.contains("splendid-helper:")
+    {
+        Ok(out)
+    } else {
+        Err(out
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("The command failed")
+            .trim_start_matches("splendid-helper: ")
+            .chars()
+            .take(200)
+            .collect())
+    }
 }
 
 fn checked_response(value: Value) -> Result<Value, String> {

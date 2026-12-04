@@ -35,6 +35,8 @@ pub const CAMERA_WAIT: f32 = 8.;
 pub const SCENE_FIRED: f32 = 2.;
 pub const SMART_REVEAL_TOP: f32 = 186.;
 pub const SYSTEM_SECTION: usize = 5;
+/// Rows of Settings › System › Splendid as Home.
+pub const HOME_ROWS: usize = 5;
 pub const APPEARANCE_SECTION: usize = 6;
 pub const SECTION_COUNT: usize = 8;
 /// Settings › Stacks (rows of media on Home).
@@ -113,6 +115,12 @@ pub enum Target {
     StackRow(usize),
     StackSource(usize),
     StackOpt(usize),
+    /// Settings › System › Add-ons row (index in `Addon::ALL`).
+    AddonRow(usize),
+    /// Settings › System › Splendid as Home row.
+    HomeRow(usize),
+    /// Settings › System › TV controls row (index in `tv_controls::Row::ALL`).
+    TvRow(usize),
     StackPick(usize),
     /// Jellyfin sign-in rows: servers found, then "Enter address with your phone".
     JellyfinServer(usize),
@@ -241,6 +249,12 @@ pub enum SettingsLevel {
     StackShape(usize),
     /// Settings › Widgets and its pages.
     Widgets(crate::widgets::SettingsPage),
+    /// Settings › System › Add-ons.
+    Addons,
+    /// Settings › System › Splendid as Home (the safety net).
+    HomeTakeover,
+    /// Settings › System › TV controls.
+    Tv,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -359,6 +373,12 @@ pub enum Effect {
     PlayUrl(String, String),
     /// Read root features, applying a change first when one is given.
     Root(Option<crate::platform::RootSet>),
+    /// Read the TV controls, applying a change first when one is given.
+    Tv(Option<crate::tv_controls::Change>),
+    /// Safety-net command run as root (enable, disable, lg-home, resume, rollback, stock).
+    Safety(&'static str),
+    /// Switch a built-in add-on on or off.
+    Addon(crate::addons::Addon, bool),
 }
 
 /// Drag offset with resistance past either end (0..max), the iOS rubber band.
@@ -564,6 +584,18 @@ pub struct State {
     pub ha_signout_armed: bool,
     pub ha_token_qr: bool,
     pub widget_data: crate::widgets::Data,
+    /// Safe start after repeated crashes (the safety net's "degraded" run): every add-on is
+    /// treated as off for this run; saved choices are untouched.
+    pub safe_start: bool,
+    /// Latest TV telemetry and recent CPU load for the TV status widget.
+    pub telemetry: Option<splendid_protocol::Telemetry>,
+    pub telemetry_cpu: std::collections::VecDeque<f64>,
+    /// The safety net's state as published by the helper (`None` without root/helper).
+    pub safety: Option<crate::safety_link::SafetyStatus>,
+    /// TV controls as last read (`None` until Settings › System › TV controls opened).
+    pub tv: Option<crate::tv_controls::TvState>,
+    /// Second OK on a destructive System row within this time confirms it.
+    pub confirm: Option<(Target, Instant)>,
     /// Full-screen page opened from a widget.
     pub widget_detail: Option<crate::widgets::Detail>,
     pub widget_detail_started: Option<Instant>,
@@ -725,6 +757,12 @@ impl State {
             ha_signout_armed: false,
             ha_token_qr: false,
             widget_data: Default::default(),
+            safe_start: false,
+            telemetry: None,
+            telemetry_cpu: std::collections::VecDeque::new(),
+            safety: None,
+            tv: None,
+            confirm: None,
             widget_detail: None,
             widget_detail_started: None,
             widget_edit: None,
@@ -1015,6 +1053,99 @@ impl State {
     pub fn stop_kinetic(&mut self) {
         self.kinetic_velocity = 0.;
     }
+    /// Whether a built-in add-on runs now: switched on and not in a safe start.
+    pub fn addon_on(&self, addon: crate::addons::Addon) -> bool {
+        !self.safe_start && self.preferences.addon(addon)
+    }
+
+    /// The wallpaper actually shown: a video wallpaper falls back to the last photo while the
+    /// video add-on is off (or in a safe start).
+    pub fn effective_background(&self) -> &str {
+        if self.preferences.background == "video"
+            && !self.addon_on(crate::addons::Addon::VideoWallpaper)
+        {
+            if self.photo_background_backup.is_empty() || self.photo_background_backup == "video" {
+                "dunes"
+            } else {
+                self.photo_background_backup.as_str()
+            }
+        } else {
+            self.preferences.background.as_str()
+        }
+    }
+
+    /// Settings › System › Splendid as Home: 0 takeover, 1 safe mode, 2 version/rollback,
+    /// 3 open LG Home now, 4 remote debugging.
+    fn home_row_activate(&mut self, index: usize) -> Vec<Effect> {
+        let status = self.safety.clone().unwrap_or_default();
+        match index {
+            0 => {
+                if status.enabled {
+                    if self.confirmed(
+                        &Target::HomeRow(0),
+                        "Press OK again to give Home back to LG",
+                    ) {
+                        return vec![Effect::Safety("disable")];
+                    }
+                    vec![]
+                } else if self.safety.is_some() && !status.takeover_supported() {
+                    self.notify(
+                        "Home takeover needs webOS 25 or newer; Splendid runs as an app here",
+                    );
+                    vec![]
+                } else {
+                    self.notify("Making Splendid your Home…");
+                    vec![Effect::Safety("enable")]
+                }
+            }
+            1 => {
+                if status.safe_mode.is_some() || status.released.is_some() || status.degraded {
+                    vec![Effect::Safety("resume")]
+                } else if self.confirmed(&Target::HomeRow(1), "Press OK again to pause Splendid") {
+                    vec![Effect::Safety("stock")]
+                } else {
+                    vec![]
+                }
+            }
+            2 => match &status.last_known_good {
+                Some(good) if status.installed.as_ref() != Some(good) => {
+                    if self.confirmed(
+                        &Target::HomeRow(2),
+                        &format!("Press OK again to go back to {good}"),
+                    ) {
+                        vec![Effect::Safety("rollback")]
+                    } else {
+                        vec![]
+                    }
+                }
+                _ => {
+                    self.notify("This is the last build that worked: nothing to roll back to");
+                    vec![]
+                }
+            },
+            3 => vec![Effect::Safety("lg-home")],
+            _ => {
+                self.notify("Connect a server: splendidctl remote set URL TOKEN (over SSH)");
+                vec![]
+            }
+        }
+    }
+
+    /// A destructive row needs a second OK within 4 s; returns true on that second press.
+    pub fn confirmed(&mut self, target: &Target, prompt: &str) -> bool {
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|(t, at)| t == target && at.elapsed() < Duration::from_secs(4))
+        {
+            self.confirm = None;
+            return true;
+        }
+        self.confirm = Some((target.clone(), Instant::now()));
+        self.notify(prompt.to_owned());
+        false
+    }
+
     pub fn tick(&mut self) {
         self.screensaver_tick();
         if self.ambient_animating() {
@@ -1190,7 +1321,8 @@ impl State {
     }
 
     pub fn show_smart_tab(&self) -> bool {
-        self.preferences.smart_home.show_tab
+        self.addon_on(crate::addons::Addon::SmartHome)
+            && self.preferences.smart_home.show_tab
             && !self.preferences.smart_home.server_url.trim().is_empty()
     }
 
@@ -1615,6 +1747,9 @@ impl State {
                 }
                 SettingsLevel::WallpaperPhotos => Target::Background(0),
                 SettingsLevel::StackAdd => Target::StackSource(0),
+                SettingsLevel::Addons => Target::AddonRow(0),
+                SettingsLevel::HomeTakeover => Target::HomeRow(0),
+                SettingsLevel::Tv => Target::TvRow(0),
                 SettingsLevel::JellyfinLink => Target::JellyfinServer(0),
                 SettingsLevel::PlexLink => Target::PlexCancel,
                 SettingsLevel::StackConfig(_) => Target::StackOpt(0),
@@ -1916,7 +2051,7 @@ impl State {
                     Target::SmartShowTab
                 }
             }
-            SYSTEM_SECTION => Target::Setting(3),
+            SYSTEM_SECTION => Target::Setting(11),
             APPEARANCE_SECTION => Target::AccentChoice(7),
             STACKS_SECTION => Target::StackRow(0),
             INPUTS_SECTION => self
@@ -2458,6 +2593,9 @@ impl State {
                 let list = match self.focus {
                     Target::StackRow(i) => Some((i, self.preferences.stacks.len() + 1)),
                     Target::StackSource(i) => Some((i, crate::stacks::SOURCES.len())),
+                    Target::AddonRow(i) => Some((i, crate::addons::Addon::ALL.len())),
+                    Target::HomeRow(i) => Some((i, HOME_ROWS)),
+                    Target::TvRow(i) => Some((i, crate::tv_controls::Row::ALL.len())),
                     Target::StackOpt(i) => Some((
                         i,
                         if let SettingsLevel::StackConfig(n) = self.settings_level {
@@ -2485,6 +2623,9 @@ impl State {
                     let at = |n: usize| match self.focus {
                         Target::StackRow(_) => Target::StackRow(n),
                         Target::StackSource(_) => Target::StackSource(n),
+                        Target::AddonRow(_) => Target::AddonRow(n),
+                        Target::HomeRow(_) => Target::HomeRow(n),
+                        Target::TvRow(_) => Target::TvRow(n),
                         Target::StackOpt(_) => Target::StackOpt(n),
                         _ => Target::StackPick(n),
                     };
@@ -3422,10 +3563,48 @@ impl State {
                 self.plex_status = Some("Getting a code…".into());
                 return vec![Effect::PlexCancel, Effect::PlexLink];
             }
+            Target::AddonRow(index) => {
+                let Some(addon) = crate::addons::Addon::ALL.get(index).copied() else {
+                    return vec![];
+                };
+                let on = !self.preferences.addon(addon);
+                if self.safe_start {
+                    self.notify("Safe start: add-ons come back after a restart of Splendid");
+                }
+                return vec![Effect::Addon(addon, on)];
+            }
+            Target::HomeRow(index) => return self.home_row_activate(index),
+            Target::TvRow(index) => {
+                let Some(row) = crate::tv_controls::Row::ALL.get(index).copied() else {
+                    return vec![];
+                };
+                let Some(tv) = self.tv.clone() else {
+                    return vec![Effect::Tv(None)];
+                };
+                let Some(change) = tv.next_change(row) else {
+                    return vec![];
+                };
+                if row.destructive()
+                    && !self.confirmed(
+                        &Target::TvRow(index),
+                        &format!("Press OK again: {}", row.name()),
+                    )
+                {
+                    return vec![];
+                }
+                return vec![Effect::Tv(Some(change))];
+            }
             Target::StackSource(index) => {
                 let Some(source) = crate::stacks::SOURCES.get(index) else {
                     return vec![];
                 };
+                if !crate::stacks::source_enabled(self, source.0) {
+                    self.notify(format!(
+                        "{} is switched off in Settings › System › Add-ons",
+                        source.1
+                    ));
+                    return vec![];
+                }
                 if !source.2 {
                     self.notify(format!("{} stacks are coming soon", source.1));
                     return vec![];
@@ -4156,7 +4335,26 @@ impl State {
                         self.dirty = true;
                         return vec![Effect::Root(Some(change))];
                     }
-                    7 => return vec![Effect::Launch("com.webos.app.home".into())],
+                    7 => {
+                        // With Splendid as Home, LG's Home is under the mount: ask the
+                        // supervisor for a temporary escape instead of launching ourselves.
+                        if self.safety.as_ref().is_some_and(|s| s.mounted) {
+                            return vec![Effect::Safety("lg-home")];
+                        }
+                        return vec![Effect::Launch("com.webos.app.home".into())];
+                    }
+                    11 => {
+                        self.settings_push(SettingsLevel::Addons, Target::AddonRow(0));
+                        return vec![];
+                    }
+                    12 => {
+                        self.settings_push(SettingsLevel::HomeTakeover, Target::HomeRow(0));
+                        return vec![];
+                    }
+                    13 => {
+                        self.settings_push(SettingsLevel::Tv, Target::TvRow(0));
+                        return vec![Effect::Tv(None)];
+                    }
                     8 => return vec![Effect::Launch("uk.scoty.splendid.aerials".into())],
                     6 => {
                         self.subpage = Some(Subpage::Greeting);
@@ -4542,6 +4740,13 @@ impl State {
                 SettingsLevel::UiResolution => {
                     self.settings_pop(SettingsLevel::Section, Target::UiResolutionOpen)
                 }
+                SettingsLevel::Addons => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(11))
+                }
+                SettingsLevel::HomeTakeover => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(12))
+                }
+                SettingsLevel::Tv => self.settings_pop(SettingsLevel::Section, Target::Setting(13)),
                 SettingsLevel::StackAdd => self.settings_pop(
                     SettingsLevel::Section,
                     Target::StackRow(self.preferences.stacks.len()),

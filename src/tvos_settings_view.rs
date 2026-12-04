@@ -337,12 +337,9 @@ pub(super) fn page_head(
         } else {
             744.
         }
-    } else if state.section == crate::state::SYSTEM_SECTION
-        && state.subpage.is_none()
-        && state.root.is_some()
-    {
-        // Four rows, the ROOT FEATURES heading and two described rows.
-        2. * S32 + 4. * 92. + 16. + 48. + 2. * 104. + 12.
+    } else if state.section == crate::state::SYSTEM_SECTION && state.subpage.is_none() {
+        // Seven rows, the ROOT FEATURES heading and two described rows (scrolls).
+        MAX_HEIGHT
     } else if state.section == crate::state::INPUTS_SECTION && state.subpage.is_none() {
         let groups = [true, false]
             .into_iter()
@@ -1497,6 +1494,263 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
     out.settings_sidebar_range = start..out.draw.len();
 }
 
+/// One entry of a described list: an optional group heading above it, the cell.
+struct Entry<'a> {
+    heading: Option<&'a str>,
+    target: Target,
+    content: CellContent<'a>,
+}
+
+/// A scrolling list of described cells (104 px, 12 px apart) with caps group headings, inside
+/// the right glass panel.
+fn described_list(out: &mut Scene, state: &State, assets: &Assets, entries: Vec<Entry<'_>>) {
+    clip_list(out);
+    let x = RIGHT + S32;
+    let w = WIDTH - 2. * S32;
+    let mut y = TOP + S32 - state.scroll;
+    for entry in entries {
+        if let Some(heading) = entry.heading {
+            out.text(
+                heading,
+                Rect::new(x + 32., y + 6., w - 64., 36.),
+                text(25., 600, 0.04),
+                c(0xffffff, 0.55),
+                false,
+            );
+            y += 48.;
+        }
+        let h = if entry.content.desc.is_some() {
+            104.
+        } else {
+            ROW_HEIGHT
+        };
+        cell(
+            out,
+            state,
+            assets,
+            entry.target,
+            Rect::new(x, y, w, h),
+            entry.content,
+        );
+        y += h + 12.;
+    }
+    out.draw.push(Draw::Clip(None));
+}
+
+fn addons_page(out: &mut Scene, state: &State, assets: &Assets) {
+    panels(out, MAX_HEIGHT);
+    let start = out.draw.len();
+    let summary = crate::addons::summary(&state.preferences.addons);
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::System,
+        "Add-ons",
+        if state.safe_start {
+            "Paused for this safe start"
+        } else {
+            summary.as_str()
+        },
+        MAX_HEIGHT,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let infos: Vec<_> = crate::addons::Addon::ALL
+        .iter()
+        .map(|a| (a, a.info()))
+        .collect();
+    let descs: Vec<String> = infos
+        .iter()
+        .map(|(_, info)| format!("{} · {}", info.summary, info.cost))
+        .collect();
+    let mut previous = None;
+    let mut entries = vec![];
+    for (i, (addon, info)) in infos.iter().enumerate() {
+        let group = info.group;
+        let heading = (previous != Some(group)).then(|| group.heading());
+        previous = Some(group);
+        entries.push(Entry {
+            heading,
+            target: Target::AddonRow(i),
+            content: CellContent {
+                name: info.name,
+                value: Some(if state.preferences.addon(**addon) {
+                    "On"
+                } else {
+                    "Off"
+                }),
+                desc: Some(&descs[i]),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        });
+    }
+    described_list(out, state, assets, entries);
+}
+
+fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
+    panels(out, MAX_HEIGHT);
+    let start = out.draw.len();
+    let status = state.safety.clone().unwrap_or_default();
+    let known = state.safety.is_some();
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::System,
+        "Splendid as Home",
+        if !known {
+            "Needs a rooted TV (Homebrew Channel)"
+        } else if status.takeover_supported() {
+            "Recovers by itself if something breaks"
+        } else {
+            "Home takeover needs webOS 25 or newer"
+        },
+        MAX_HEIGHT,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let version = match (&status.installed, &status.confirmed) {
+        (Some(i), Some(c)) if i == c => format!("{i} · works"),
+        (Some(i), _) => format!("{i} · on trial"),
+        _ => env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    let good = status.last_known_good.as_ref().map_or_else(
+        || "No earlier build kept yet".to_owned(),
+        |g| format!("Last build that worked: {g}"),
+    );
+    let safe = match (&status.safe_mode, &status.released, status.degraded) {
+        (Some(_), ..) => "On",
+        (None, Some(_), _) => "LG Home for now",
+        (None, None, true) => "Safe start",
+        _ => "Off",
+    };
+    let safe_desc = status
+        .safe_mode
+        .as_deref()
+        .map(|r| format!("Paused: {r} · OK resumes"))
+        .unwrap_or_else(|| "OK pauses Splendid and shows LG Home until you resume".into());
+    let remote = match status.remote {
+        Some(true) => "Connected",
+        _ => "Off",
+    };
+    let entries = vec![
+        Entry {
+            heading: None,
+            target: Target::HomeRow(0),
+            content: CellContent {
+                name: "Splendid as Home",
+                value: Some(if known {
+                    status.summary()
+                } else {
+                    "Needs root"
+                }),
+                desc: Some("Hold Home 1.5 s for LG Home · press Home 5 times to pause"),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
+            heading: Some("SAFETY NET"),
+            target: Target::HomeRow(1),
+            content: CellContent {
+                name: "Safe mode",
+                value: Some(safe),
+                desc: Some(&safe_desc),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
+            heading: None,
+            target: Target::HomeRow(2),
+            content: CellContent {
+                name: "Version",
+                value: Some(&version),
+                desc: Some(&good),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
+            heading: None,
+            target: Target::HomeRow(3),
+            content: CellContent {
+                name: "Open LG Home now",
+                value: None,
+                desc: Some("Splendid takes Home back when you open another app"),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
+            heading: Some("REMOTE DEBUGGING"),
+            target: Target::HomeRow(4),
+            content: CellContent {
+                name: "Splendid server",
+                value: Some(remote),
+                desc: Some("Logs, status and recovery from your server · see the README"),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+    ];
+    described_list(out, state, assets, entries);
+}
+
+fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
+    use crate::tv_controls::Row;
+    panels(out, MAX_HEIGHT);
+    let start = out.draw.len();
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::System,
+        "TV controls",
+        if state.tv.as_ref().is_some_and(|t| t.root) {
+            "Picture, sound, power and OLED care"
+        } else {
+            "Some controls need a rooted TV"
+        },
+        MAX_HEIGHT,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let tv = state.tv.clone().unwrap_or_default();
+    let values: Vec<Option<String>> = Row::ALL
+        .iter()
+        .map(|row| {
+            if state.tv.is_some() {
+                tv.value(*row)
+            } else {
+                Some("…".into())
+            }
+        })
+        .collect();
+    let entries = Row::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, row)| Entry {
+            heading: row.heading(),
+            target: Target::TvRow(i),
+            content: CellContent {
+                name: row.name(),
+                value: values[i].as_deref(),
+                desc: row.description(),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        })
+        .collect();
+    described_list(out, state, assets, entries);
+}
+
 fn stacks_list(out: &mut Scene, state: &State, assets: &Assets) {
     let n = state.preferences.stacks.len();
     panels(out, MAX_HEIGHT);
@@ -2173,6 +2427,9 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
             stacks_list(out, state, assets)
         }
         SettingsLevel::StackAdd => stack_add(out, state, assets),
+        SettingsLevel::Addons => addons_page(out, state, assets),
+        SettingsLevel::HomeTakeover => home_page(out, state, assets),
+        SettingsLevel::Tv => tv_page(out, state, assets),
         SettingsLevel::JellyfinLink => jellyfin_link(out, state, assets),
         SettingsLevel::PlexLink => plex_link(out, state, assets),
         SettingsLevel::StackConfig(i) => stack_config(out, state, assets, i),

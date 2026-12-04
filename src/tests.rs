@@ -842,10 +842,17 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::Setting(3));
+    // Add-ons, Splendid as Home, TV controls, then the launcher actions.
+    assert_eq!(state.focus, Target::Setting(11));
+    for target in [12, 13, 3] {
+        state.direction(Direction::Down, &controls(&state));
+        assert_eq!(state.focus, Target::Setting(target));
+    }
     assert_eq!(state.activate(), vec![Effect::Reload]);
-    state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Setting(5));
+    for target in [7, 8, 5] {
+        state.direction(Direction::Down, &controls(&state));
+        assert_eq!(state.focus, Target::Setting(target));
+    }
     assert_eq!(state.activate(), vec![Effect::Quit]);
     state.back();
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
@@ -1712,11 +1719,11 @@ fn focus_retarget_resumes_from_current_intensity_without_reset() {
 }
 
 #[test]
-fn rude_greeting_is_default_and_choice_persists_without_touching_other_preferences() {
+fn classic_greeting_is_default_and_choice_persists_without_touching_other_preferences() {
     let mut state = ready();
     assert_eq!(
         state.preferences.greeting_style,
-        crate::weather_phrases::GreetingStyle::Rude
+        crate::weather_phrases::GreetingStyle::Classic
     );
     state.open(2);
     state.focus = Target::Setting(6);
@@ -1724,12 +1731,12 @@ fn rude_greeting_is_default_and_choice_persists_without_touching_other_preferenc
     assert_eq!(state.focus, Target::GreetingStyle);
     state.activate();
     assert_eq!(state.subpage, Some(crate::state::Subpage::GreetingStyle));
-    assert_eq!(state.focus, Target::Choice(1));
-    state.focus = Target::Choice(0);
+    assert_eq!(state.focus, Target::Choice(0));
+    state.focus = Target::Choice(1);
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(
         state.preferences.greeting_style,
-        crate::weather_phrases::GreetingStyle::Classic
+        crate::weather_phrases::GreetingStyle::Rude
     );
     assert_eq!(state.subpage, Some(crate::state::Subpage::Greeting));
     assert_eq!(state.focus, Target::GreetingStyle);
@@ -1737,15 +1744,15 @@ fn rude_greeting_is_default_and_choice_persists_without_touching_other_preferenc
     let roundtrip: crate::model::Preferences = serde_json::from_str(&prefs).unwrap();
     assert_eq!(
         roundtrip.greeting_style,
-        crate::weather_phrases::GreetingStyle::Classic
+        crate::weather_phrases::GreetingStyle::Rude
     );
     state.back();
     assert!(state.subpage.is_none());
     assert_eq!(state.focus, Target::Setting(6));
-    let legacy: crate::model::Preferences = serde_json::from_str("{}").unwrap();
+    let fresh: crate::model::Preferences = serde_json::from_str("{}").unwrap();
     assert_eq!(
-        legacy.greeting_style,
-        crate::weather_phrases::GreetingStyle::Rude
+        fresh.greeting_style,
+        crate::weather_phrases::GreetingStyle::Classic
     );
 }
 
@@ -2772,6 +2779,11 @@ fn typography_all_pages_use_semantic_tv_scale() {
                     assert!(style.size >= 19.);
                     continue;
                 }
+                // The Home headline (Classic greeting or weather phrase) is a display
+                // element sized by the phrase engine to fit two lines beside the widgets.
+                if page == 0 && style.display == Some(true) {
+                    continue;
+                }
                 // Header clock (as tall as the navigation pill) and the date
                 // beside it, which steps down to fit before the navigation.
                 if rect.y < 112. && rect.x < 760. {
@@ -3070,6 +3082,7 @@ fn large_weather_heading_wraps_at_most_twice_and_pushes_favorites_below_subtitle
     use crate::renderer::Draw;
     use crate::weather_phrases::{Category, Phrase};
     let mut state = ready();
+    state.preferences.greeting_style = crate::weather_phrases::GreetingStyle::Rude;
     state.preferences.reduced_motion = true;
     state.preferences.heading_size_pct = 170;
     state.preferences.text_size_pct = 150;

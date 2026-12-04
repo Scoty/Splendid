@@ -100,6 +100,8 @@ pub enum Command {
     CredentialsReady {
         server: String,
     },
+    /// The Home Assistant add-on was switched off (true) or on again (false). Credentials stay.
+    Pause(bool),
     Disconnect,
     View {
         visible: bool,
@@ -179,12 +181,16 @@ pub struct Service {
     receiver: Receiver<Update>,
 }
 impl Service {
-    pub fn new(path: PathBuf, server: String) -> Self {
+    pub fn new(path: PathBuf, server: String, enabled: bool) -> Self {
         let (sender, commands) = mpsc::channel();
         let pair_commands = sender.clone();
         let (updates, receiver) = mpsc::channel();
         let discovery_updates = updates.clone();
+        // A disabled add-on browses nothing; discovery starts with the next launch.
         thread::spawn(move || {
+            if !enabled {
+                return;
+            }
             use mdns_sd::{ServiceDaemon, ServiceEvent};
             let Ok(discovery) = ServiceDaemon::new() else {
                 return;
@@ -234,6 +240,7 @@ impl Service {
             let mut websocket = crate::smart_home_ws::LiveService::new();
             if let Some(secret) = &secrets
                 && !url.is_empty()
+                && enabled
             {
                 websocket.connect(url.clone(), secret.access_token.clone(), updates.clone());
             }
@@ -260,6 +267,22 @@ impl Service {
                             canceled.clone(),
                         );
                         pairing_canceled = Some(canceled);
+                    }
+                    Ok(Command::Pause(true)) => {
+                        websocket.stop();
+                        visible = false;
+                    }
+                    Ok(Command::Pause(false)) => {
+                        if let Some(secret) = &secrets
+                            && !url.is_empty()
+                            && !websocket.connected()
+                        {
+                            websocket.connect(
+                                url.clone(),
+                                secret.access_token.clone(),
+                                updates.clone(),
+                            );
+                        }
                     }
                     Ok(Command::EndPairing) => {
                         if let Some(old) = pairing_canceled.take() {
