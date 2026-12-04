@@ -7,7 +7,7 @@ import { syncVersions } from '../tools/sync-version.mjs';
 import { isReleaseMerge, isVersionIncrease } from '../tools/release-gate.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const metadata = ['appinfo.json', 'Cargo.toml', 'Cargo.lock', 'readme.md'];
+const metadata = ['appinfo.json', 'Cargo.toml', 'Cargo.lock', 'README.md'];
 
 async function fixture(t, version = '2.0.4') {
   const scratch = path.join(root, '.build');
@@ -45,7 +45,10 @@ test('version sync changes only release versions and is idempotent', async (t) =
   assert.equal(after[1], before[1].replace(`version = "${previous}"`, 'version = "3.1.0"'));
   assert.equal(
     after[2],
-    before[2].replace(`name = "splendid"\nversion = "${previous}"`, 'name = "splendid"\nversion = "3.1.0"'),
+    before[2].replace(
+      `name = "splendid"\nversion = "${previous}"`,
+      'name = "splendid"\nversion = "3.1.0"',
+    ),
     'dependency versions and helper crates must be preserved',
   );
   assert.equal(

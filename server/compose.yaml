@@ -1,0 +1,40 @@
+# Splendid server on a home server or NAS: `docker compose up -d`, then open the pairing link from
+# `docker compose logs splendid-server` in each browser that should use it.
+#
+# Set SPLENDID_PUBLIC_URL to the addresses you open it at, separated by commas: the server's name
+# and/or its IP, e.g. http://nasname.local:5299,http://192.0.2.10:5299. Browsers may use only those
+# names (or a plain IP address), and only devices on your local network are answered.
+#
+# Then add a TV on the page and run the command it shows on the TV (SSH as root). The TV connects
+# out to this server; nothing new listens on the TV.
+#
+# ⚠️ Don't make it reachable from the internet: no port forwarding, no tunnel. It can restart,
+# reconfigure and install builds on your TVs. It uses plain HTTP: for encryption, put it behind
+# your own HTTPS reverse proxy and set SPLENDID_PUBLIC_URL to the proxy's https:// address.
+services:
+  splendid-server:
+    # The newest release (`docker compose pull` fetches it). To stay on one major version, use :0.
+    image: ghcr.io/scoty/splendid-server:latest
+    container_name: splendid-server
+    # Host networking: the server must see each client's real address to keep to the local
+    # network (port publishing hides it). Linux only.
+    network_mode: host
+    environment:
+      SPLENDID_PUBLIC_URL: ${SPLENDID_PUBLIC_URL:-http://nasname.local:5299,http://192.0.2.10:5299}
+      # SPLENDID_PORT: 5299                     # another port
+      # SPLENDID_ALLOWED_NETWORKS: 2001:db8::/56  # devices on a network that isn't a private range
+      # SPLENDID_TOKEN: ...                     # your own admin token (16+ letters, digits, - _ . ~);
+      #                                         # unset = a random one, kept in /data
+    volumes:
+      - splendid-data:/data # the admin token, your TVs (tokens stored hashed) and uploaded builds
+      # Or a folder on the server instead (then delete the volumes: block at the end). The container
+      # runs as user 10001, which must be able to write it: `sudo chown 10001:10001 /path/to/splendid`,
+      # or add `user: "<uid>:<gid>"` above with your own ids (`id` on the server).
+      # - /volume1/docker/splendid-server:/data
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  splendid-data:

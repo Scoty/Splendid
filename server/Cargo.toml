@@ -7,5 +7,36 @@ publish = false
 license = "MIT"
 description = "Splendid server: remote debugging and control of Splendid TVs, for a home server or NAS (Docker)"
 
+[[bin]]
+name = "splendid-server"
+path = "src/main.rs"
+
 [dependencies]
+axum = { version = "0.8", default-features = false, features = [
+  "http1",
+  "json",
+  "query",
+  "tokio",
+  "ws",
+  "macros",
+] }
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 splendid-protocol = { path = "../protocol" }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "net",
+  "time",
+  "sync",
+  "signal",
+  "fs",
+  "io-util",
+] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.27"

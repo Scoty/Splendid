@@ -34,7 +34,8 @@ if (player.id !== 'uk.scoty.splendid.webplayer' || player.type !== 'web') {
 const playerFilename = `${player.id}_${player.version}_all.ipk`;
 const playerBytes = await fs.readFile(path.join(output, playerFilename));
 const playerIcon = `https://raw.githubusercontent.com/${repository}/main/extras/player/app/icon.png`;
-const playerDescription = 'Companion video player for Jellyfin and Plex media playback in Splendid.';
+const playerDescription =
+  'Companion video player for Jellyfin and Plex media playback in Splendid.';
 const playerDescriptionFilename = 'player-description.html';
 const playerManifest = {
   id: player.id,

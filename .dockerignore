@@ -1,0 +1,12 @@
+# Docker builds only need the Rust workspace (server/Dockerfile builds just splendid-server; cargo
+# still reads every member's manifest).
+*
+!Cargo.toml
+!Cargo.lock
+!src/
+!vector-geometry/
+!tools/vector-assets/
+!helper/
+!protocol/
+!server/
+**/target

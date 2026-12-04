@@ -1,0 +1,116 @@
+# Remote debugging and control
+
+The Splendid server is a small program for a home server or NAS (in Docker) that shows every
+Splendid TV in the house on one web page: health, logs, the screen, and the safety net, with
+buttons to restart, roll back, give Home back to LG, install a build or press remote keys.
+
+```
+ TV (splendid-helper agent) ──── outbound WebSocket, device token ────▶ splendid-server ◀── browser (admin token)
+```
+
+The TV connects **out** to the server. Nothing new listens on the TV, and the server can only ask
+for a fixed list of typed commands (no shell, no raw luna calls).
+
+## Run the server
+
+```sh
+curl -O https://raw.githubusercontent.com/Scoty/Splendid/main/server/compose.yaml
+SPLENDID_PUBLIC_URL=http://nasname.local:5299,http://192.0.2.10:5299 docker compose up -d
+docker compose logs splendid-server   # shows the pairing link
+```
+
+Open the pairing link in each browser that should use it. It carries the admin token in the part
+of the address after `#`, which the browser keeps to itself; the page stores it and removes it
+from the address bar.
+
+| Variable                     | Default                             | Meaning                                                                                                        |
+| ---------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `SPLENDID_PUBLIC_URL`        | none                                | The addresses you open the page at, comma-separated. Browsers may use only these names, or a plain IP address. |
+| `SPLENDID_PORT`              | `5299`                              | Port.                                                                                                          |
+| `SPLENDID_LISTEN`            | `0.0.0.0` (Docker), `127.0.0.1`     | Address to listen on.                                                                                          |
+| `SPLENDID_DATA`              | `/data` (Docker), `./splendid-data` | Admin token, paired TVs, uploaded builds.                                                                      |
+| `SPLENDID_TOKEN`             | random, kept in the data folder     | Your own admin token: 16+ letters, digits, `-`, `_`, `.`, `~`.                                                 |
+| `SPLENDID_ALLOWED_NETWORKS`  | none                                | Extra client networks (CIDR) besides loopback and the private ranges.                                          |
+| `SPLENDID_ALLOW_ANY_NETWORK` | off                                 | `1` accepts any client address. Only behind your own authenticating proxy.                                     |
+
+Without Docker: `cargo run --release -p splendid-server` (it then listens on 127.0.0.1 only).
+
+## Pair a TV
+
+1. On the page, **Add a TV** and name it. The page shows a command with a one-time device token.
+2. Run it on the TV as root (SSH, or the Homebrew Channel's terminal):
+
+   ```sh
+   sh /media/developer/apps/usr/palm/applications/uk.scoty.splendid/tv/splendidctl remote set http://192.0.2.10:5299 <token>
+   ```
+
+   This writes `/var/lib/splendid/agent.json` (mode 0600) and starts the agent under the safety-net
+   supervisor, which keeps it connected and reconnects with back-off.
+
+3. `splendidctl remote off` disconnects the TV and deletes its settings. Removing the TV on the
+   page revokes its token at once.
+
+## What the page can do
+
+- **Health**: CPU, memory, SoC temperature over the last hour, panel hours, uptime, load,
+  storage wear and network rate (the same numbers as the launcher's TV status widget).
+- **Safety net**: whether Splendid is Home, the installed and last-known-good builds, crash trips;
+  restart the launcher, open LG Home now, resume, roll back, give Home back to LG, reboot.
+- **Logs**: the launcher, supervisor, boot hook and system logs; reload or follow live.
+- **Screen**: a screenshot.
+- **Remote**: arrows, OK, Back, Home, playback and volume keys; open an app by id.
+- **Preferences**: read the launcher's preferences, edit them and restart with them.
+- **Builds**: upload an `.ipk` and install it on a TV. The TV checks its SHA-256 and installs it
+  as a trial build: if it crash-loops, the safety net rolls back to the last-known-good build.
+
+Actions that change the TV (back to LG, roll back, install, replace preferences, reboot) ask
+for confirmation, and the server refuses them without it.
+
+## Security
+
+The server follows LG Dev Manager's LAN model:
+
+- **Local network only.** Clients must come from loopback, a private range (RFC 1918, link-local,
+  CGNAT/Tailscale, IPv6 ULA) or `SPLENDID_ALLOWED_NETWORKS`. Use host networking so the server
+  sees real client addresses.
+- **No DNS rebinding.** Browser requests must name a configured host (`SPLENDID_PUBLIC_URL`),
+  `localhost` or an IP address.
+- **Same-origin changes.** Requests that change something (and WebSocket upgrades) are refused when
+  their `Origin` is another site.
+- **Tokens.** One admin token for browsers, one token per TV. TV tokens are stored only as
+  SHA-256; all comparisons are constant-time and a wrong token waits a second. The browser's live
+  connection sends the token as a WebSocket subprotocol, never in a URL.
+- **Typed commands only.** App ids, build paths, hashes and log sizes are validated on the server
+  and again on the TV. There is no shell or luna passthrough.
+- **Locked-down container.** A static binary in an empty image, as user 10001, read-only root
+  filesystem, all capabilities dropped, `no-new-privileges`; `/data` is the only writable place.
+- **Strict page.** `Content-Security-Policy: default-src 'none'` with only the page's own script
+  and styles; nothing from a TV is inserted as HTML.
+
+Don't expose it to the internet: no port forwarding, no tunnel. It speaks plain HTTP; for
+encryption put it behind your own HTTPS reverse proxy and list the proxy's `https://` address in
+`SPLENDID_PUBLIC_URL` (the TV then uses `wss://`).
+
+## Protocol
+
+`protocol/` (`splendid-protocol`) is shared by the TV agent (`helper/src/agent.rs`) and the
+server. JSON over WebSocket at `/api/agent`, `Authorization: Bearer <device token>`:
+
+- TV → server: `hello` (first frame; protocol version, model, webOS, versions, commands),
+  `status` every 10 s, `telemetry` every 5 s, `log` lines for followed logs, `reply`.
+- Server → TV: `request {id, command}` and `ping`.
+
+Commands: `status`, `telemetry`, `logs`, `follow`, `restart`, `lg-home`, `stock`, `resume`,
+`rollback`, `key`, `screenshot`, `install`, `get-preferences`, `set-preferences`, `launch`,
+`reboot`. Builds are downloaded from `/api/builds/<file>.ipk` with the device token.
+
+Browser API (all with `Authorization: Bearer <admin token>`): `GET/POST /api/devices`,
+`GET/DELETE /api/devices/{id}`, `GET /api/devices/{id}/logs?source=`,
+`POST /api/devices/{id}/command` (`{"command": {...}, "confirm": true}`), `GET/POST /api/builds`,
+`DELETE /api/builds/{name}`, and the live event socket `/api/events`.
+
+## Publishing the image
+
+`.github/workflows/release-server.yml` runs on a `server-vX.Y.Z` tag that matches
+`server/Cargo.toml`: it builds the image, runs `server/scripts/docker-smoke.sh` against it, then
+pushes `ghcr.io/scoty/splendid-server` for amd64 and arm64 with provenance and an SBOM.

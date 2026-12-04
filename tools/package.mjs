@@ -110,7 +110,10 @@ for (const file of ['boot.sh', 'splendidctl', 'splendid-wake.sh', 'read-app-icon
   await fs.chmod(path.join(stage, 'tv', file), file.endsWith('.cjs') ? 0o644 : 0o755);
 }
 await fs.copyFile(path.join(root, 'LICENSE'), path.join(stage, 'LICENSE'));
-await fs.copyFile(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(stage, 'THIRD_PARTY_NOTICES.md'));
+await fs.copyFile(
+  path.join(root, 'THIRD_PARTY_NOTICES.md'),
+  path.join(stage, 'THIRD_PARTY_NOTICES.md'),
+);
 await fs.copyFile(path.join(root, 'assets.md'), path.join(stage, 'ASSETS.md'));
 await fs.mkdir(path.join(stage, 'lib'));
 const hwDir = path.join(out, 'hardware-wallpaper');
