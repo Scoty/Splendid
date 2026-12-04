@@ -33,4 +33,6 @@ export PKG_CONFIG_PATH=
 # so pkg-config must not prepend the target sysroot to those build-host paths.
 export PKG_CONFIG_SYSROOT_DIR=/
 export PKG_CONFIG_LIBDIR="$ROOT/.build/sdl-webos/pkgconfig"
-exec cargo build --locked --manifest-path "$ROOT/Cargo.toml" --package splendid --target armv7-unknown-linux-gnueabi --features webos --release
+cargo build --locked --manifest-path "$ROOT/Cargo.toml" --package splendid --target armv7-unknown-linux-gnueabi --features webos --release
+# The safety-net helper links no SDL/GL: only libc.
+exec cargo build --locked --manifest-path "$ROOT/Cargo.toml" --package splendid-helper --target armv7-unknown-linux-gnueabi --features webos --release

@@ -1451,6 +1451,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "splendid-helper"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "splendid-protocol",
+ "tungstenite",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "splendid-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "splendid-server"
+version = "0.1.0"
+dependencies = [
+ "splendid-protocol",
+]
+
+[[package]]
 name = "splendid-vector-assets"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,756 @@
+//! Tests run the real helper logic against a temporary root that looks like a TV: files under the
+//! root, a scripted luna bus, simulated bind mounts and processes, and a controllable clock.
+//! (Fixture design ported from ecklf/lg-luma `tv-helper/src/tests.rs`, MIT.)
+use crate::{
+    APP, EXE, HOOK,
+    home::{self, HOME, Home},
+    keys::Gesture,
+    safety::{self, Escalation},
+    supervise::{Next, Supervisor},
+    system::{self, Output, System},
+};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, HashMap, VecDeque},
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+
+const DIR: &str = "/media/developer/apps/usr/palm/applications/uk.scoty.splendid";
+const LG_EXE: &str = "/usr/bin/com.webos.app.home";
+
+struct Fixture {
+    root: PathBuf,
+    calls: RefCell<Vec<String>>,
+    replies: RefCell<HashMap<String, VecDeque<crate::Result<Value>>>>,
+    mounts: RefCell<BTreeMap<String, String>>,
+    front: RefCell<String>,
+    uptime: Cell<u64>,
+    app_known: Cell<bool>,
+    next_pid: Cell<u32>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "splendid-helper-fixture-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let f = Self {
+            root,
+            calls: RefCell::new(vec![]),
+            replies: RefCell::new(HashMap::new()),
+            mounts: RefCell::new(BTreeMap::new()),
+            front: RefCell::new("com.webos.app.livetv".into()),
+            uptime: Cell::new(30_000),
+            app_known: Cell::new(true),
+            next_pid: Cell::new(1000),
+        };
+        for dir in [
+            "/var/lib/webosbrew/init.d",
+            "/var/run",
+            "/proc/self",
+            "/dev/input",
+        ] {
+            fs::create_dir_all(f.p(dir)).unwrap();
+        }
+        f.put("/proc/self/mountinfo", b"");
+        f.put(
+            "/etc/starfish-release",
+            b"Rockhopper release 10.3.1-1234 (kisscurl)",
+        );
+        f.put(LG_EXE, b"stock-home");
+        f.put_json(
+            "/usr/palm/applications/com.webos.app.home/appinfo.json",
+            json!({"id": HOME, "type": "native", "main": format!("file://{LG_EXE}"), "nativeLifeCycleInterfaceVersion": 2}),
+        );
+        f.install("0.1.0", b"launcher-0.1.0");
+        f
+    }
+
+    fn install(&self, version: &str, binary: &[u8]) {
+        self.put_json(
+            &format!("{DIR}/appinfo.json"),
+            json!({"id": APP, "version": version, "type": "native", "main": EXE,
+                   "icon": "app-icon.png", "splashBackground": "splash.png",
+                   "nativeLifeCycleInterfaceVersion": 2}),
+        );
+        self.put(&format!("{DIR}/{EXE}"), binary);
+        self.put(&format!("{DIR}/splendid-helper"), b"helper");
+        self.put(&format!("{DIR}/tv/boot.sh"), b"#!/bin/sh\n");
+        self.put(&format!("{DIR}/tv/splendidctl"), b"#!/bin/sh\n");
+        self.put(&format!("{DIR}/lib/libSDL2-2.0.so.0"), b"sdl");
+        self.put(&format!("{DIR}/assets/font.ttf"), b"font");
+        self.put(&format!("{DIR}/app-icon.png"), b"png");
+        self.put(&format!("{DIR}/splash.png"), b"png");
+    }
+
+    fn p(&self, path: &str) -> PathBuf {
+        self.path(Path::new(path))
+    }
+    fn put(&self, path: &str, bytes: &[u8]) {
+        let p = self.p(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, bytes).unwrap();
+    }
+    fn put_json(&self, path: &str, value: Value) {
+        self.put(path, value.to_string().as_bytes());
+    }
+    fn read(&self, path: &str) -> Vec<u8> {
+        fs::read(self.p(path)).unwrap()
+    }
+    fn reply(&self, method: &str, value: crate::Result<Value>) {
+        self.replies
+            .borrow_mut()
+            .entry(method.into())
+            .or_default()
+            .push_back(value);
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
+    fn advance(&self, ms: u64) {
+        self.uptime.set(self.uptime.get() + ms);
+    }
+
+    /// A running process with argv and an executable path (as /proc shows them).
+    fn spawn(&self, exe: &str, args: &[&str]) -> u32 {
+        let pid = self.next_pid.get();
+        self.next_pid.set(pid + 1);
+        let dir = self.p(&format!("/proc/{pid}"));
+        fs::create_dir_all(&dir).unwrap();
+        let mut cmdline = vec![];
+        for a in args {
+            cmdline.extend(a.as_bytes());
+            cmdline.push(0);
+        }
+        fs::write(dir.join("cmdline"), cmdline).unwrap();
+        std::os::unix::fs::symlink(self.p(exe), dir.join("exe")).unwrap();
+        pid
+    }
+    fn launcher(&self) -> u32 {
+        self.spawn(
+            &format!("{DIR}/{EXE}"),
+            &[
+                &format!("{}/com.webos.app.home/splendid", "/usr/palm/applications"),
+                r#"{"nid":"com.webos.app.home"}"#,
+            ],
+        )
+    }
+    fn alive(&self, pid: u32) -> bool {
+        self.p(&format!("/proc/{pid}")).exists()
+    }
+    fn beat(&self, pid: u32, version: &str) {
+        self.put(
+            safety::BEAT,
+            format!("{} {pid} {version} 100\n", self.uptime.get()).as_bytes(),
+        );
+    }
+
+    fn sync_mounts(&self) {
+        let data = self
+            .mounts
+            .borrow()
+            .iter()
+            .map(|(target, source)| format!("1 0 0:1 {source} {target} rw - ext4 /dev/test rw\n"))
+            .collect::<String>();
+        self.put("/proc/self/mountinfo", data.as_bytes());
+    }
+    fn mount(&self, source: &str, target: &str) {
+        let p = self.p(target);
+        let backup = p.with_file_name(format!(
+            "{}.stock",
+            p.file_name().unwrap().to_string_lossy()
+        ));
+        fs::rename(&p, &backup).unwrap();
+        std::os::unix::fs::symlink(self.p(source), &p).unwrap();
+        self.mounts
+            .borrow_mut()
+            .insert(target.into(), source.into());
+        self.sync_mounts();
+    }
+    fn unmount(&self, target: &str) {
+        let p = self.p(target);
+        fs::remove_file(&p).unwrap();
+        let backup = p.with_file_name(format!(
+            "{}.stock",
+            p.file_name().unwrap().to_string_lossy()
+        ));
+        fs::rename(backup, p).unwrap();
+        self.mounts.borrow_mut().remove(target);
+        self.sync_mounts();
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn ok(reply: Value) -> Output {
+    Output {
+        stdout: reply.to_string().into_bytes(),
+        stderr: vec![],
+        success: true,
+    }
+}
+
+impl System for Fixture {
+    fn path(&self, p: &Path) -> PathBuf {
+        self.root.join(p.strip_prefix("/").unwrap_or(p))
+    }
+    fn uid(&self) -> u32 {
+        0
+    }
+    fn pause(&self) {}
+    fn uptime_ms(&self) -> u64 {
+        self.uptime.get()
+    }
+    fn signal(&self, pid: u32, hard: bool) -> crate::Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("kill -{} {pid}", if hard { 9 } else { 15 }));
+        let _ = fs::remove_dir_all(self.p(&format!("/proc/{pid}")));
+        Ok(())
+    }
+    fn run(&self, program: &str, args: &[String], _: Duration, _: usize) -> crate::Result<Output> {
+        self.calls
+            .borrow_mut()
+            .push(format!("{program} {}", args.join(" ")));
+        match program {
+            "/bin/mount" => {
+                self.mount(&args[1], &args[2]);
+                return Ok(ok(json!({})));
+            }
+            "/bin/umount" => {
+                self.unmount(args.last().unwrap());
+                return Ok(ok(json!({})));
+            }
+            "/usr/bin/luna-send" => {}
+            other => panic!("Unexpected command {other}"),
+        }
+        let uri = &args[args.len() - 2];
+        let method = uri.rsplit('/').next().unwrap();
+        let payload: Value = serde_json::from_str(args.last().unwrap()).unwrap();
+        if let Some(reply) = self
+            .replies
+            .borrow_mut()
+            .get_mut(method)
+            .and_then(VecDeque::pop_front)
+        {
+            return reply.map(ok);
+        }
+        let reply = match method {
+            "getForegroundAppInfo" => json!({"returnValue": true, "appId": *self.front.borrow()}),
+            "launch" => {
+                *self.front.borrow_mut() = payload["id"].as_str().unwrap().into();
+                json!({"returnValue": true})
+            }
+            "getAppInfo" if payload["id"] == APP => {
+                json!({"returnValue": self.app_known.get(), "errorText": "Invalid appId"})
+            }
+            "getAppInfo" => {
+                let app = system::json(
+                    self,
+                    format!(
+                        "/usr/palm/applications/{}/appinfo.json",
+                        payload["id"].as_str().unwrap()
+                    ),
+                )?;
+                json!({"returnValue": true, "appInfo": app})
+            }
+            "blockSystemApp" | "releaseBlockSystemApp" | "createToast" => {
+                json!({"returnValue": true})
+            }
+            "getPanelUsageTime" => json!({"returnValue": true, "panelUsageTime": 28614}),
+            other => panic!("Unexpected luna method {other}"),
+        };
+        Ok(ok(reply))
+    }
+}
+
+fn enabled(f: &Fixture) -> home::Config {
+    let config = Home::new(f).configure(DIR).unwrap();
+    safety::install_tools(f, DIR).unwrap();
+    safety::install_hook(f).unwrap();
+    system::write(f, safety::ENABLED, b"1\n", 0o644).unwrap();
+    config
+}
+
+// ---------------------------------------------------------------- takeover
+
+#[test]
+fn takeover_stages_our_manifest_under_home_and_restore_brings_lg_back() {
+    let f = Fixture::new();
+    let lg = f.spawn(LG_EXE, &[LG_EXE]);
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+
+    let staged =
+        system::json(&f, "/usr/palm/applications/com.webos.app.home/appinfo.json").unwrap();
+    assert_eq!(staged["id"], HOME);
+    assert_eq!(staged["main"], EXE);
+    assert_eq!(staged["appCategory"], json!(["home"]));
+    assert!(staged.get("nativeLifeCycleInterfaceVersion").is_none());
+    assert!(system::exists(&f, format!("{}/splash.png", home::STAGE)));
+    assert!(
+        !f.alive(lg),
+        "LG's Home must be stopped after SAM accepted ours"
+    );
+    assert_eq!(f.front.borrow().as_str(), HOME);
+    let calls = f.calls();
+    let block = calls
+        .iter()
+        .position(|c| c.contains("/blockSystemApp"))
+        .unwrap();
+    let release = calls
+        .iter()
+        .position(|c| c.contains("/releaseBlockSystemApp"))
+        .unwrap();
+    let kill = calls.iter().position(|c| c.starts_with("kill")).unwrap();
+    assert!(
+        block < release && release < kill,
+        "block, release, verify, then kill: {calls:?}"
+    );
+
+    Home::new(&f).restore(&config).unwrap();
+    let stock = system::json(&f, "/usr/palm/applications/com.webos.app.home/appinfo.json").unwrap();
+    assert_eq!(stock["main"], format!("file://{LG_EXE}"));
+    assert!(!system::exists(&f, home::MARKER));
+}
+
+#[test]
+fn takeover_is_refused_on_firmware_without_a_proven_reread() {
+    let f = Fixture::new();
+    for release in [
+        "Rockhopper release 9.2.4-48",
+        "Rockhopper release 6.5.3",
+        "garbage",
+    ] {
+        f.put("/etc/starfish-release", release.as_bytes());
+        assert!(Home::new(&f).configure(DIR).is_err(), "{release}");
+    }
+    f.put("/etc/starfish-release", b"Rockhopper release 11.2.0-1");
+    assert!(Home::new(&f).configure(DIR).is_ok());
+}
+
+#[test]
+fn another_launchers_mount_is_never_touched() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    f.put(
+        "/var/lib/other/appinfo.json",
+        br#"{"id":"com.webos.app.home"}"#,
+    );
+    f.mount("/var/lib/other", home::TARGET);
+    let error = Home::new(&f).apply(&config, true).unwrap_err();
+    assert!(error.contains("Another integration"), "{error}");
+    assert!(!f.calls().iter().any(|c| c.contains("umount")));
+}
+
+#[test]
+fn a_failed_reread_restores_stock_in_the_same_run() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    f.reply("blockSystemApp", Err("bus timeout".into()));
+    assert!(Home::new(&f).apply(&config, true).is_err());
+    assert!(!Home::new(&f).mounted());
+    // The release is still attempted after a lost block reply.
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| c.contains("/releaseBlockSystemApp"))
+    );
+}
+
+#[test]
+fn the_block_force_flag_is_sent_only_when_the_schema_names_it() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, false).unwrap();
+    assert!(!f.calls().iter().any(|c| c.contains("forceBlockSystemApp")));
+    Home::new(&f).restore(&config).unwrap();
+    f.put(
+        "/etc/palm/schemas/sam/applicationManager.blockSystemApp.schema",
+        br#"{"properties":{"forceBlockSystemApp":{"type":"boolean"}}}"#,
+    );
+    Home::new(&f).apply(&config, false).unwrap();
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| c.contains("\"forceBlockSystemApp\":false"))
+    );
+}
+
+// ---------------------------------------------------------------- policy
+
+#[test]
+fn crash_loop_thresholds() {
+    assert!(!safety::crash_loop(&[0, 10_000], 20_000));
+    assert!(safety::crash_loop(&[0, 10_000, 50_000], 55_000));
+    assert!(!safety::crash_loop(
+        &[0, 100_000, 200_000, 300_000],
+        300_000
+    ));
+    assert!(safety::crash_loop(
+        &[0, 100_000, 200_000, 300_000, 400_000],
+        400_000
+    ));
+    assert!(!safety::crash_loop(&[0, 10_000, 20_000], 100_000));
+}
+
+#[test]
+fn escalation_ladder() {
+    assert_eq!(safety::escalate(true, true, false), Escalation::Rollback);
+    assert_eq!(safety::escalate(true, false, false), Escalation::Degrade);
+    assert_eq!(safety::escalate(false, true, false), Escalation::Degrade);
+    assert_eq!(safety::escalate(false, true, true), Escalation::Release);
+}
+
+#[test]
+fn beats_parse_and_reject_hostile_versions() {
+    let b = safety::Beat::parse("12345 678 0.1.0 90\n").unwrap();
+    assert_eq!(
+        (b.at, b.pid, b.version.as_str(), b.frames),
+        (12345, 678, "0.1.0", 90)
+    );
+    assert!(safety::Beat::parse("1 2 ../../etc 3").is_none());
+    assert!(safety::Beat::parse("garbage").is_none());
+}
+
+// ---------------------------------------------------------------- supervisor
+
+fn supervisor(f: &Fixture) -> Supervisor<'_, Fixture> {
+    let _ = system::mkdir(f, crate::RUN);
+    Supervisor::new(f, DIR.into())
+}
+
+/// Runs a launcher healthy for long enough to be confirmed.
+fn run_healthy(f: &Fixture, s: &mut Supervisor<'_, Fixture>, version: &str) -> u32 {
+    let pid = f.launcher();
+    for _ in 0..100 {
+        f.beat(pid, version);
+        assert_eq!(s.tick(&[]), Next::Continue);
+        f.advance(1_000);
+    }
+    pid
+}
+
+#[test]
+fn a_healthy_build_becomes_last_known_good() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    assert_eq!(safety::confirmed_version(&f).as_deref(), Some("0.1.0"));
+    assert_eq!(safety::verify_lkg(&f).unwrap(), "0.1.0");
+    // Recovery tools were refreshed from the confirmed package.
+    assert_eq!(
+        f.read(&format!("{}/splendid-helper", safety::BIN)),
+        b"helper"
+    );
+}
+
+#[test]
+fn a_crash_looping_update_is_rolled_back_to_the_last_known_good_build() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+
+    // An update lands and crashes three times within a minute.
+    f.install("0.2.0", b"launcher-0.2.0-broken");
+    for _ in 0..3 {
+        let pid = f.launcher();
+        f.beat(pid, "0.2.0");
+        s.tick(&[]);
+        f.signal(pid, true).unwrap();
+        f.advance(5_000);
+    }
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.1.0");
+    assert_eq!(safety::installed_version(&f, DIR).as_deref(), Some("0.1.0"));
+    assert!(safety::bad_versions(&f).contains(&"0.2.0".to_string()));
+    assert!(!system::exists(&f, safety::DEGRADED));
+}
+
+#[test]
+fn a_tampered_snapshot_is_never_restored() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    f.put(
+        &format!("{}/{EXE}", safety::LKG_DIR),
+        b"evil-0.1.0-same-len",
+    );
+    assert!(safety::verify_lkg(&f).is_err());
+    f.install("0.2.0", b"launcher-0.2.0");
+    assert!(safety::rollback(&f, DIR).is_err());
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.2.0");
+}
+
+#[test]
+fn a_confirmed_build_that_crash_loops_degrades_then_releases_home() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+
+    let crash_three = |s: &mut Supervisor<'_, Fixture>| {
+        for _ in 0..3 {
+            let pid = f.launcher();
+            f.beat(pid, "0.1.0");
+            s.tick(&[]);
+            f.signal(pid, true).unwrap();
+            f.advance(3_000);
+        }
+    };
+    crash_three(&mut s);
+    assert!(system::exists(&f, safety::DEGRADED));
+    assert!(Home::new(&f).mounted());
+
+    crash_three(&mut s);
+    assert!(!Home::new(&f).mounted(), "Home must go back to LG");
+    assert!(
+        system::text(&f, safety::RELEASED)
+            .unwrap()
+            .starts_with("hold:")
+    );
+    assert_eq!(safety::read_u32(&f, safety::TRIPS), 1);
+}
+
+#[test]
+fn a_stalled_launcher_in_front_is_killed_but_one_in_the_background_is_left_alone() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = f.launcher();
+    f.beat(pid, "0.1.0");
+    s.tick(&[]);
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    for _ in 0..4 {
+        f.advance(9_000);
+        s.tick(&[]);
+    }
+    assert!(f.alive(pid), "background launcher must not be killed");
+    *f.front.borrow_mut() = HOME.into();
+    for _ in 0..2 {
+        f.advance(9_000);
+        s.tick(&[]);
+    }
+    assert!(!f.alive(pid));
+}
+
+#[test]
+fn suspend_gaps_are_not_stalls() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    *f.front.borrow_mut() = HOME.into();
+    let pid = f.launcher();
+    f.beat(pid, "0.1.0");
+    s.tick(&[]);
+    f.advance(3_600_000);
+    s.tick(&[]);
+    f.advance(1_000);
+    s.tick(&[]);
+    assert!(f.alive(pid));
+}
+
+#[test]
+fn hold_home_opens_lg_home_and_the_slot_is_taken_back_when_another_app_opens() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[Gesture::HomeHeld]);
+    assert!(!Home::new(&f).mounted());
+    assert_eq!(
+        system::text(&f, safety::RELEASED).as_deref(),
+        Some("lg-home")
+    );
+
+    // Still on LG Home: nothing happens.
+    s.tick(&[]);
+    s.tick(&[]);
+    assert!(!Home::new(&f).mounted());
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    s.tick(&[]);
+    s.tick(&[]);
+    assert!(Home::new(&f).mounted());
+    assert!(!system::exists(&f, safety::RELEASED));
+    assert_eq!(
+        f.front.borrow().as_str(),
+        "com.netflix.app",
+        "never takes another app's screen"
+    );
+}
+
+#[test]
+fn five_home_presses_give_home_back_and_enter_safe_mode() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[Gesture::Panic]);
+    assert!(!Home::new(&f).mounted());
+    assert!(safety::safe_mode(&f).is_some());
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    s.tick(&[]);
+    s.tick(&[]);
+    assert!(
+        !Home::new(&f).mounted(),
+        "safe mode is never left automatically"
+    );
+}
+
+#[test]
+fn requests_from_the_launcher_are_served_and_resume_leaves_safe_mode() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    f.put(safety::REQUEST, b"stock\n");
+    s.tick(&[]);
+    assert!(!system::exists(&f, safety::REQUEST));
+    assert!(safety::safe_mode(&f).is_some());
+    assert!(!Home::new(&f).mounted());
+    f.put(safety::REQUEST, b"resume\n");
+    s.tick(&[]);
+    assert!(safety::safe_mode(&f).is_none());
+    assert!(Home::new(&f).mounted());
+}
+
+#[test]
+fn the_reaper_purges_everything_once_the_package_is_really_gone() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    fs::remove_dir_all(f.p(DIR)).unwrap();
+
+    // Package updates briefly remove the directory: nothing happens within a minute.
+    assert_eq!(s.tick(&[]), Next::Continue);
+    f.advance(30_000);
+    assert_eq!(s.tick(&[]), Next::Continue);
+    assert!(system::exists(&f, crate::STATE));
+
+    // SAM still knows the app (an update in progress): keep waiting.
+    f.advance(40_000);
+    assert_eq!(s.tick(&[]), Next::Continue);
+    f.app_known.set(false);
+    f.advance(61_000);
+    assert_eq!(s.tick(&[]), Next::Exit);
+    for path in [crate::STATE, safety::LKG_DIR, HOOK, crate::RUN] {
+        assert!(!system::exists(&f, path), "{path} must be removed");
+    }
+    assert!(!Home::new(&f).mounted());
+}
+
+#[test]
+fn boot_attempts_are_cleared_after_two_minutes_up() {
+    let f = Fixture::new();
+    enabled(&f);
+    safety::write_u32(&f, safety::BOOT_ATTEMPTS, 1).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 1);
+    f.advance(121_000);
+    s.tick(&[]);
+    assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 0);
+}
+
+#[test]
+fn status_and_telemetry_are_published_for_the_launcher() {
+    let f = Fixture::new();
+    enabled(&f);
+    f.put("/proc/stat", b"cpu0 10 0 10 80 0 0 0 0\n");
+    f.put(
+        "/proc/meminfo",
+        b"MemTotal: 2048000 kB\nMemAvailable: 1024000 kB\n",
+    );
+    f.put("/proc/lg/pm/temperature", b"55\n");
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    let status = system::json(&f, safety::STATUS).unwrap();
+    assert_eq!(status["enabled"], true);
+    assert_eq!(status["installed"], "0.1.0");
+    let telemetry = system::json(&f, safety::TELEMETRY).unwrap();
+    assert_eq!(telemetry["memTotalMb"], 2000);
+    assert_eq!(telemetry["temperatureC"], 55.0);
+    assert_eq!(telemetry["panelHours"], 4769.0);
+}
+
+#[test]
+fn purge_removes_hook_state_and_snapshot_but_only_our_hook() {
+    let f = Fixture::new();
+    enabled(&f);
+    safety::snapshot(&f, DIR, "0.1.0").unwrap();
+    safety::purge(&f).unwrap();
+    assert!(!system::exists(&f, HOOK));
+    assert!(!system::exists(&f, safety::LKG_DIR));
+    // A foreign hook with our name is left alone.
+    f.put("/var/lib/webosbrew/init.d/50-splendid", b"someone else's");
+    safety::purge(&f).unwrap();
+    assert!(system::exists(&f, HOOK));
+}
+
+#[test]
+fn agent_urls_and_install_streams() {
+    assert_eq!(
+        crate::agent::socket_url("https://nas.local:8090").unwrap(),
+        "wss://nas.local:8090/api/agent"
+    );
+    assert_eq!(
+        crate::agent::socket_url("http://192.0.2.10:8090/splendid/").unwrap(),
+        "ws://192.0.2.10:8090/splendid/api/agent"
+    );
+    assert!(crate::agent::socket_url("ftp://x").is_err());
+    let stream = r#"{"returnValue":true,"details":{"state":"installing"}}
+{"returnValue":true,"details":{"state":"installed"}}"#;
+    assert!(crate::agent::install_outcome(stream).is_ok());
+    let failed = r#"{"returnValue":true,"details":{"state":"installing"}}
+{"returnValue":true,"details":{"errorCode":-5,"reason":"no space"}}"#;
+    assert_eq!(
+        crate::agent::install_outcome(failed).unwrap_err(),
+        "no space"
+    );
+    assert!(crate::agent::install_outcome("").is_err());
+}
+
+#[test]
+fn followed_logs_return_only_new_complete_lines_and_survive_rotation() {
+    use splendid_protocol::LogSource;
+    let f = Fixture::new();
+    system::mkdir(&f, crate::STATE).unwrap();
+    f.put(safety::LOG, b"old line\n");
+    let mut follower = crate::agent::Follower::default();
+    follower.start(&f, LogSource::Supervisor);
+    assert!(follower.poll(&f).is_empty());
+    system::append(&f, safety::LOG, "new 1").unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(f.p(safety::LOG))
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"partial"))
+        .unwrap();
+    let got = follower.poll(&f);
+    assert_eq!(
+        got,
+        vec![(LogSource::Supervisor, vec!["new 1".to_string()])]
+    );
+    f.put(safety::LOG, b"rotated\n");
+    assert_eq!(
+        follower.poll(&f),
+        vec![(LogSource::Supervisor, vec!["rotated".to_string()])]
+    );
+}

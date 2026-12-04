@@ -1,0 +1,11 @@
+[package]
+name = "splendid-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Splendid server: remote debugging and control of Splendid TVs, for a home server or NAS (Docker)"
+
+[dependencies]
+splendid-protocol = { path = "../protocol" }

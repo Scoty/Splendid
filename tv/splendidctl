@@ -1,0 +1,93 @@
+#!/bin/sh
+# splendidctl: control and recover Splendid over SSH or telnet (as root).
+#
+#   splendidctl status            safety-net state (JSON)
+#   splendidctl enable | disable  Splendid as Home on / off for good
+#   splendidctl lg-home           open LG Home now (Splendid takes Home back later)
+#   splendidctl stock             LG Home + safe mode
+#   splendidctl resume            leave safe mode, take Home again
+#   splendidctl rollback          restore the last-known-good build
+#   splendidctl logs [N]          last N lines of the supervisor and boot logs
+#   splendidctl remote set URL TOKEN | remote off
+#   splendidctl uninstall [--purge]
+#
+#   splendidctl emergency         pure-shell restore of LG Home + safe mode; works
+#                                 when every Splendid binary is broken
+#
+# Last resort, also from the Homebrew Channel's failsafe telnet:
+#   rm -f /var/lib/webosbrew/init.d/50-splendid; reboot
+R="${SPLENDID_ROOT:-}"
+S="$R/var/lib/splendid"
+RUN="$R/var/run/splendid"
+LUNA="${SPLENDID_LUNA:-/usr/bin/luna-send}"
+HOME_DIR="$R/usr/palm/applications/com.webos.app.home"
+HELPER="$S/bin/splendid-helper"
+# Overridable only so tests can run against a fake root without touching real processes.
+KILL="${SPLENDID_KILL:-kill}"
+UMOUNT="${SPLENDID_UMOUNT:-umount}"
+
+luna() {
+  "$LUNA" -n 1 -w 4000 "$1" "$2" 2>/dev/null
+}
+
+emergency() {
+  mkdir -p "$S"
+  printf '{"reason":"splendidctl emergency","at":"%s"}\n' "$(date '+%F %T')" >"$S/safe-mode"
+  sync
+  if [ -f "$RUN/supervisor.pid" ]; then
+    $KILL "$(cat "$RUN/supervisor.pid")" 2>/dev/null
+  fi
+  # Stop every Splendid launcher process first, so SAM's relaunch finds LG's manifest.
+  for proc in "$R"/proc/[0-9]*; do
+    exe=$(readlink "$proc/exe" 2>/dev/null)
+    case "$exe" in
+      */uk.scoty.splendid/splendid | */uk.scoty.splendid/splendid\ \(deleted\))
+        $KILL -9 "${proc##*/}" 2>/dev/null
+        echo "stopped launcher ${proc##*/}"
+        ;;
+    esac
+  done
+  if grep -q " /usr/palm/applications/com.webos.app.home " "$R/proc/self/mountinfo" 2>/dev/null; then
+    $UMOUNT "$HOME_DIR" 2>/dev/null || $UMOUNT -l "$HOME_DIR"
+    echo "unmounted the Home takeover"
+  fi
+  # Make SAM read LG's manifest again (block, then always release).
+  payload='{"id":"com.webos.app.home"}'
+  if grep -q '"forceBlockSystemApp"' "$R/etc/palm/schemas/sam/applicationManager.blockSystemApp.schema" 2>/dev/null; then
+    payload='{"id":"com.webos.app.home","forceBlockSystemApp":false}'
+  fi
+  luna luna://com.webos.applicationManager/blockSystemApp "$payload" >/dev/null
+  for _ in 1 2 3; do
+    luna luna://com.webos.applicationManager/releaseBlockSystemApp '{"id":"com.webos.app.home"}' | grep -q '"returnValue":true' && break
+    sleep 1
+  done
+  luna luna://com.webos.applicationManager/launch '{"id":"com.webos.app.home"}' >/dev/null
+  echo "LG Home restored; Splendid is in safe mode. Undo with: splendidctl resume"
+}
+
+case "$1" in
+  emergency | panic)
+    emergency
+    ;;
+  logs)
+    n=${2:-100}
+    case "$n" in '' | *[!0-9]*) n=100 ;; esac
+    for f in "$S/supervisor.log" "$R/var/lib/webosbrew/splendid-boot.log"; do
+      [ -f "$f" ] && { echo "== $f"; tail -n "$n" "$f"; }
+    done
+    ;;
+  "" | -h | --help | help)
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+  *)
+    if [ -x "$HELPER" ]; then
+      exec "$HELPER" "$@"
+    fi
+    # Before the first `enable`, the helper still sits in the package.
+    for dir in "$R"/media/developer/apps/usr/palm/applications/uk.scoty.splendid "$R"/media/cryptofs/apps/usr/palm/applications/uk.scoty.splendid; do
+      [ -x "$dir/splendid-helper" ] && exec "$dir/splendid-helper" "$@"
+    done
+    echo "splendid-helper is missing. Use 'splendidctl emergency' to restore LG Home." >&2
+    exit 1
+    ;;
+esac

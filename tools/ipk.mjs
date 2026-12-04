@@ -83,9 +83,11 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     manifest.main,
     manifest.icon,
     manifest.largeIcon,
-    'autostart.sh',
-    'home.sh',
-    'home.cjs',
+    'splendid-helper',
+    'tv/boot.sh',
+    'tv/splendidctl',
+    'LICENSE',
+    'THIRD_PARTY_NOTICES.md',
     'splash.png',
     'lib/libSDL2-2.0.so.0',
     'lib/libsplendid_hwplayer.so',
@@ -171,9 +173,11 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
       throw new Error(`Unexpected package entry type: ${file.name}`);
     const executable =
       file.type === '5' ||
-      file.name.endsWith('/autostart.sh') ||
       file.name.endsWith('/splendid-demux') ||
-      file.name.endsWith('/home.sh') ||
+      file.name.endsWith('/splendid-helper') ||
+      file.name.endsWith('/tv/boot.sh') ||
+      file.name.endsWith('/tv/splendidctl') ||
+      file.name.endsWith('/tv/splendid-wake.sh') ||
       file.name.endsWith(`/${manifest.main}`);
     file.header.write(executable ? '0000755\0' : '0000644\0', 100, 8, 'ascii');
     file.header.fill(32, 148, 156);

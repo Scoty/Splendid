@@ -89,18 +89,28 @@ await fs.copyFile(
   path.join(out, 'assets/app-icon-large.png'),
   path.join(stage, 'app-icon-large.png'),
 );
-await fs.copyFile(path.join(root, 'tv/autostart.sh'), path.join(stage, 'autostart.sh'));
 // Splash images: one per background, plus splash.png (plain black) read by webOS.
 await fs.mkdir(path.join(stage, 'splash'), { recursive: true });
 for (const file of await fs.readdir(path.join(out, 'assets/splash')))
   await fs.copyFile(path.join(out, 'assets/splash', file), path.join(stage, 'splash', file));
 await fs.copyFile(path.join(out, 'assets/splash/black.png'), path.join(stage, 'splash.png'));
-await fs.chmod(path.join(stage, 'autostart.sh'), 0o755);
-for (const file of ['home.sh', 'home.cjs']) {
-  await fs.copyFile(path.join(root, 'tv', file), path.join(stage, file));
-  await fs.chmod(path.join(stage, file), file.endsWith('.sh') ? 0o755 : 0o644);
+// The safety net: root helper (takeover, supervisor, remote agent) and the pure-shell boot hook
+// and recovery CLI. The helper copies them to /var/lib/splendid/bin when Home takeover is enabled.
+const helper = await fs.readFile(
+  path.join(root, 'target/armv7-unknown-linux-gnueabi/release/splendid-helper'),
+);
+if (helper.subarray(0, 4).toString('hex') !== '7f454c46' || helper.readUInt16LE(18) !== 40) {
+  throw new Error('Packaging requires the ARM splendid-helper from build-webos.sh.');
 }
-await fs.copyFile(path.join(root, 'license'), path.join(stage, 'LICENSE'));
+await fs.writeFile(path.join(stage, 'splendid-helper'), helper);
+await fs.chmod(path.join(stage, 'splendid-helper'), 0o755);
+await fs.mkdir(path.join(stage, 'tv'), { recursive: true });
+for (const file of ['boot.sh', 'splendidctl', 'splendid-wake.sh', 'read-app-icon.cjs']) {
+  await fs.copyFile(path.join(root, 'tv', file), path.join(stage, 'tv', file));
+  await fs.chmod(path.join(stage, 'tv', file), file.endsWith('.cjs') ? 0o644 : 0o755);
+}
+await fs.copyFile(path.join(root, 'LICENSE'), path.join(stage, 'LICENSE'));
+await fs.copyFile(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(stage, 'THIRD_PARTY_NOTICES.md'));
 await fs.copyFile(path.join(root, 'assets.md'), path.join(stage, 'ASSETS.md'));
 await fs.mkdir(path.join(stage, 'lib'));
 const hwDir = path.join(out, 'hardware-wallpaper');

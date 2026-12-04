@@ -1,0 +1,601 @@
+//! The safety-net supervisor: a small root daemon started by the boot hook.
+//!
+//! Once a second it:
+//! - notices launcher starts (new processes of the installed executable) and applies the crash
+//!   policy: roll back an unconfirmed build, else restart degraded, else give Home back to LG;
+//! - kills a launcher whose heartbeat stalled while it was in front;
+//! - confirms a build after 90 s of healthy heartbeats and keeps it as last-known-good;
+//! - honours the launcher's "open LG Home" request and the Home-key gestures;
+//! - takes Home back after a temporary escape, once another app is opened;
+//! - purges everything if the package was uninstalled (the reaper);
+//! - publishes status and telemetry for Settings and the remote agent, and keeps the agent up.
+use crate::{
+    APP, EXE, HELPER, Result,
+    home::{self, HOME, Home},
+    keys::Gesture,
+    safety::{self, Beat, Escalation},
+    system::{self, System},
+    telemetry::Sampler,
+};
+use std::{
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+/// What the main loop should do after a tick.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    Continue,
+    Exit,
+}
+
+pub struct Supervisor<'a, S: System> {
+    system: &'a S,
+    app_dir: String,
+    started_at: u64,
+    last_tick: Option<u64>,
+    boot_reset: bool,
+    known: Vec<u32>,
+    starts: Vec<u64>,
+    healthy_since: Option<u64>,
+    healthy_beat: Option<(u32, String)>,
+    stale_checks: u32,
+    /// After a suspend the launcher needs a moment to beat again.
+    grace_until: u64,
+    missing_since: Option<u64>,
+    away_polls: u32,
+    last_publish: u64,
+    sampler: Sampler,
+    agent: Option<Child>,
+    agent_started: u64,
+    agent_backoff: u64,
+    agent_next: u64,
+}
+
+impl<'a, S: System> Supervisor<'a, S> {
+    pub fn new(system: &'a S, app_dir: String) -> Self {
+        let now = system.uptime_ms();
+        Self {
+            system,
+            app_dir,
+            started_at: now,
+            last_tick: None,
+            boot_reset: false,
+            known: vec![],
+            starts: vec![],
+            healthy_since: None,
+            healthy_beat: None,
+            stale_checks: 0,
+            grace_until: 0,
+            missing_since: None,
+            away_polls: 0,
+            last_publish: 0,
+            sampler: Sampler::default(),
+            agent: None,
+            agent_started: 0,
+            agent_backoff: 5_000,
+            agent_next: 0,
+        }
+    }
+
+    fn home(&self) -> Home<'a, S> {
+        Home::new(self.system)
+    }
+
+    fn exe(&self) -> String {
+        format!("{}/{EXE}", self.app_dir)
+    }
+
+    /// Takes Home at boot if wanted and allowed. Retries while SAM is still starting.
+    pub fn boot(&mut self, allow_takeover: bool) {
+        let system = self.system;
+        let _ = system::mkdir(system, crate::RUN);
+        let _ = system::chmod(system, crate::RUN, 0o1777);
+        if !allow_takeover || !system::exists(system, safety::ENABLED) {
+            safety::log(system, "boot: takeover not requested");
+            return;
+        }
+        if let Some(mode) = safety::safe_mode(system) {
+            safety::log(
+                system,
+                &format!("boot: safe mode ({}), LG Home kept", mode.reason),
+            );
+            return;
+        }
+        let Ok(Some(config)) = home::load(system) else {
+            safety::log(system, "boot: no takeover configuration");
+            return;
+        };
+        for attempt in 1..=3 {
+            match self.home().apply(&config, false) {
+                Ok(()) => {
+                    safety::log(system, "boot: Splendid is Home");
+                    return;
+                }
+                Err(e) => {
+                    safety::log(
+                        system,
+                        &format!("boot: takeover attempt {attempt} failed: {e}"),
+                    );
+                    if attempt < 3 {
+                        std::thread::sleep(Duration::from_secs(10));
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn tick(&mut self, gestures: &[Gesture]) -> Next {
+        let system = self.system;
+        let now = system.uptime_ms();
+        // A long gap means the TV was suspended: stale beats are not stalls then.
+        if self
+            .last_tick
+            .is_some_and(|last| now.saturating_sub(last) > 15_000)
+        {
+            self.stale_checks = 0;
+            self.healthy_since = None;
+            self.grace_until = now + 10_000;
+        }
+        self.last_tick = Some(now);
+
+        if !self.boot_reset && now.saturating_sub(self.started_at) >= 120_000 {
+            self.boot_reset = true;
+            let _ = safety::write_u32(system, safety::BOOT_ATTEMPTS, 0);
+        }
+
+        if self.reap(now) {
+            return Next::Exit;
+        }
+
+        for gesture in gestures {
+            match gesture {
+                Gesture::HomeHeld => self.release(true, "lg-home", "Opening LG Home"),
+                Gesture::Panic => {
+                    self.release(false, "panic", "Splendid is paused: LG Home is active");
+                    let _ = safety::enter_safe_mode(system, "Home pressed 5 times");
+                }
+            }
+        }
+        if let Some(request) = system::text(system, safety::REQUEST) {
+            let _ = system::remove(system, safety::REQUEST);
+            self.handle_request(&request);
+        }
+
+        self.track_starts(now);
+        if safety::crash_loop(&self.starts, now) {
+            self.escalate();
+        }
+        self.watch_beat(now);
+        self.retake();
+
+        if now.saturating_sub(self.last_publish) >= 5_000 || self.last_publish == 0 {
+            self.last_publish = now.max(1);
+            self.publish();
+        }
+        self.keep_agent(now);
+        Next::Continue
+    }
+
+    /// Launcher processes: anything running the installed executable.
+    fn launcher_pids(&self) -> Vec<u32> {
+        let exe = self.system.path(Path::new(&self.exe()));
+        system::processes(self.system)
+            .into_iter()
+            .filter(|(_, _, path)| {
+                path.as_deref().is_some_and(|p| {
+                    Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)")) == exe
+                })
+            })
+            .map(|(pid, ..)| pid)
+            .collect()
+    }
+
+    fn track_starts(&mut self, now: u64) {
+        let pids = self.launcher_pids();
+        for pid in &pids {
+            if !self.known.contains(pid) {
+                self.starts.push(now);
+                let _ = system::append(self.system, safety::STARTS, &now.to_string());
+            }
+        }
+        self.known = pids;
+        self.starts.retain(|t| now.saturating_sub(*t) <= 600_000);
+    }
+
+    fn running_version(&self) -> Option<String> {
+        system::text(self.system, safety::BEAT)
+            .and_then(|t| Beat::parse(&t))
+            .map(|b| b.version)
+            .or_else(|| safety::installed_version(self.system, &self.app_dir))
+    }
+
+    fn escalate(&mut self) {
+        let system = self.system;
+        let version = self.running_version();
+        let trial = version.is_some() && version != safety::confirmed_version(system);
+        let has_lkg = safety::lkg_version(system).is_some_and(|v| Some(&v) != version.as_ref());
+        let degraded = system::exists(system, safety::DEGRADED);
+        let step = safety::escalate(trial, has_lkg, degraded);
+        safety::log(
+            system,
+            &format!(
+                "crash loop ({} starts): version {:?} trial={trial} lkg={has_lkg} degraded={degraded} -> {step:?}",
+                self.starts.len(),
+                version
+            ),
+        );
+        self.starts.clear();
+        match step {
+            Escalation::Rollback => {
+                for pid in self.launcher_pids() {
+                    let _ = system.signal(pid, true);
+                }
+                if let Some(v) = &version {
+                    safety::mark_bad(system, v);
+                }
+                match safety::rollback(system, &self.app_dir) {
+                    Ok(good) => {
+                        system::toast(
+                            system,
+                            &format!(
+                                "Splendid {} kept crashing. Restored {good}.",
+                                version.unwrap_or_default()
+                            ),
+                        );
+                        if self
+                            .home()
+                            .foreground()
+                            .is_ok_and(|f| f == HOME || f.is_empty())
+                        {
+                            let _ = self.home().launch(HOME);
+                        }
+                    }
+                    Err(e) => {
+                        safety::log(system, &format!("rollback failed: {e}"));
+                        self.release(
+                            false,
+                            "crash-loop",
+                            "Splendid kept crashing: LG Home is active",
+                        );
+                    }
+                }
+            }
+            Escalation::Degrade => {
+                let _ = system::write(system, safety::DEGRADED, b"crash loop\n", 0o644);
+                system::toast(
+                    system,
+                    "Splendid restarted in safe start: add-ons and video wallpapers are off.",
+                );
+            }
+            Escalation::Release => {
+                self.release(
+                    false,
+                    "crash-loop",
+                    "Splendid kept crashing: LG Home is active until the next restart",
+                );
+                let trips = safety::read_u32(system, safety::TRIPS) + 1;
+                let _ = safety::write_u32(system, safety::TRIPS, trips);
+                if trips >= safety::TRIP_LIMIT {
+                    let _ = safety::enter_safe_mode(system, "repeated crash loops");
+                }
+            }
+        }
+    }
+
+    fn watch_beat(&mut self, now: u64) {
+        let system = self.system;
+        let Some(beat) = system::text(system, safety::BEAT).and_then(|t| Beat::parse(&t)) else {
+            self.healthy_since = None;
+            return;
+        };
+        if !self.known.contains(&beat.pid) {
+            self.healthy_since = None;
+            self.stale_checks = 0;
+            return;
+        }
+        let age = now.saturating_sub(beat.at);
+        if age > safety::STALE_MS && now < self.grace_until {
+            return;
+        }
+        if age > safety::STALE_MS {
+            self.healthy_since = None;
+            self.stale_checks += 1;
+            if self.stale_checks >= 2 {
+                self.stale_checks = 0;
+                // Only a launcher on screen can be "hung"; in the background it may sleep.
+                let front = self.home().foreground().unwrap_or_default();
+                if front == HOME || front == APP {
+                    safety::log(
+                        system,
+                        &format!("launcher {} stalled for {age} ms: restarting it", beat.pid),
+                    );
+                    let _ = system.signal(beat.pid, true);
+                }
+            }
+            return;
+        }
+        self.stale_checks = 0;
+        // Health is per launcher instance: a new process or build starts the clock again.
+        if self.healthy_beat.as_ref() != Some(&(beat.pid, beat.version.clone())) {
+            self.healthy_beat = Some((beat.pid, beat.version.clone()));
+            self.healthy_since = None;
+        }
+        let since = *self.healthy_since.get_or_insert(now);
+        if now.saturating_sub(since) >= safety::HEALTHY_MS
+            && safety::confirmed_version(system).as_deref() != Some(beat.version.as_str())
+        {
+            self.confirm(&beat.version);
+        }
+        if now.saturating_sub(since) >= 600_000 && safety::read_u32(system, safety::TRIPS) > 0 {
+            let _ = safety::write_u32(system, safety::TRIPS, 0);
+        }
+    }
+
+    /// A build ran healthy: it becomes last-known-good and its recovery tools are installed.
+    fn confirm(&mut self, version: &str) {
+        let system = self.system;
+        if safety::installed_version(system, &self.app_dir).as_deref() != Some(version) {
+            return;
+        }
+        let snap = if safety::lkg_version(system).as_deref() == Some(version) {
+            Ok(())
+        } else {
+            safety::snapshot(system, &self.app_dir, version)
+        };
+        match snap {
+            Ok(()) => {
+                let _ = system::write_json(
+                    system,
+                    safety::CONFIRMED,
+                    &serde_json::json!({"version": version, "at": safety::now_text(system)}),
+                );
+                if let Err(e) = safety::install_tools(system, &self.app_dir) {
+                    safety::log(system, &format!("recovery tools not updated: {e}"));
+                }
+                safety::log(system, &format!("confirmed {version} as last-known-good"));
+            }
+            Err(e) => safety::log(system, &format!("snapshot of {version} failed: {e}")),
+        }
+    }
+
+    /// One-word requests from the launcher, the agent and splendidctl (`/var/run/splendid/request`).
+    /// All takeover changes go through here, so they never race each other.
+    fn handle_request(&mut self, request: &str) {
+        let system = self.system;
+        safety::log(system, &format!("request: {request}"));
+        match request {
+            "lg-home" => self.release(true, "lg-home", "Opening LG Home"),
+            "stock" => {
+                self.release(false, "stock", "Splendid is paused: LG Home is active");
+                let _ = safety::enter_safe_mode(system, "requested");
+            }
+            "resume" => {
+                let _ = system::remove(system, safety::SAFE_MODE);
+                let _ = system::remove(system, safety::RELEASED);
+                let _ = system::remove(system, safety::DEGRADED);
+                let _ = safety::write_u32(system, safety::TRIPS, 0);
+                self.starts.clear();
+                if let Ok(Some(config)) = home::load(system)
+                    && system::exists(system, safety::ENABLED)
+                    && let Err(e) = self.home().apply(&config, true)
+                {
+                    safety::log(system, &format!("resume failed: {e}"));
+                }
+            }
+            "restart" => {
+                let front = self.home().foreground().unwrap_or_default();
+                for pid in self.launcher_pids() {
+                    let _ = system.signal(pid, false);
+                }
+                if front == HOME {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let _ = self.home().launch(HOME);
+                }
+            }
+            "rollback" => {
+                for pid in self.launcher_pids() {
+                    let _ = system.signal(pid, true);
+                }
+                if let Some(v) = safety::installed_version(system, &self.app_dir) {
+                    safety::mark_bad(system, &v);
+                }
+                match safety::rollback(system, &self.app_dir) {
+                    Ok(good) => {
+                        system::toast(system, &format!("Restored Splendid {good}"));
+                        let _ = self.home().launch(HOME);
+                    }
+                    Err(e) => safety::log(system, &format!("rollback refused: {e}")),
+                }
+            }
+            other => safety::log(system, &format!("unknown request {other:?} ignored")),
+        }
+        self.publish();
+    }
+
+    /// Gives Home back to LG. `temporary`: taken back when another app opens.
+    pub fn release(&mut self, temporary: bool, reason: &str, notice: &str) {
+        let system = self.system;
+        let reason = if temporary {
+            reason.to_owned()
+        } else {
+            format!("hold:{reason}")
+        };
+        if let Ok(Some(config)) = home::load(system)
+            && let Err(e) = self.home().restore(&config)
+        {
+            safety::log(system, &format!("release failed: {e}"));
+        }
+        let _ = system::write(
+            system,
+            safety::RELEASED,
+            format!("{reason}\n").as_bytes(),
+            0o644,
+        );
+        let _ = self.home().launch(HOME);
+        self.away_polls = 0;
+        safety::log(system, &format!("released Home ({reason})"));
+        system::toast(system, notice);
+    }
+
+    /// After a temporary escape, take the slot again once LG Home is no longer in front.
+    fn retake(&mut self) {
+        let system = self.system;
+        let Some(reason) = system::text(system, safety::RELEASED) else {
+            return;
+        };
+        if reason.starts_with("hold:")
+            || !system::exists(system, safety::ENABLED)
+            || safety::safe_mode(system).is_some()
+        {
+            return;
+        }
+        let front = self.home().foreground().unwrap_or_default();
+        if front.is_empty() || front == HOME {
+            self.away_polls = 0;
+            return;
+        }
+        self.away_polls += 1;
+        if self.away_polls < 2 {
+            return;
+        }
+        if let Ok(Some(config)) = home::load(system) {
+            match self.home().apply(&config, false) {
+                Ok(()) => {
+                    let _ = system::remove(system, safety::RELEASED);
+                    safety::log(system, "took Home back");
+                }
+                Err(e) => safety::log(system, &format!("could not take Home back: {e}")),
+            }
+        }
+        self.away_polls = 0;
+    }
+
+    /// The package is gone (removed in the Homebrew Channel): undo everything and stop.
+    fn reap(&mut self, now: u64) -> bool {
+        let system = self.system;
+        if system::exists(system, format!("{}/appinfo.json", self.app_dir)) {
+            self.missing_since = None;
+            return false;
+        }
+        // Updates remove and re-extract the package: wait a minute, then ask SAM.
+        let since = *self.missing_since.get_or_insert(now);
+        if now.saturating_sub(since) < 60_000 {
+            return false;
+        }
+        let unknown = system::luna(
+            system,
+            "com.webos.applicationManager",
+            "getAppInfo",
+            &serde_json::json!({"id": APP}),
+        )
+        .map(|r| r["returnValue"] == false)
+        .unwrap_or(false);
+        if !unknown {
+            self.missing_since = Some(now);
+            return false;
+        }
+        safety::log(system, "package removed: purging Splendid's traces");
+        self.stop_agent();
+        match safety::purge(system) {
+            Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),
+            Err(e) => eprintln!("splendid purge: {e}"),
+        }
+        true
+    }
+
+    fn publish(&mut self) {
+        let system = self.system;
+        let _ = system::write_json(system, safety::STATUS, &safety::status(system));
+        let telemetry = self.sampler.sample(system);
+        let _ = system::write_json(system, safety::TELEMETRY, &telemetry);
+    }
+
+    fn keep_agent(&mut self, now: u64) {
+        let wanted = system::json(self.system, safety::AGENT_CONFIG)
+            .is_ok_and(|c| c["enabled"] != false && c["url"].is_string());
+        if let Some(child) = &mut self.agent
+            && let Ok(Some(status)) = child.try_wait()
+        {
+            safety::log(self.system, &format!("agent exited: {status}"));
+            self.agent = None;
+            // An agent that ran for five minutes was healthy: restart it promptly.
+            if now.saturating_sub(self.agent_started) > 300_000 {
+                self.agent_backoff = 5_000;
+            }
+            self.agent_next = now + self.agent_backoff;
+            self.agent_backoff = (self.agent_backoff * 2).min(60_000);
+        }
+        if !wanted {
+            self.stop_agent();
+            return;
+        }
+        if self.agent.is_some() || now < self.agent_next || !crate::ON_TV {
+            return;
+        }
+        let program = format!("{}/{HELPER}", safety::BIN);
+        match Command::new(&program)
+            .arg("agent")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => {
+                self.agent = Some(child);
+                self.agent_started = now;
+            }
+            Err(e) => {
+                safety::log(self.system, &format!("agent not started: {e}"));
+                self.agent_next = now + 60_000;
+            }
+        }
+    }
+
+    fn stop_agent(&mut self) {
+        if let Some(mut child) = self.agent.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// `splendid-helper supervise [--boot] [--no-takeover]`: the daemon's main loop.
+pub fn run(system: &impl System, boot: bool, allow_takeover: bool) -> Result<()> {
+    system::root(system)?;
+    if let Some(pid) = safety::supervisor_pid(system)
+        && pid != std::process::id()
+    {
+        return Err(format!("A supervisor is already running (pid {pid})"));
+    }
+    let app_dir = home::load(system)
+        .ok()
+        .flatten()
+        .map(|c| c.app_dir)
+        .or_else(|| crate::app_dir(system))
+        .ok_or("Splendid is not installed")?;
+    system::mkdir(system, crate::RUN)?;
+    system::write(
+        system,
+        safety::PID,
+        format!("{}\n", std::process::id()).as_bytes(),
+        0o644,
+    )?;
+    let mut supervisor = Supervisor::new(system, app_dir);
+    safety::log(
+        system,
+        &format!("supervisor {} started", env!("CARGO_PKG_VERSION")),
+    );
+    if boot {
+        supervisor.boot(allow_takeover);
+    }
+    let gestures = crate::keys::watch(system.path(Path::new("/dev/input")));
+    loop {
+        let pending: Vec<Gesture> = gestures.try_iter().collect();
+        if supervisor.tick(&pending) == Next::Exit {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}

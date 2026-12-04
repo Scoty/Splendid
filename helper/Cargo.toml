@@ -1,0 +1,29 @@
+[package]
+name = "splendid-helper"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Splendid's root helper: Home takeover, safety net supervisor and remote agent for rooted LG webOS TVs"
+
+[[bin]]
+name = "splendid-helper"
+path = "src/main.rs"
+
+[features]
+default = []
+# The TV build. Host builds compile every operation for the test fixtures but refuse to mutate
+# the machine they run on.
+webos = ["dep:libc"]
+
+[dependencies]
+libc = { version = "0.2", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+splendid-protocol = { path = "../protocol" }
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+url = "2.5"
+base64 = "0.22"
+ureq = { version = "3.4", default-features = false, features = ["rustls"] }

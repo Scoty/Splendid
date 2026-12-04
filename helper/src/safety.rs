@@ -1,0 +1,482 @@
+//! The safety net's persistent state and its decisions.
+//!
+//! Layers (outermost first):
+//! 0. Homebrew Channel failsafe: a boot that dies during the hooks skips them next time.
+//! 1. Boot hook (`tv/boot.sh`, pure shell): purge if uninstalled, release stale blocks, honour
+//!    safe mode and a `SPLENDID_SAFE` file on any USB stick, count unconfirmed boots.
+//! 2. Supervisor (this crate, own process): watchdog, crash policy, Home-key escapes.
+//! 3. Last-known-good: the last build that ran healthy is kept and restored automatically when a
+//!    new build crash-loops.
+//! 4. User routes back: Settings, LG Home tile, hold Home, 5x Home, `splendidctl`, uninstall.
+//!
+//! Nothing outside Splendid's own directories is changed persistently: the Home takeover is a
+//! bind mount, so any reboot returns the TV to stock until the hook decides to re-apply it.
+use crate::{
+    APP, BOOT_LOG, EXE, HELPER, HOOK, RUN, Result, STATE, home,
+    system::{self, System},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub const ENABLED: &str = "/var/lib/splendid/enabled";
+pub const SAFE_MODE: &str = "/var/lib/splendid/safe-mode";
+pub const BOOT_ATTEMPTS: &str = "/var/lib/splendid/boot-attempts";
+pub const TRIPS: &str = "/var/lib/splendid/trips";
+pub const CONFIRMED: &str = "/var/lib/splendid/confirmed.json";
+pub const BAD_VERSIONS: &str = "/var/lib/splendid/bad-versions";
+pub const LKG_META: &str = "/var/lib/splendid/lkg.json";
+pub const BIN: &str = "/var/lib/splendid/bin";
+pub const LOG: &str = "/var/lib/splendid/supervisor.log";
+pub const AGENT_CONFIG: &str = "/var/lib/splendid/agent.json";
+/// Same filesystem as the installed app on webOS, so snapshots can use hard links.
+pub const LKG_DIR: &str = "/media/developer/splendid/lkg";
+
+pub const BEAT: &str = "/var/run/splendid/beat";
+pub const STARTS: &str = "/var/run/splendid/starts";
+pub const RELEASED: &str = "/var/run/splendid/released";
+pub const DEGRADED: &str = "/var/run/splendid/degraded";
+/// One-word request to the supervisor: lg-home, stock, resume, restart, rollback.
+pub const REQUEST: &str = "/var/run/splendid/request";
+pub const PID: &str = "/var/run/splendid/supervisor.pid";
+pub const STATUS: &str = "/var/run/splendid/status.json";
+pub const TELEMETRY: &str = "/var/run/splendid/telemetry.json";
+
+/// Unconfirmed boots in a row before the hook stops taking over.
+pub const BOOT_LIMIT: u32 = 2;
+/// Crash-loop trips (across boots) before safe mode.
+pub const TRIP_LIMIT: u32 = 3;
+/// Continuous healthy time before a build is confirmed and becomes last-known-good.
+pub const HEALTHY_MS: u64 = 90_000;
+/// A heartbeat older than this while the launcher is in front counts as a stall.
+pub const STALE_MS: u64 = 8_000;
+
+/// Starts that make a crash loop: 3 within a minute, or 5 within ten minutes.
+pub fn crash_loop(starts: &[u64], now: u64) -> bool {
+    let within = |window: u64| {
+        starts
+            .iter()
+            .filter(|t| **t <= now && now - **t <= window)
+            .count()
+    };
+    within(60_000) >= 3 || within(600_000) >= 5
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Escalation {
+    /// A new, unconfirmed build crash-loops and an older healthy build exists: go back to it.
+    Rollback,
+    /// First trip on a confirmed build: restart with add-ons, video and network widgets off.
+    Degrade,
+    /// Already degraded and still failing: give Home back to LG until the next boot.
+    Release,
+}
+
+pub fn escalate(trial: bool, has_lkg: bool, degraded: bool) -> Escalation {
+    if trial && has_lkg {
+        Escalation::Rollback
+    } else if !degraded {
+        Escalation::Degrade
+    } else {
+        Escalation::Release
+    }
+}
+
+/// The launcher's heartbeat line: `<uptime_ms> <pid> <version> <frames>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beat {
+    pub at: u64,
+    pub pid: u32,
+    pub version: String,
+    pub frames: u64,
+}
+
+impl Beat {
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split_whitespace();
+        let at = parts.next()?.parse().ok()?;
+        let pid = parts.next()?.parse().ok()?;
+        let version = parts.next()?.to_owned();
+        let frames = parts.next().and_then(|f| f.parse().ok()).unwrap_or(0);
+        valid_version(&version).then_some(Self {
+            at,
+            pid,
+            version,
+            frames,
+        })
+    }
+}
+
+pub fn valid_version(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 32
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SafeMode {
+    pub reason: String,
+    pub at: String,
+}
+
+pub fn now_text(system: &impl System) -> String {
+    format!("uptime {}s", system.uptime_ms() / 1000)
+}
+
+pub fn log(system: &impl System, line: &str) {
+    let _ = system::mkdir(system, STATE);
+    // Keep the log small: rotate once at 256 KiB.
+    if fs::metadata(system.path(Path::new(LOG))).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = fs::rename(
+            system.path(Path::new(LOG)),
+            system.path(Path::new(&format!("{LOG}.old"))),
+        );
+    }
+    let _ = system::append(system, LOG, &format!("[{}] {line}", now_text(system)));
+    eprintln!("splendid: {line}");
+}
+
+pub fn read_u32(system: &impl System, path: &str) -> u32 {
+    system::text(system, path)
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(0)
+}
+
+pub fn write_u32(system: &impl System, path: &str, value: u32) -> Result<()> {
+    system::write(system, path, format!("{value}\n").as_bytes(), 0o644)
+}
+
+pub fn enter_safe_mode(system: &impl System, reason: &str) -> Result<()> {
+    log(system, &format!("safe mode: {reason}"));
+    system::mkdir(system, STATE)?;
+    system::write_json(
+        system,
+        SAFE_MODE,
+        &SafeMode {
+            reason: reason.into(),
+            at: now_text(system),
+        },
+    )
+}
+
+pub fn safe_mode(system: &impl System) -> Option<SafeMode> {
+    system::exists(system, SAFE_MODE).then(|| {
+        system::json(system, SAFE_MODE)
+            .ok()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or(SafeMode {
+                reason: "unknown".into(),
+                at: String::new(),
+            })
+    })
+}
+
+pub fn confirmed_version(system: &impl System) -> Option<String> {
+    system::json(system, CONFIRMED)
+        .ok()
+        .and_then(|v| v["version"].as_str().map(str::to_owned))
+}
+
+pub fn lkg_version(system: &impl System) -> Option<String> {
+    system::json(system, LKG_META)
+        .ok()
+        .and_then(|v| v["version"].as_str().map(str::to_owned))
+        .filter(|_| system::exists(system, format!("{LKG_DIR}/{EXE}")))
+}
+
+pub fn bad_versions(system: &impl System) -> Vec<String> {
+    system::text(system, BAD_VERSIONS)
+        .map(|t| {
+            t.lines()
+                .map(str::to_owned)
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn mark_bad(system: &impl System, version: &str) {
+    if valid_version(version) && !bad_versions(system).iter().any(|v| v == version) {
+        let _ = system::append(system, BAD_VERSIONS, version);
+    }
+}
+
+pub fn installed_version(system: &impl System, app_dir: &str) -> Option<String> {
+    system::json(system, format!("{app_dir}/appinfo.json"))
+        .ok()
+        .and_then(|v| v["version"].as_str().map(str::to_owned))
+}
+
+/// Files whose content must match exactly for a snapshot to be trusted.
+fn critical(relative: &Path) -> bool {
+    let name = relative.to_string_lossy();
+    name == EXE
+        || name == HELPER
+        || name == "appinfo.json"
+        || name.ends_with(".sh")
+        || name.starts_with("lib/")
+        || name == "splendidctl"
+}
+
+fn sha256_file(path: &Path) -> Result<String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(format!("{:x}", Sha256::digest(&bytes)))
+}
+
+/// Files above this size are hard-linked into a snapshot instead of copied (fonts, wallpapers,
+/// video stills). Everything is hashed, so a linked file changed in place by a later install makes
+/// the snapshot fail verification: rollback then refuses and Home goes back to LG instead.
+const LINK_ABOVE: u64 = 4 * 1024 * 1024;
+
+/// Copies a directory tree. With `hardlink`, large non-critical files are linked.
+fn copy_tree(from: &Path, to: &Path, hardlink: bool) -> Result<()> {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_symlink() {
+            let link = fs::read_link(&source).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(link, &target).map_err(|e| e.to_string())?;
+        } else if kind.is_dir() {
+            copy_tree(&source, &target, hardlink)?;
+        } else if !(hardlink
+            && fs::metadata(&source).is_ok_and(|m| m.len() > LINK_ABOVE)
+            && fs::hard_link(&source, &target).is_ok())
+        {
+            fs::copy(&source, &target).map_err(|e| format!("{}: {e}", source.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
+            walk(base, &entry.path(), out)?;
+        } else if kind.is_file() {
+            out.push(
+                entry
+                    .path()
+                    .strip_prefix(base)
+                    .map_err(|e| e.to_string())?
+                    .to_path_buf(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Size and SHA-256 of every file.
+fn manifest(dir: &Path) -> Result<Value> {
+    let mut files = vec![];
+    walk(dir, dir, &mut files)?;
+    files.sort();
+    let mut entries = serde_json::Map::new();
+    for relative in files {
+        if relative.to_string_lossy() == ".splendid-lkg.json" {
+            continue;
+        }
+        let path = dir.join(&relative);
+        let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        entries.insert(
+            relative.to_string_lossy().into_owned(),
+            json!({ "size": size, "sha256": sha256_file(&path)?, "critical": critical(&relative) }),
+        );
+    }
+    Ok(Value::Object(entries))
+}
+
+/// Records the installed build as last-known-good.
+pub fn snapshot(system: &impl System, app_dir: &str, version: &str) -> Result<()> {
+    let source = system.path(Path::new(app_dir));
+    let target = system.path(Path::new(LKG_DIR));
+    let staging = target.with_file_name("lkg.new");
+    let _ = fs::remove_dir_all(&staging);
+    copy_tree(&source, &staging, true)?;
+    let files = manifest(&staging)?;
+    let meta = json!({ "version": version, "files": files });
+    fs::write(
+        staging.join(".splendid-lkg.json"),
+        serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&target);
+    fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+    system::write_json(
+        system,
+        LKG_META,
+        &json!({ "version": version, "at": now_text(system) }),
+    )
+}
+
+/// Checks a snapshot against its manifest. Returns its version.
+pub fn verify_lkg(system: &impl System) -> Result<String> {
+    let dir = system.path(Path::new(LKG_DIR));
+    let meta: Value = serde_json::from_slice(
+        &fs::read(dir.join(".splendid-lkg.json")).map_err(|_| "No last-known-good build")?,
+    )
+    .map_err(|e| e.to_string())?;
+    let version = meta["version"]
+        .as_str()
+        .filter(|v| valid_version(v))
+        .ok_or("Invalid last-known-good metadata")?
+        .to_owned();
+    let expected = meta["files"].as_object().ok_or("Invalid manifest")?;
+    for (relative, entry) in expected {
+        let path = dir.join(relative);
+        let size = fs::metadata(&path)
+            .map_err(|_| format!("Snapshot file missing: {relative}"))?
+            .len();
+        if Some(size) != entry["size"].as_u64() {
+            return Err(format!("Snapshot file changed: {relative}"));
+        }
+        if let Some(hash) = entry["sha256"].as_str()
+            && sha256_file(&path)? != hash
+        {
+            return Err(format!("Snapshot file corrupted: {relative}"));
+        }
+    }
+    if !expected.contains_key(EXE) {
+        return Err("Snapshot has no launcher".into());
+    }
+    Ok(version)
+}
+
+/// Puts the last-known-good build back in place of the installed one. The launcher must have
+/// been stopped. The swap is two renames in the same directory.
+pub fn rollback(system: &impl System, app_dir: &str) -> Result<String> {
+    let version = verify_lkg(system)?;
+    let app = system.path(Path::new(app_dir));
+    let fresh = app.with_file_name(format!("{APP}.splendid-rollback"));
+    let old = app.with_file_name(format!("{APP}.splendid-bad"));
+    let _ = fs::remove_dir_all(&fresh);
+    let _ = fs::remove_dir_all(&old);
+    // A real copy: the restored files get their own inodes.
+    copy_tree(&system.path(Path::new(LKG_DIR)), &fresh, false)?;
+    let _ = fs::remove_file(fresh.join(".splendid-lkg.json"));
+    fs::rename(&app, &old).map_err(|e| format!("Rollback: {e}"))?;
+    if let Err(error) = fs::rename(&fresh, &app) {
+        // Put the original back rather than leave no app at all.
+        let _ = fs::rename(&old, &app);
+        return Err(format!("Rollback: {error}"));
+    }
+    let _ = fs::remove_dir_all(&old);
+    log(system, &format!("rolled back to {version}"));
+    Ok(version)
+}
+
+/// Copies the recovery tools out of the package so they keep working if the package is
+/// removed or broken: the helper, the boot hook and splendidctl.
+pub fn install_tools(system: &impl System, app_dir: &str) -> Result<()> {
+    system::mkdir(system, BIN)?;
+    for (from, to, mode) in [
+        (HELPER, HELPER, 0o755),
+        ("tv/boot.sh", "boot.sh", 0o755),
+        ("tv/splendidctl", "splendidctl", 0o755),
+    ] {
+        let bytes = system::read(system, format!("{app_dir}/{from}"), 32 * 1024 * 1024)?;
+        system::write(system, format!("{BIN}/{to}"), &bytes, mode)?;
+    }
+    Ok(())
+}
+
+pub fn hook_owned(system: &impl System) -> bool {
+    fs::read_link(system.path(Path::new(HOOK)))
+        .is_ok_and(|p| p == system.path(Path::new(&format!("{BIN}/boot.sh"))))
+}
+
+pub fn install_hook(system: &impl System) -> Result<()> {
+    if system::exists(system, HOOK) {
+        if hook_owned(system) {
+            return Ok(());
+        }
+        return Err(format!("{HOOK} belongs to something else"));
+    }
+    system::mkdir(system, "/var/lib/webosbrew/init.d")?;
+    system::link(system, format!("{BIN}/boot.sh"), HOOK)
+}
+
+pub fn remove_hook(system: &impl System) -> Result<()> {
+    if hook_owned(system) {
+        system::remove(system, HOOK)?;
+    }
+    Ok(())
+}
+
+/// The running supervisor's pid, if any.
+pub fn supervisor_pid(system: &impl System) -> Option<u32> {
+    let pid: u32 = system::text(system, PID)?.parse().ok()?;
+    let cmdline = system::read(system, format!("/proc/{pid}/cmdline"), 4096).ok()?;
+    let args: Vec<_> = cmdline.split(|b| *b == 0).collect();
+    (args.first().is_some_and(|a| a.ends_with(HELPER.as_bytes()))
+        && args.iter().any(|a| *a == b"supervise"))
+    .then_some(pid)
+}
+
+/// The persistent state as one JSON object, for Settings, splendidctl and the remote server.
+pub fn status(system: &impl System) -> Value {
+    let config = home::load(system).ok().flatten();
+    let app_dir = config
+        .as_ref()
+        .map(|c| c.app_dir.clone())
+        .or_else(|| crate::app_dir(system));
+    let home = home::Home::new(system);
+    json!({
+        "enabled": system::exists(system, ENABLED),
+        "mounted": home.mounted(),
+        "released": system::text(system, RELEASED),
+        "degraded": system::exists(system, DEGRADED),
+        "safeMode": safe_mode(system),
+        "bootAttempts": read_u32(system, BOOT_ATTEMPTS),
+        "trips": read_u32(system, TRIPS),
+        "installed": app_dir.as_deref().and_then(|d| installed_version(system, d)),
+        "confirmed": confirmed_version(system),
+        "lastKnownGood": lkg_version(system),
+        "badVersions": bad_versions(system),
+        "hook": hook_owned(system),
+        "supervisor": supervisor_pid(system),
+        "release": system::text(system, "/etc/starfish-release"),
+        "appDir": app_dir,
+    })
+}
+
+/// Removes every trace of Splendid outside its package: the Home mount, the boot hook, the state
+/// directory, the snapshot, logs and volatile files. Used by `uninstall --purge` and by the
+/// reaper after the package was removed from the Homebrew Channel.
+pub fn purge(system: &impl System) -> Result<()> {
+    let mut errors = vec![];
+    if let Ok(Some(config)) = home::load(system)
+        && let Err(e) = home::Home::new(system).restore(&config)
+    {
+        errors.push(e);
+    } else {
+        let _ = home::Home::new(system).release_block();
+    }
+    if let Err(e) = remove_hook(system) {
+        errors.push(e);
+    }
+    for path in [STATE, LKG_DIR, RUN] {
+        if let Err(e) = system::remove_tree(system, path) {
+            errors.push(format!("{path}: {e}"));
+        }
+    }
+    let _ = system::remove_tree(system, "/media/developer/splendid");
+    for log in [BOOT_LOG.to_owned(), format!("{BOOT_LOG}.old")] {
+        let _ = system::remove(system, log);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
