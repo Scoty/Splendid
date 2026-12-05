@@ -54,6 +54,16 @@ pub enum Request {
     /// A safety-net command through splendidctl as root (enable, disable, lg-home, resume,
     /// rollback, stock).
     Safety(&'static str),
+    /// Read the player catalog, the installed players and the helper's progress.
+    Packages,
+    /// Install (in the background) or remove a player, as root.
+    Package(PackageAction, String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageAction {
+    Install,
+    Remove,
 }
 pub enum Response {
     Inventory(Result<(Inventory, Option<String>), String>),
@@ -65,6 +75,10 @@ pub enum Response {
     /// TV controls after a read or change; the error of a refused change.
     Tv(crate::tv_controls::TvState, Option<String>),
     Safety(&'static str, Result<String, String>),
+    Packages(crate::packages::Packages),
+    Package(PackageAction, String, Result<(), String>),
+    /// A title needs this player and it is not installed.
+    PlayerMissing(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -136,11 +150,29 @@ impl Platform {
                         native,
                         web,
                         require_native,
-                    } => Response::Launched(if webos {
-                        launch_player(native, web, require_native)
-                    } else {
-                        Ok(())
-                    }),
+                    } => match webos.then(|| launch_player(native, web, require_native)) {
+                        Some(Err(PlayerError::Missing(id))) => Response::PlayerMissing(id),
+                        Some(Err(PlayerError::Failed(error))) => Response::Launched(Err(error)),
+                        _ => Response::Launched(Ok(())),
+                    },
+                    Request::Packages => {
+                        // A desktop preview can stage a TV's files under another folder.
+                        let root = std::env::var_os("SPLENDID_PACKAGES_ROOT")
+                            .filter(|_| !webos)
+                            .map_or_else(|| std::path::PathBuf::from("/"), Into::into);
+                        Response::Packages(crate::packages::read(
+                            crate::packages::load_catalog(app_dir().as_deref()),
+                            &root,
+                        ))
+                    }
+                    Request::Package(action, id) => {
+                        let result = if webos {
+                            package_command(action, &id)
+                        } else {
+                            Err("Desktop preview: players install on the TV".into())
+                        };
+                        Response::Package(action, id, result)
+                    }
                     Request::Launch(id) => Response::Launched(if webos {
                         if crate::scroll_preview::is_placeholder(&id) {
                             Err("Scroll preview cards cannot be launched".into())
@@ -191,8 +223,6 @@ impl Platform {
 pub const WEB_PLAYER_ID: &str = "uk.scoty.splendid.webplayer";
 /// Splendid Player: the native Jellyfin player (GPL-3.0 companion app, based on JellyRust).
 pub const NATIVE_PLAYER_ID: &str = "uk.scoty.splendid.player";
-pub const INSTALL_PLAYER_MESSAGE: &str = "Install Splendid web player from Homebrew Channel";
-pub const INSTALL_NATIVE_PLAYER_MESSAGE: &str = "Install Splendid Player from Homebrew Channel, or choose the web player in Settings › System › Playback";
 
 /// Launches an app directly. A getAppInfo preflight may need extra permissions on some webOS
 /// versions even when launching works, so a missing app is recognised from the launch error
@@ -219,20 +249,84 @@ fn launch_app(id: &str, params: Value) -> Result<(), Result<String, String>> {
     })
 }
 
+enum PlayerError {
+    /// The player this title needs is not installed (the better one when neither is).
+    Missing(&'static str),
+    Failed(String),
+}
+
 /// `Err(Ok(_))` from `launch_app`: the app is not installed.
-fn launch_player(native: Option<Value>, web: Value, require_native: bool) -> Result<(), String> {
+fn launch_player(
+    native: Option<Value>,
+    web: Value,
+    require_native: bool,
+) -> Result<(), PlayerError> {
+    let wanted_native = native.is_some();
     if let Some(params) = native {
         match launch_app(NATIVE_PLAYER_ID, params) {
             Ok(()) => return Ok(()),
-            Err(Ok(_)) if require_native => return Err(INSTALL_NATIVE_PLAYER_MESSAGE.to_owned()),
+            Err(Ok(_)) if require_native => return Err(PlayerError::Missing(NATIVE_PLAYER_ID)),
             Err(Ok(_)) => {}
-            Err(Err(error)) => return Err(error),
+            Err(Err(error)) => return Err(PlayerError::Failed(error)),
         }
     }
     launch_app(WEB_PLAYER_ID, web).map_err(|e| match e {
-        Ok(_) => INSTALL_PLAYER_MESSAGE.to_owned(),
-        Err(error) => error,
+        // Neither is installed: offer the one made for this title.
+        Ok(_) if wanted_native => PlayerError::Missing(NATIVE_PLAYER_ID),
+        Ok(_) => PlayerError::Missing(WEB_PLAYER_ID),
+        Err(error) => PlayerError::Failed(error),
     })
+}
+
+/// Splendid's app directory (where the executable is).
+fn app_dir() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+}
+
+/// Installs (detached: the download takes a while; progress goes to the helper's board) or
+/// removes a player, as root through the Homebrew Channel. Uses the helper from Splendid's own
+/// package, which matches the catalog next to it.
+fn package_command(action: PackageAction, id: &str) -> Result<(), String> {
+    if id != NATIVE_PLAYER_ID && id != WEB_PLAYER_ID {
+        return Err("Unknown player".into());
+    }
+    let app = app_dir()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let helper = format!("'{}/splendid-helper'", app.replace('\'', "'\\''"));
+    let root = "[ \"$(id -u)\" = 0 ] || { echo 'Installing players needs a rooted TV (Homebrew Channel)'; exit 1; }";
+    let command = match action {
+        PackageAction::Install => format!(
+            "{root}; cd / && nohup {helper} package install {id} </dev/null >/dev/null 2>&1 & echo started"
+        ),
+        PackageAction::Remove => format!("{root}; {helper} package remove {id} 2>&1"),
+    };
+    let envelope = call(
+        "luna://org.webosbrew.hbchannel.service/exec",
+        json!({ "command": command }),
+    )
+    .map_err(|_| "Installing players needs a rooted TV with the Homebrew Channel".to_owned())?;
+    let out = envelope
+        .get("stdoutString")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if envelope.get("returnValue").and_then(Value::as_bool) == Some(true)
+        && !out.contains("splendid-helper:")
+    {
+        Ok(())
+    } else {
+        Err(out
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("The TV refused")
+            .trim_start_matches("splendid-helper: ")
+            .chars()
+            .take(200)
+            .collect())
+    }
 }
 
 // webOS versions use slightly different texts for unknown application IDs.

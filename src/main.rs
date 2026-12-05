@@ -16,6 +16,7 @@ mod media;
 mod model;
 mod motion;
 mod music;
+mod packages;
 mod phone_link;
 mod platform;
 mod playback;
@@ -341,6 +342,12 @@ fn effects(
                     }
                     _ => state.notify("Linking the TV's YouTube app needs root".to_owned()),
                 }
+            }
+            Effect::Package(action, id) => {
+                if action == platform::PackageAction::Install {
+                    state.package_started = Some((id.clone(), Instant::now()));
+                }
+                platform.send(Request::Package(action, id));
             }
             Effect::ForgetPlayed => {
                 state.preferences.played.clear();
@@ -673,6 +680,11 @@ fn script(
                 .unwrap_or(0)
                 .min(10_000);
             std::thread::sleep(Duration::from_millis(ms));
+            vec![]
+        }
+        // What playing a title does when its player is not installed.
+        action if action.starts_with("player-missing:") => {
+            state.show_package(&action["player-missing:".len()..]);
             vec![]
         }
         action if action.starts_with("notice:") => {
@@ -1269,6 +1281,41 @@ fn library_tick(state: &mut State, preferences_path: &std::path::Path) {
         library::send(command);
     }
     state.library_posters();
+}
+
+/// A fresh read of the players: says when an install finished or failed.
+fn packages_updated(state: &mut State, mut packages: packages::Packages) {
+    // Until the helper's first report, keep showing the install as started.
+    if let Some((id, at)) = &state.package_started {
+        if packages.progress.contains_key(id) || at.elapsed() >= Duration::from_secs(20) {
+            state.package_started = None;
+        } else {
+            packages.started(id);
+        }
+    }
+    for package in &packages.catalog {
+        let before = state.packages.progress.get(&package.id);
+        let after = packages.progress.get(&package.id);
+        let was_busy =
+            before.is_some_and(|p| matches!(p.state.as_str(), "downloading" | "installing"));
+        match after.map(|p| (p.state.as_str(), p)) {
+            Some(("installed", _)) if was_busy => {
+                state.notify(format!("{} is installed", package.title));
+            }
+            Some(("error", p)) if was_busy => {
+                state.notify(format!(
+                    "{}: {}",
+                    package.title,
+                    p.error.as_deref().unwrap_or("the install failed")
+                ));
+            }
+            _ => {}
+        }
+    }
+    if packages != state.packages {
+        state.packages = packages;
+        state.dirty = true;
+    }
 }
 
 /// Plays a request: on the TV in the web player app (the TV's own web video
@@ -2352,6 +2399,10 @@ fn run() -> Result<(), String> {
     let mut signals_at = Instant::now();
     let mut retry_at = Instant::now();
     let mut signals_pending = false;
+    // Players: read on Settings › System › Add-ons and every second while one installs.
+    let mut packages_at = Instant::now();
+    let mut packages_pending = true;
+    platform.send(Request::Packages);
     let initial_nav =
         view::navigation_for(&assets, state.preferences.language, state.show_smart_tab());
     let mut pill = initial_nav.items[0].x;
@@ -2720,16 +2771,49 @@ fn run() -> Result<(), String> {
                     }
                     state.dirty = true;
                 }
+                Response::PlayerMissing(id) => {
+                    state.launching = false;
+                    if state.packages.get(id).is_some() {
+                        state.show_package(id);
+                    } else {
+                        state.notify(if id == platform::NATIVE_PLAYER_ID {
+                            "Install Splendid Player from the Homebrew Channel, or choose the web player in Settings › System › Playback"
+                        } else {
+                            "Install Splendid's web player from the Homebrew Channel"
+                        });
+                    }
+                    state.dirty = true;
+                }
+                Response::Packages(packages) => {
+                    packages_pending = false;
+                    packages_updated(&mut state, packages);
+                }
+                Response::Package(action, id, result) => {
+                    let title = state
+                        .packages
+                        .get(&id)
+                        .map_or_else(|| id.clone(), |p| p.title.clone());
+                    match (action, result) {
+                        (_, Err(error)) => {
+                            eprintln!("Splendid players ({id}): {error}");
+                            state.packages.progress.remove(&id);
+                            state.package_started = None;
+                            state.notify(error);
+                        }
+                        (platform::PackageAction::Remove, Ok(())) => {
+                            state.notify(format!("{title} is removed"));
+                        }
+                        (platform::PackageAction::Install, Ok(())) => {}
+                    }
+                    packages_at = Instant::now() - Duration::from_secs(2);
+                    state.dirty = true;
+                }
                 Response::Launched(result) => {
                     state.launching = false;
                     match result {
                         Err(error) => {
                             eprintln!("{error}");
-                            if error == platform::INSTALL_PLAYER_MESSAGE {
-                                state.notify(platform::INSTALL_PLAYER_MESSAGE);
-                            } else {
-                                state.notify(state.preferences.language.t("appOpenError"));
-                            }
+                            state.notify(state.preferences.language.t("appOpenError"));
                         }
                         Ok(()) => {
                             state.notice = None;
@@ -2748,6 +2832,17 @@ fn run() -> Result<(), String> {
             signals_at = Instant::now();
             signals_pending = true;
             platform.send(Request::Signals);
+        }
+        if visible
+            && !packages_pending
+            && packages_at.elapsed() >= Duration::from_secs(1)
+            && (state.packages.busy()
+                || (state.page == state::Page::Settings
+                    && state.settings_level == state::SettingsLevel::Addons))
+        {
+            packages_at = Instant::now();
+            packages_pending = true;
+            platform.send(Request::Packages);
         }
         // A failed app list retries by itself: there is no error card to press.
         if state.error.is_some() && !state.loading && retry_at.elapsed() >= Duration::from_secs(10)

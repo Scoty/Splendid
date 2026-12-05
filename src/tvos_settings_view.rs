@@ -1586,6 +1586,27 @@ fn addons_page(out: &mut Scene, state: &State, assets: &Assets) {
             },
         });
     }
+    // Players: separate apps, downloaded from Splendid's GitHub release when wanted.
+    let players: Vec<(String, String)> = state
+        .packages
+        .catalog
+        .iter()
+        .map(|p| crate::packages::row_text(p, &state.packages.status(&p.id, state.root.is_some())))
+        .collect();
+    for (k, (package, (value, desc))) in state.packages.catalog.iter().zip(&players).enumerate() {
+        entries.push(Entry {
+            heading: (k == 0).then_some("PLAYERS"),
+            target: Target::AddonRow(infos.len() + k),
+            content: CellContent {
+                name: &package.title,
+                value: Some(value),
+                desc: Some(desc),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        });
+    }
     described_list(out, state, assets, entries);
 }
 

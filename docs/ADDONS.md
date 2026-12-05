@@ -45,6 +45,32 @@ How it works (`src/addons.rs`):
 Playback options for the Jellyfin add-on (player, skipping, ratings) are in
 Settings › System › Playback.
 
+## Players (downloaded add-ons)
+
+The two players are separate webOS apps, because webOS installs one app per package: Splendid
+Player (`uk.scoty.splendid.player`, native, GPL-3.0, based on JellyRust) and the web player
+(`uk.scoty.splendid.webplayer`, HTML/JS). Splendid installs only itself; the players are
+downloaded when wanted, from Settings › System › Add-ons › Players or the first time a title needs
+one (that title's row opens there, focused: one OK installs it).
+
+- **Catalog.** The release build writes `packages.json` into Splendid's package
+  (`tools/catalog.mjs`): each player's version, size, URL and SHA-256. Splendid Player comes from
+  its own `player-v*` release (pinned in `player/release.json`, with its source beside it); the
+  web player from the same `v*` release as the launcher.
+- **Install.** As root, the helper from Splendid's own package (`helper/src/packages.rs`) downloads
+  over HTTPS from `https://github.com/Scoty/Splendid/releases/download/` only, refuses any file
+  whose size or SHA-256 differs, installs it with appinstalld and records it. Progress goes to
+  `/var/run/splendid/packages.json`, which Settings reads once a second while it runs. One install
+  at a time.
+- **Updates.** When a new Splendid build has run healthy for 90 s, the supervisor brings installed
+  players to that build's versions.
+- **Removal.** OK twice on an installed player removes it. Removing Splendid removes the players it
+  installed (`splendidctl uninstall --purge`, the uninstall reaper and the boot hook).
+- **Without root** nothing is downloaded: the rows say to install the players from the Homebrew
+  Channel, where Splendid's feed lists both.
+
+`splendidctl package list | install ID | remove ID | sync` does the same over SSH.
+
 ## Moved out: Moonlight
 
 Moonlight game streaming and the Steam library, which Luma had built in, are out of the launcher.

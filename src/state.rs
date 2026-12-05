@@ -356,6 +356,8 @@ pub enum Effect {
     YouTubeCancel,
     YouTubeTvCode(String),
     ForgetPlayed,
+    /// Install or remove Splendid Player or the web player (root helper).
+    Package(crate::platform::PackageAction, String),
     Quit,
     Weather(weather::Command),
     HomeAssistant(crate::smart_home::Command),
@@ -448,6 +450,10 @@ impl FocusTween {
 pub struct State {
     /// Root features, `None` while unknown or when the TV has no root.
     pub root: Option<crate::platform::RootStatus>,
+    /// The players this build offers, which are installed, and any install in progress.
+    pub packages: crate::packages::Packages,
+    /// The player whose install was just asked for (until the helper reports on it).
+    pub package_started: Option<(String, Instant)>,
     /// Fetched cards per configured stack (same order as preferences.stacks).
     pub stack_items: Vec<Vec<crate::stacks::StackItem>>,
     /// Home's Continue watching row (across apps) and what each card shows besides its picture.
@@ -792,6 +798,8 @@ impl State {
             movie: None,
             playback: None,
             root: None,
+            packages: Default::default(),
+            package_started: None,
             movie_closing: None,
             ha_camera: None,
             ha_signout_armed: false,
@@ -1184,6 +1192,71 @@ impl State {
         self.confirm = Some((target.clone(), Instant::now()));
         self.notify(prompt.to_owned());
         false
+    }
+
+    /// OK on a player in Settings › System › Add-ons: install, update, retry or remove it.
+    fn package_activate(&mut self, index: usize) -> Vec<Effect> {
+        use crate::packages::Status;
+        use crate::platform::PackageAction;
+        let Some(package) = self.packages.catalog.get(index).cloned() else {
+            return vec![];
+        };
+        match self.packages.status(&package.id, self.root.is_some()) {
+            Status::NeedsRoot => {
+                self.notify(format!(
+                    "Installing from here needs a rooted TV: get {} in the Homebrew Channel",
+                    package.title
+                ));
+                vec![]
+            }
+            Status::Downloading(..) | Status::Installing => {
+                self.notify(format!("{} is still being installed", package.title));
+                vec![]
+            }
+            Status::Installed => {
+                let target = Target::AddonRow(crate::addons::Addon::ALL.len() + index);
+                if !self.confirmed(
+                    &target,
+                    &format!("Press OK again to remove {}", package.title),
+                ) {
+                    return vec![];
+                }
+                vec![Effect::Package(PackageAction::Remove, package.id)]
+            }
+            Status::NotInstalled | Status::Update(_) | Status::Failed(_) => {
+                if self.packages.busy() {
+                    self.notify("One download at a time: wait for the other player".to_owned());
+                    return vec![];
+                }
+                self.packages.started(&package.id);
+                self.dirty = true;
+                vec![Effect::Package(PackageAction::Install, package.id)]
+            }
+        }
+    }
+
+    /// A title needs a player that is not installed: show it in Settings › System › Add-ons,
+    /// focused, so one OK installs it.
+    pub fn show_package(&mut self, id: &str) {
+        let Some(index) = self.packages.catalog.iter().position(|p| p.id == id) else {
+            return;
+        };
+        let title = self.packages.catalog[index].title.clone();
+        if self.page != Page::Settings {
+            self.open_settings();
+        }
+        self.section = SYSTEM_SECTION;
+        self.subpage = None;
+        self.settings_level = SettingsLevel::Section;
+        self.settings_push(
+            SettingsLevel::Addons,
+            Target::AddonRow(crate::addons::Addon::ALL.len() + index),
+        );
+        self.notify(if self.root.is_some() {
+            format!("{title} is not installed yet: press OK to install it")
+        } else {
+            format!("{title} is not installed: get it in the Homebrew Channel")
+        });
     }
 
     pub fn tick(&mut self) {
@@ -2646,7 +2719,10 @@ impl State {
                 let list = match self.focus {
                     Target::StackRow(i) => Some((i, self.preferences.stacks.len() + 1)),
                     Target::StackSource(i) => Some((i, crate::stacks::SOURCES.len())),
-                    Target::AddonRow(i) => Some((i, crate::addons::Addon::ALL.len())),
+                    Target::AddonRow(i) => Some((
+                        i,
+                        crate::addons::Addon::ALL.len() + self.packages.catalog.len(),
+                    )),
                     Target::HomeRow(i) => Some((i, HOME_ROWS)),
                     Target::TvRow(i) => Some((i, crate::tv_controls::Row::ALL.len())),
                     Target::PlaybackRow(i) => Some((i, crate::playback::Row::ALL.len())),
@@ -3655,6 +3731,9 @@ impl State {
                 self.plex_error = false;
                 self.plex_status = Some("Getting a code…".into());
                 return vec![Effect::PlexCancel, Effect::PlexLink];
+            }
+            Target::AddonRow(index) if index >= crate::addons::Addon::ALL.len() => {
+                return self.package_activate(index - crate::addons::Addon::ALL.len());
             }
             Target::AddonRow(index) => {
                 let Some(addon) = crate::addons::Addon::ALL.get(index).copied() else {

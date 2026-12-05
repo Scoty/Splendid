@@ -3538,3 +3538,64 @@ fn only_jellyfin_video_goes_to_the_native_player() {
     request.report.as_mut().unwrap().service = "plex".into();
     assert!(super::native_player_params(&state, &request).is_none());
 }
+
+#[test]
+fn a_missing_player_is_offered_in_add_ons_and_ok_installs_it() {
+    use crate::packages::{PLAYER, Package, Packages, WEB_PLAYER};
+    use crate::platform::PackageAction;
+    let mut state = ready();
+    state.packages = Packages {
+        catalog: vec![
+            Package {
+                id: PLAYER.into(),
+                title: "Splendid Player".into(),
+                version: "0.12.0".into(),
+                size: 14_000_000,
+            },
+            Package {
+                id: WEB_PLAYER.into(),
+                title: "Web player".into(),
+                version: "0.1.0".into(),
+                size: 400_000,
+            },
+        ],
+        ..Default::default()
+    };
+    // Playing a Jellyfin title without the player opens its row in Settings › System › Add-ons.
+    state.show_package(PLAYER);
+    let row = crate::addons::Addon::ALL.len();
+    assert_eq!(state.page, Page::Settings);
+    assert_eq!(state.focus, Target::AddonRow(row));
+    // Without root it says where to get it and never asks the helper.
+    assert!(state.activate().is_empty());
+    state.root = Some(Default::default());
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Package(PackageAction::Install, PLAYER.into())]
+    );
+    assert!(state.packages.busy());
+    assert!(
+        state.activate().is_empty(),
+        "nothing more while it downloads"
+    );
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::AddonRow(row + 1));
+    assert!(
+        state.activate().is_empty(),
+        "one download at a time, even for the other player"
+    );
+    // An installed player is removed with OK twice.
+    state.packages.progress.clear();
+    state
+        .packages
+        .installed
+        .insert(WEB_PLAYER.into(), "0.1.0".into());
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Package(PackageAction::Remove, WEB_PLAYER.into())]
+    );
+    // The list ends at the last player.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::AddonRow(row + 1));
+}
