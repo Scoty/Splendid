@@ -9,6 +9,27 @@ export const PLAYER_ID = 'uk.scoty.splendid.player';
 
 const sha256 = /^[0-9a-f]{64}$/;
 const version = /^\d+(\.\d+)*$/;
+/** A release (`v0.1.0`) or a dev build of main (`dev-b123-0ac5e76`: run number and commit). */
+export const RELEASE_TAG = /^(v\d+\.\d+\.\d+|dev-b\d{1,9}-[0-9a-f]{7,40})$/;
+
+/** The GitHub release this build is published as: SPLENDID_RELEASE_TAG (a dev build), else v<version>. */
+export function releaseTag(appVersion, env = process.env) {
+  const tag = env.SPLENDID_RELEASE_TAG || `v${appVersion}`;
+  if (!RELEASE_TAG.test(tag)) throw new Error(`Invalid release tag ${tag}`);
+  return tag;
+}
+
+/** build.json in the package: which build this is, for tools such as LG Dev Manager and for logs. */
+export function buildInfo(appVersion, tag, env = process.env) {
+  const dev = /^dev-b(\d+)-([0-9a-f]+)$/.exec(tag);
+  return {
+    version: appVersion,
+    tag,
+    channel: dev ? 'dev' : env.GITHUB_REF_TYPE === 'tag' ? 'release' : 'local',
+    ...(dev ? { build: Number(dev[1]) } : {}),
+    ...(env.GITHUB_SHA ? { commit: env.GITHUB_SHA.slice(0, 7) } : dev ? { commit: dev[2] } : {}),
+  };
+}
 
 /** player/release.json: the published Splendid Player release this launcher offers, or null. */
 export async function readPlayerPin(root) {
@@ -33,8 +54,14 @@ export async function readPlayerPin(root) {
 }
 
 /** The catalog: Splendid Player from its own release, the web player from this release. */
-export function buildCatalog({ version: appVersion, webPlayer, playerPin }) {
+export function buildCatalog({
+  version: appVersion,
+  tag = `v${appVersion}`,
+  webPlayer,
+  playerPin,
+}) {
   if (!version.test(appVersion)) throw new Error(`Invalid app version ${appVersion}`);
+  if (!RELEASE_TAG.test(tag)) throw new Error(`Invalid release tag ${tag}`);
   if (!sha256.test(webPlayer.sha256) || !(webPlayer.size > 0))
     throw new Error('Invalid web player package.');
   const packages = [];
@@ -51,7 +78,7 @@ export function buildCatalog({ version: appVersion, webPlayer, playerPin }) {
     id: webPlayer.id,
     title: 'Web player',
     version: webPlayer.version,
-    url: `${RELEASES}/v${appVersion}/${webPlayer.filename}`,
+    url: `${RELEASES}/${tag}/${webPlayer.filename}`,
     sha256: webPlayer.sha256,
     size: webPlayer.size,
   });

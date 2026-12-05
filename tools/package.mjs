@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { prepareWebosRuntime, verifyWebosSdl } from './webos-runtime.mjs';
 import { normalizeAndVerifyPackage } from './ipk.mjs';
 import { packageWebPlayer } from './package-player.mjs';
-import { buildCatalog, readPlayerPin } from './catalog.mjs';
+import { buildCatalog, buildInfo, readPlayerPin, releaseTag } from './catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const highResolution = process.argv.includes('--4k');
@@ -161,9 +161,14 @@ const webPlayer = await packageWebPlayer();
 const playerPin = await readPlayerPin(root);
 if (!playerPin && process.env.GITHUB_REF_TYPE === 'tag')
   throw new Error('A release needs player/release.json: the Splendid Player release it offers.');
-const catalog = `${JSON.stringify(buildCatalog({ version: manifest.version, webPlayer, playerPin }), null, 2)}\n`;
+const tag = releaseTag(manifest.version);
+const catalog = `${JSON.stringify(buildCatalog({ version: manifest.version, tag, webPlayer, playerPin }), null, 2)}\n`;
 await fs.writeFile(path.join(stage, 'packages.json'), catalog);
 await fs.writeFile(path.join(dist, 'packages.json'), catalog);
+// Which build this is (a release, a dev build of main, or a local build), for LG Dev Manager and logs.
+const build = buildInfo(manifest.version, tag);
+await fs.writeFile(path.join(stage, 'build.json'), `${JSON.stringify(build, null, 2)}\n`);
+console.log(`Build: ${build.channel} ${tag}`);
 const state = path.join(out, 'cli-state');
 await fs.mkdir(state, { recursive: true });
 const result = spawnSync(

@@ -483,6 +483,15 @@ to `dist/description.html` and sets the package's `fullDescriptionUrl` to that v
 asset. Homebrew Channel prefers this HTML description when the URL is present. CI uploads the
 HTML alongside the feed and IPK, so the feed and its description must be published together.
 
+### Dev builds
+
+Every change to `main` that passes CI is published as a **dev build**: a pre-release tagged
+`dev-b<run>-<commit>` with the same files as a release, its catalog and feed pointing at itself.
+The newest five are kept. LG Dev Manager's Splendid page lists them beside the releases (like
+Litefin's dev builds); each package's `build.json` says which build it is (`channel` dev, release
+or local, the build number and commit). They carry the version being worked on, so the build number
+and commit tell them apart.
+
 ### The players in a release
 
 Splendid's package carries `packages.json`, the players it can download (docs/ADDONS.md). A

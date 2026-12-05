@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { RELEASES, readPlayerPin } from './catalog.mjs';
+import { RELEASES, readPlayerPin, releaseTag } from './catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'appinfo.json'), 'utf8'));
@@ -18,8 +18,8 @@ if (requestedTag && requestedTag !== tag)
 const repository = process.env.GITHUB_REPOSITORY || 'Scoty/Splendid';
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid GitHub repository name.');
 const sourceUrl = `https://github.com/${repository}`;
-// Files of this exact release (a pre-release is never "latest").
-const releaseUrl = `${sourceUrl}/releases/download/${tag}`;
+// Files of this exact release or dev build (a pre-release is never "latest").
+const releaseUrl = `${sourceUrl}/releases/download/${releaseTag(manifest.version)}`;
 const filename = `${manifest.id}_${manifest.version}_arm.ipk`;
 const output = path.join(root, 'dist');
 const bytes = await fs.readFile(path.join(output, filename));

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { syncVersions } from '../tools/sync-version.mjs';
 import { isReleaseMerge, isVersionIncrease } from '../tools/release-gate.mjs';
-import { buildCatalog, readPlayerPin } from '../tools/catalog.mjs';
+import { buildCatalog, buildInfo, readPlayerPin, releaseTag } from '../tools/catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const metadata = ['appinfo.json', 'Cargo.toml', 'Cargo.lock', 'README.md'];
@@ -277,4 +277,41 @@ test("the player catalog lists only files of this repository's releases", async 
     await write(bad);
     await assert.rejects(readPlayerPin(directory), /does not describe/);
   }
+});
+
+test('a dev build names its own release in the catalog and build.json', () => {
+  const webPlayer = {
+    id: 'uk.scoty.splendid.webplayer',
+    version: '0.1.0',
+    filename: 'uk.scoty.splendid.webplayer_0.1.0_all.ipk',
+    sha256: 'a'.repeat(64),
+    size: 1234,
+  };
+  assert.equal(releaseTag('0.1.0', {}), 'v0.1.0');
+  const tag = releaseTag('0.1.0', { SPLENDID_RELEASE_TAG: 'dev-b42-0ac5e76' });
+  assert.equal(tag, 'dev-b42-0ac5e76');
+  assert.throws(() => releaseTag('0.1.0', { SPLENDID_RELEASE_TAG: 'dev-b42-../x' }));
+  assert.throws(() => releaseTag('0.1.0', { SPLENDID_RELEASE_TAG: 'player-v0.12.0' }));
+  const { packages } = buildCatalog({ version: '0.1.0', tag, webPlayer, playerPin: null });
+  assert.equal(
+    packages[0].url,
+    'https://github.com/Scoty/Splendid/releases/download/dev-b42-0ac5e76/uk.scoty.splendid.webplayer_0.1.0_all.ipk',
+  );
+  assert.deepEqual(buildInfo('0.1.0', tag, {}), {
+    version: '0.1.0',
+    tag,
+    channel: 'dev',
+    build: 42,
+    commit: '0ac5e76',
+  });
+  assert.deepEqual(
+    buildInfo('0.1.0', 'v0.1.0', { GITHUB_REF_TYPE: 'tag', GITHUB_SHA: 'f'.repeat(40) }),
+    {
+      version: '0.1.0',
+      tag: 'v0.1.0',
+      channel: 'release',
+      commit: 'fffffff',
+    },
+  );
+  assert.equal(buildInfo('0.1.0', 'v0.1.0', {}).channel, 'local');
 });

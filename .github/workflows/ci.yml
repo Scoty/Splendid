@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 60
     outputs:
       tag: ${{ steps.package.outputs.tag }}
+      dev_tag: ${{ steps.package.outputs.dev_tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -63,6 +64,11 @@ jobs:
         id: package
         run: |
           export WEBOS_NDK="$GITHUB_WORKSPACE/.build/toolchain/arm-webos-linux-gnueabi_sdk-buildroot"
+          # A change to main is published as a dev build: its catalog and feed name that release.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            export SPLENDID_RELEASE_TAG="dev-b${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+            echo "dev_tag=$SPLENDID_RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          fi
           pnpm build
           node tools/package.mjs
           node tools/repository.mjs
@@ -111,6 +117,44 @@ jobs:
           cache-from: type=gha,scope=server
       - name: Run it as compose.yaml does and check the basics
         run: sh server/scripts/docker-smoke.sh splendid-server:ci
+
+  dev-build:
+    name: Publish a dev build
+    # Every change to main becomes a dev build: a pre-release dev-b<run>-<commit> with the tested package, which
+    # LG Dev Manager's Splendid page lists beside the releases (like Litefin's dev builds). The newest 5 are kept.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: splendid-release
+          path: release
+      - name: Publish the dev build and prune old ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.dev_tag }}
+          COMMIT_SHA: ${{ github.sha }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if [[ ! "$TAG" =~ ^dev-b[0-9]+-[0-9a-f]{7}$ ]]; then
+            printf 'Invalid dev build tag: %s\n' "$TAG" >&2
+            exit 1
+          fi
+          subject="${MESSAGE%%$'\n'*}"
+          printf '**Commit:** %s\n**Commit Message:** %s\n\nAn untested build of a change to main, for trying on a TV. Releases are the v* tags.\n' \
+            "${COMMIT_SHA::7}" "$subject" > notes.md
+          gh release create "$TAG" release/*.ipk release/*.manifest.json release/packages.json release/sha256sums \
+            release/repo.json release/description.html release/player-description.html release/app-icon-large.png \
+            --target "$COMMIT_SHA" --prerelease --title "Splendid dev build #${GITHUB_RUN_NUMBER}" --notes-file notes.md
+          # Keep the newest five dev builds (and their tags).
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' |
+            sed -nE 's/^dev-b([0-9]+)-[0-9a-f]+$/\1 &/p' | sort -rn | awk 'NR > 5 { print $2 }' |
+            while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
 
   release:
     name: Publish release and Homebrew feed

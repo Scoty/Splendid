@@ -106,6 +106,11 @@ want them (Settings › System › Add-ons › Players, or the first time a titl
 root, install **Splendid Player** (Jellyfin in Dolby Vision, HDR10 and Atmos) and **Splendid Web
 Player** (Plex, music and the fallback) from the same repository.
 
+### LG Dev Manager
+
+[LG Dev Manager](https://github.com/Scoty/lg-dev-manager)'s Splendid page installs any release, or
+one of the dev builds made for every change to `main` (untested; to go back, install a release).
+
 ### Manual (IPK)
 
 Download `uk.scoty.splendid_0.1.0_arm.ipk` from [Releases](../../releases) and install it with
