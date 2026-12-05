@@ -61,6 +61,11 @@ pub struct Supervisor<'a, S: System> {
     youtube_away: Option<u64>,
     /// `splendid-helper package sync` after an update.
     packages: Option<Child>,
+    /// SAM's registration of the launcher running as Home, made on its behalf: (launcher pid,
+    /// `luna-send -i -a com.webos.app.home …/registerNativeApp`).
+    registration: Option<(u32, Child)>,
+    registration_next: u64,
+    registration_failures: u32,
 }
 
 impl<'a, S: System> Supervisor<'a, S> {
@@ -89,6 +94,9 @@ impl<'a, S: System> Supervisor<'a, S> {
             agent_next: 0,
             played: crate::played::Tracker::default(),
             youtube: None,
+            registration: None,
+            registration_next: 0,
+            registration_failures: 0,
             youtube_next: 0,
             youtube_away: None,
             packages: None,
@@ -185,6 +193,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         if safety::crash_loop(&self.starts, now) {
             self.escalate();
         }
+        self.keep_registration(now);
         self.watch_beat(now);
         self.retake();
 
@@ -678,6 +687,53 @@ impl<'a, S: System> Supervisor<'a, S> {
             .ok();
     }
 
+    /// SAM accepts a native app's registration only from the app it launched, by bus caller id:
+    /// `com.webos.app.home`. The launcher's own calls carry its package's id (SAM answers
+    /// `invalid_status`), so root registers on its behalf with `luna-send -a`, and passes each
+    /// relaunch on as SIGUSR1, which raises the launcher's window. Registered, Home is relaunched in
+    /// place instead of being killed and started again; if the registration ends, SAM keeps Home.
+    fn keep_registration(&mut self, now: u64) {
+        if !crate::ON_TV {
+            return;
+        }
+        let system = self.system;
+        let home = self
+            .launcher_pids()
+            .into_iter()
+            .find(|pid| runs_as_home(system, *pid) && takes_relaunch_signal(system, *pid));
+        if let Some((pid, child)) = &mut self.registration {
+            let ended = matches!(child.try_wait(), Ok(Some(_)));
+            if ended || home != Some(*pid) {
+                let _ = child.kill();
+                let _ = child.wait();
+                if ended && home == Some(*pid) {
+                    // Refused or dropped: try again, less often each time.
+                    self.registration_failures += 1;
+                    if self.registration_failures == 1 {
+                        safety::log(system, "Home registration with SAM ended; retrying");
+                    }
+                    let wait = 5_000u64 << self.registration_failures.min(6);
+                    self.registration_next = now + wait.min(300_000);
+                }
+                self.registration = None;
+            }
+        }
+        let Some(pid) = home else {
+            self.registration_failures = 0;
+            return;
+        };
+        if self.registration.is_some() || now < self.registration_next {
+            return;
+        }
+        match register_home(pid) {
+            Ok(child) => self.registration = Some((pid, child)),
+            Err(e) => {
+                safety::log(system, &format!("Home registration failed: {e}"));
+                self.registration_next = now + 60_000;
+            }
+        }
+    }
+
     fn stop_youtube(&mut self) {
         self.youtube_away = None;
         if let Some(mut child) = self.youtube.take() {
@@ -692,6 +748,67 @@ impl<'a, S: System> Supervisor<'a, S> {
             let _ = child.wait();
         }
     }
+}
+
+/// Whether a launcher process was started by SAM as Home (its launch data names the Home id).
+pub(crate) fn runs_as_home(system: &impl System, pid: u32) -> bool {
+    system::read(system, format!("/proc/{pid}/cmdline"), 64 * 1024).is_ok_and(|cmdline| {
+        String::from_utf8_lossy(&cmdline).contains(&format!("\"nid\":\"{HOME}\""))
+    })
+}
+
+/// Whether launcher `pid` announced that it takes SIGUSR1 as "relaunched". Older builds (after a
+/// rollback, say) do not: they are left unregistered, as before, rather than ended by the signal.
+pub(crate) fn takes_relaunch_signal(system: &impl System, pid: u32) -> bool {
+    system::text(system, safety::RELAUNCH_SIGNAL).and_then(|t| t.trim().parse::<u32>().ok())
+        == Some(pid)
+}
+
+/// A relaunch event in SAM's registration stream (lifecycle v1 `message`, v2 `event`).
+pub(crate) fn is_relaunch(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line)
+        .is_ok_and(|v| v["message"] == "relaunch" || v["event"] == "relaunch")
+}
+
+/// Registers the launcher `pid` with SAM as Home and forwards relaunches to it as SIGUSR1, but
+/// only while that pid is still the launcher running as Home and beating (its handler is set by
+/// then: SIGUSR1's default action would end it).
+fn register_home(pid: u32) -> std::io::Result<Child> {
+    let mut child = Command::new("/usr/bin/luna-send")
+        .args([
+            "-i",
+            "-a",
+            HOME,
+            "luna://com.webos.applicationManager/registerNativeApp",
+            "{}",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdout = child.stdout.take();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let Some(stdout) = stdout else { return };
+        let system = crate::system::Tv;
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(|l| l.ok())
+        {
+            let beating = system::text(&system, safety::BEAT)
+                .and_then(|t| Beat::parse(&t))
+                .is_some_and(|b| b.pid == pid);
+            if is_relaunch(&line)
+                && beating
+                && runs_as_home(&system, pid)
+                && takes_relaunch_signal(&system, pid)
+            {
+                // SAFETY: kill(2) with a pid checked just above to be our Home launcher.
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGUSR1) };
+            }
+        }
+    });
+    Ok(child)
 }
 
 /// `splendid-helper supervise [--boot] [--no-takeover]`: the daemon's main loop.

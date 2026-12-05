@@ -1849,6 +1849,9 @@ fn run() -> Result<(), String> {
         return Err("This desktop build cannot run on a TV. Build with --features webos.".into());
     }
     if webos {
+        if options.webos_home {
+            lifecycle::catch_relaunch();
+        }
         if !options.webos_home && platform::redirect_to_home()? {
             return Ok(());
         }
@@ -1910,6 +1913,9 @@ fn run() -> Result<(), String> {
     let run_dir = safety_link::run_dir(webos);
     if webos {
         safety_link::capture_log(run_dir.as_deref());
+        if options.webos_home {
+            safety_link::announce_relaunch_signal(run_dir.as_deref());
+        }
     }
     state.safe_start = safety_link::degraded(run_dir.as_deref());
     if state.safe_start {
@@ -2370,13 +2376,10 @@ fn run() -> Result<(), String> {
         }
     }
     let (mut window, _context) = opened.ok_or_else(|| failures.join("; "))?;
-    let lifecycle = if webos {
-        let app_id = if options.webos_home {
-            platform::HOME_ID
-        } else {
-            platform::APP_ID
-        };
-        lifecycle::Lifecycle::start(app_id, options.webos_lifecycle.as_deref())
+    let lifecycle = if webos && options.webos_home {
+        lifecycle::Lifecycle::by_supervisor()
+    } else if webos {
+        lifecycle::Lifecycle::start(platform::APP_ID, options.webos_lifecycle.as_deref())
     } else {
         lifecycle::Lifecycle::none()
     };

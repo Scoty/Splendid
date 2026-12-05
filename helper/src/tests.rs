@@ -498,6 +498,35 @@ fn a_tampered_snapshot_is_never_restored() {
 }
 
 #[test]
+fn home_launchers_and_relaunches_are_recognised() {
+    let f = Fixture::new();
+    enabled(&f);
+    let home = f.launcher();
+    assert!(crate::supervise::runs_as_home(&f, home));
+    let app = f.spawn(
+        &format!("{DIR}/{EXE}"),
+        &[&format!("{DIR}/{EXE}"), r#"{"nid":"uk.scoty.splendid"}"#],
+    );
+    assert!(!crate::supervise::runs_as_home(&f, app));
+    assert!(!crate::supervise::runs_as_home(&f, 999_999));
+    // Only a launcher that said it takes SIGUSR1 is registered and signalled.
+    assert!(!crate::supervise::takes_relaunch_signal(&f, home));
+    f.put(safety::RELAUNCH_SIGNAL, format!("{home}\n").as_bytes());
+    assert!(crate::supervise::takes_relaunch_signal(&f, home));
+    assert!(!crate::supervise::takes_relaunch_signal(&f, app));
+    assert!(crate::supervise::is_relaunch(
+        r#"{"parameters":{},"returnValue":true,"message":"relaunch"}"#
+    ));
+    assert!(crate::supervise::is_relaunch(
+        r#"{"returnValue":true,"event":"relaunch"}"#
+    ));
+    assert!(!crate::supervise::is_relaunch(
+        r#"{"returnValue":true,"message":"registered"}"#
+    ));
+    assert!(!crate::supervise::is_relaunch("relaunch"));
+}
+
+#[test]
 fn launchers_that_end_normally_are_not_crashes() {
     let f = Fixture::new();
     let config = enabled(&f);

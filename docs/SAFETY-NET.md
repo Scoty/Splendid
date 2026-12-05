@@ -40,11 +40,16 @@ on) by `<version>+b<number>` from its `build.json`, in the heartbeat and in the 
 every new dev build is put on trial, confirmed after 90 s and kept as the last known good build,
 and the confirmed build's helper becomes the recovery copy in `bin/`.
 
-The staged Home is a lifecycle v1 app, and the launcher registers with SAM itself
-(`registerNativeApp`, `src/lifecycle.rs`): SDL-webOS would first read the lifecycle version with
-`getAppInfo`, which webOS 11 allows only to partner and internal permission groups that a Homebrew
-install cannot get. An unregistered Home is killed and started again by SAM on every relaunch (the
-Home key, waking). A v2 key would make SAM expect `registerApp` and close an unregistered app with
+The staged Home is a lifecycle v1 app registered with SAM, so a relaunch (the Home key, waking)
+brings the running launcher back instead of killing and starting it again. SAM accepts a native
+app's registration only from the caller id it launched, `com.webos.app.home`, while the
+launcher's own bus calls carry its package's id (and SDL-webOS cannot register at all on webOS
+11: it first needs `getAppInfo`, which a Homebrew install is not allowed). So the supervisor
+registers each Home launcher on its behalf (`luna-send -i -a com.webos.app.home
+…/registerNativeApp`) and passes each relaunch on as SIGUSR1, only to that launcher while it beats;
+the launcher catches SIGUSR1 from its first line and raises its window. If the registration ends,
+SAM keeps Home running; the supervisor registers again. Started as an ordinary app, the launcher
+registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregistered app with
 `SIGKILL`, which leaves no `bye`.
 
 ## What the supervisor watches
@@ -87,7 +92,7 @@ Home key, waking). A v2 key would make SAM expect `registerApp` and close an unr
 | `/var/lib/splendid/`                                                       | `enabled`, `safe-mode`, `boot-attempts`, `trips`, `confirmed.json`, `bad-versions`, `lkg.json`, `state.json` (takeover settings), `stage/` (the Home manifest), `agent.json` (remote server, 0600), `bin/` (helper, boot hook, `splendidctl`); for Continue watching `played.json` (when each app was last in front, 0644), `youtube.json` (YouTube videos played on this TV and how far, 0644) and `youtube-screen` (this TV's YouTube screen id, 0600); `packages-installed` (the players Splendid installed, removed with it) |
 | `/media/developer/splendid/lkg/`                                           | The last known good build                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `/var/run/splendid/` (tmpfs, root's, 0755)                                 | `starts`, `released`, `degraded`, `home` (mounted marker), `supervisor.pid`, `status.json`, `telemetry.json`, `packages.json` (player downloads in progress)                                                                                                                                                                                                                                                                                                                                                                     |
-| `/var/run/splendid/inbox/` (1777)                                          | What the launcher writes: `beat`, `request`, `bye` (its pid, after a normal end), `launcher.log`, `played-off` (Continue watching is off: only its presence is read), `youtube-code` (a YouTube "Link with TV code", digits only). Root reads it without following symlinks or blocking on FIFOs, and acts only on the known request words (`lg-home`, `stock`, `resume`, `restart`, `rollback`, `forget-played`).                                                                                                               |
+| `/var/run/splendid/inbox/` (1777)                                          | What the launcher writes: `beat`, `request`, `bye` (its pid, after a normal end), `relaunch` (its pid: it takes SIGUSR1 as a relaunch), `launcher.log`, `played-off` (Continue watching is off: only its presence is read), `youtube-code` (a YouTube "Link with TV code", digits only). Root reads it without following symlinks or blocking on FIFOs, and acts only on the known request words (`lg-home`, `stock`, `resume`, `restart`, `rollback`, `forget-played`).                                                         |
 | `/var/lib/webosbrew/splendid-boot.log`, `/var/lib/splendid/supervisor.log` | Logs (rotated at 32 KiB and 256 KiB)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Tests

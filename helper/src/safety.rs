@@ -39,6 +39,8 @@ pub const LKG_DIR: &str = "/media/developer/splendid/lkg";
 pub const BEAT: &str = "/var/run/splendid/inbox/beat";
 /// The pid of the last launcher that ended normally (it writes this on its way out).
 pub const BYE: &str = "/var/run/splendid/inbox/bye";
+/// The pid of a launcher that takes SIGUSR1 as "relaunched" (builds that do write it at start).
+pub const RELAUNCH_SIGNAL: &str = "/var/run/splendid/inbox/relaunch";
 pub const STARTS: &str = "/var/run/splendid/starts";
 pub const RELEASED: &str = "/var/run/splendid/released";
 pub const DEGRADED: &str = "/var/run/splendid/degraded";

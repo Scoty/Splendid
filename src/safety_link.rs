@@ -98,6 +98,17 @@ fn identity(version: &str, build: Option<&serde_json::Value>) -> String {
     }
 }
 
+/// Tells the supervisor this launcher takes SIGUSR1 as "relaunched" (`lifecycle::catch_relaunch`),
+/// so it may register it with SAM as Home and pass relaunches on. Older builds never write it.
+pub fn announce_relaunch_signal(dir: Option<&Path>) {
+    if let Some(dir) = dir {
+        let _ = std::fs::write(
+            inbox(dir).join("relaunch"),
+            format!("{}\n", std::process::id()),
+        );
+    }
+}
+
 /// Records a normal end, so the supervisor does not count the next start as a crash.
 pub fn goodbye(dir: Option<&Path>) {
     if let Some(dir) = dir {

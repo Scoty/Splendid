@@ -1,4 +1,9 @@
-//! Registers the launcher with webOS's application manager (SAM) itself.
+//! Registers the launcher with webOS's application manager (SAM).
+//!
+//! As Home, SAM accepts the registration only from the caller id it launched,
+//! `com.webos.app.home`, which the launcher's calls cannot carry: the root supervisor registers on
+//! its behalf and passes each relaunch on as SIGUSR1 (`catch_relaunch`, `by_supervisor`). As an
+//! ordinary app the launcher registers itself (`start`).
 //!
 //! SDL-webOS would, but it first reads the app's lifecycle version with `getAppInfo`, which webOS 11
 //! only allows to partner and internal permission groups. A Homebrew Channel install cannot get
@@ -6,7 +11,13 @@
 //! SAM then treats Splendid as an app that never checked in and kills and starts it again on every
 //! relaunch: each press of Home, each wake-up. Registering here keeps one launcher alive and turns a
 //! relaunch into an event that raises the window, as SDL would have done.
-use std::sync::mpsc::Receiver;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::Receiver,
+};
+
+/// Set by the SIGUSR1 handler: the supervisor saw SAM relaunch Home.
+static RELAUNCHED: AtomicBool = AtomicBool::new(false);
 
 /// What SAM asks of a registered app.
 #[cfg_attr(
@@ -23,6 +34,7 @@ pub enum Event {
 
 pub struct Lifecycle {
     events: Option<Receiver<Event>>,
+    signalled: bool,
 }
 
 impl Lifecycle {
@@ -35,16 +47,49 @@ impl Lifecycle {
         };
         Self {
             events: spawn(app_id.to_owned(), method),
+            signalled: false,
+        }
+    }
+
+    /// Home: the supervisor registers it; relaunches arrive as SIGUSR1 (see `catch_relaunch`).
+    pub fn by_supervisor() -> Self {
+        Self {
+            events: None,
+            signalled: true,
         }
     }
 
     /// A launcher that does not register (desktop builds, tests).
     pub fn none() -> Self {
-        Self { events: None }
+        Self {
+            events: None,
+            signalled: false,
+        }
     }
 
     pub fn poll(&self) -> Option<Event> {
+        if self.signalled && RELAUNCHED.swap(false, Ordering::Relaxed) {
+            return Some(Event::Relaunch);
+        }
         self.events.as_ref()?.try_recv().ok()
+    }
+}
+
+/// Takes SIGUSR1 as "relaunched" from here on. Call first thing, before any worker starts: the
+/// signal's default action would end the launcher.
+pub fn catch_relaunch() {
+    #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+    {
+        extern "C" fn relaunched(_signal: libc::c_int) {
+            RELAUNCHED.store(true, Ordering::Relaxed);
+        }
+        // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+        unsafe {
+            libc::signal(
+                libc::SIGUSR1,
+                relaunched as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            );
+        }
     }
 }
 
@@ -240,5 +285,10 @@ mod tests {
             None
         );
         assert!(Lifecycle::none().poll().is_none());
+        let home = Lifecycle::by_supervisor();
+        assert!(home.poll().is_none());
+        RELAUNCHED.store(true, Ordering::Relaxed);
+        assert_eq!(home.poll(), Some(Event::Relaunch));
+        assert!(home.poll().is_none());
     }
 }
