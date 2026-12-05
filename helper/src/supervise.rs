@@ -37,6 +37,8 @@ pub struct Supervisor<'a, S: System> {
     last_tick: Option<u64>,
     boot_reset: bool,
     known: Vec<u32>,
+    /// The last launcher that went away ended normally (it left its pid in `inbox/bye`).
+    clean_exit: bool,
     starts: Vec<u64>,
     healthy_since: Option<u64>,
     healthy_beat: Option<(u32, String)>,
@@ -71,6 +73,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             last_tick: None,
             boot_reset: false,
             known: vec![],
+            clean_exit: false,
             starts: vec![],
             healthy_since: None,
             healthy_beat: None,
@@ -208,10 +211,25 @@ impl<'a, S: System> Supervisor<'a, S> {
             .collect()
     }
 
+    /// Counts the starts that follow a bad end. A launcher that SAM, a signal or the user closed
+    /// says goodbye on its way out; one that crashed, was killed or stalled does not.
     fn track_starts(&mut self, now: u64) {
         let pids = self.launcher_pids();
+        if self.known.iter().any(|pid| !pids.contains(pid)) {
+            let bye =
+                system::text(self.system, safety::BYE).and_then(|t| t.trim().parse::<u32>().ok());
+            self.clean_exit = self
+                .known
+                .iter()
+                .filter(|pid| !pids.contains(pid))
+                .all(|pid| bye == Some(*pid));
+            let _ = system::remove(self.system, safety::BYE);
+        }
         for pid in &pids {
             if !self.known.contains(pid) {
+                if std::mem::take(&mut self.clean_exit) {
+                    continue;
+                }
                 self.starts.push(now);
                 let _ = system::append(self.system, safety::STARTS, &now.to_string());
             }

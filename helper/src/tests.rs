@@ -299,7 +299,7 @@ fn takeover_stages_our_manifest_under_home_and_restore_brings_lg_back() {
     assert_eq!(staged["id"], HOME);
     assert_eq!(staged["main"], EXE);
     assert_eq!(staged["appCategory"], json!(["home"]));
-    assert!(staged.get("nativeLifeCycleInterfaceVersion").is_none());
+    assert_eq!(staged["nativeLifeCycleInterfaceVersion"], 2);
     assert!(system::exists(&f, format!("{}/splash.png", home::STAGE)));
     assert!(
         !f.alive(lg),
@@ -495,6 +495,77 @@ fn a_tampered_snapshot_is_never_restored() {
     f.install("0.2.0", b"launcher-0.2.0");
     assert!(safety::rollback(&f, DIR).is_err());
     assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.2.0");
+}
+
+#[test]
+fn launchers_that_end_normally_are_not_crashes() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    // SAM closes Home and starts it again, many times within a minute: each one says goodbye.
+    for _ in 0..6 {
+        let pid = f.launcher();
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        f.put(safety::BYE, format!("{pid}\n").as_bytes());
+        f.signal(pid, true).unwrap();
+        s.tick(&[]);
+        f.advance(3_000);
+    }
+    assert!(!system::exists(&f, safety::DEGRADED));
+    // A goodbye from another process does not excuse a crash.
+    for _ in 0..3 {
+        let pid = f.launcher();
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        f.put(safety::BYE, b"1\n");
+        f.signal(pid, true).unwrap();
+        s.tick(&[]);
+        f.advance(3_000);
+    }
+    let pid = f.launcher();
+    f.beat(pid, "0.1.0");
+    s.tick(&[]);
+    assert!(system::exists(&f, safety::DEGRADED));
+}
+
+#[test]
+fn dev_builds_of_one_version_are_told_apart() {
+    let f = Fixture::new();
+    enabled(&f);
+    f.put(
+        &format!("{DIR}/build.json"),
+        br#"{"version":"0.1.0","tag":"dev-b17-ff15980","channel":"dev","build":17,"commit":"ff15980"}"#,
+    );
+    assert_eq!(
+        safety::installed_version(&f, DIR).as_deref(),
+        Some("0.1.0+b17")
+    );
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0+b17");
+    assert_eq!(safety::confirmed_version(&f).as_deref(), Some("0.1.0+b17"));
+    // The next dev build has the same version: it is confirmed, kept and its tools installed.
+    f.install("0.1.0", b"launcher-0.1.0-b18");
+    f.put(
+        &format!("{DIR}/build.json"),
+        br#"{"version":"0.1.0","tag":"dev-b18-abc1234","channel":"dev","build":18,"commit":"abc1234"}"#,
+    );
+    f.put(&format!("{DIR}/splendid-helper"), b"helper-b18");
+    run_healthy(&f, &mut s, "0.1.0+b18");
+    assert_eq!(safety::confirmed_version(&f).as_deref(), Some("0.1.0+b18"));
+    assert_eq!(safety::verify_lkg(&f).unwrap(), "0.1.0+b18");
+    assert_eq!(
+        f.read(&format!("{}/splendid-helper", safety::BIN)),
+        b"helper-b18"
+    );
+    // A release (or a build without build.json) is its plain version.
+    f.put(
+        &format!("{DIR}/build.json"),
+        br#"{"version":"0.1.0","tag":"v0.1.0","channel":"release"}"#,
+    );
+    assert_eq!(safety::installed_version(&f, DIR).as_deref(), Some("0.1.0"));
 }
 
 #[test]

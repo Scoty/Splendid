@@ -45,7 +45,7 @@ impl Heartbeat {
         Self {
             dir,
             last: None,
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: build_identity(),
         }
     }
 
@@ -75,6 +75,34 @@ impl Heartbeat {
 /// Where the launcher writes (`run/inbox`): the heartbeat, requests and its log.
 fn inbox(dir: &Path) -> PathBuf {
     dir.join("inbox")
+}
+
+/// The build the safety net tells apart: the version, plus `+b<number>` for a dev build (every
+/// dev build carries the version being worked on). Read from the package's own `build.json`,
+/// next to the executable; the helper derives the same from the installed package.
+pub fn build_identity() -> String {
+    let build = std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::read(exe.with_file_name("build.json")).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    identity(env!("CARGO_PKG_VERSION"), build.as_ref())
+}
+
+fn identity(version: &str, build: Option<&serde_json::Value>) -> String {
+    match build {
+        Some(b) if b["channel"] == "dev" => match b["build"].as_u64() {
+            Some(n) if n > 0 && n < 1_000_000_000 => format!("{version}+b{n}"),
+            _ => version.to_owned(),
+        },
+        _ => version.to_owned(),
+    }
+}
+
+/// Records a normal end, so the supervisor does not count the next start as a crash.
+pub fn goodbye(dir: Option<&Path>) {
+    if let Some(dir) = dir {
+        let _ = std::fs::write(inbox(dir).join("bye"), format!("{}\n", std::process::id()));
+    }
 }
 
 pub fn degraded(dir: Option<&Path>) -> bool {
@@ -263,6 +291,17 @@ mod tests {
     }
 
     #[test]
+    fn dev_builds_are_told_apart() {
+        let dev = serde_json::json!({"channel": "dev", "build": 18, "tag": "dev-b18-abc1234"});
+        assert_eq!(identity("0.1.0", Some(&dev)), "0.1.0+b18");
+        let release = serde_json::json!({"channel": "release", "tag": "v0.1.0"});
+        assert_eq!(identity("0.1.0", Some(&release)), "0.1.0");
+        let odd = serde_json::json!({"channel": "dev", "build": "18; rm"});
+        assert_eq!(identity("0.1.0", Some(&odd)), "0.1.0");
+        assert_eq!(identity("0.1.0", None), "0.1.0");
+    }
+
+    #[test]
     fn heartbeat_writes_the_supervisor_format() {
         let dir = std::env::temp_dir().join(format!("splendid-beat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -274,6 +313,11 @@ mod tests {
         assert_eq!(parts[1], std::process::id().to_string());
         assert_eq!(parts[2], env!("CARGO_PKG_VERSION"));
         assert_eq!(parts[3], "42");
+        goodbye(Some(&dir));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("inbox/bye")).unwrap(),
+            format!("{}\n", std::process::id())
+        );
         assert!(!degraded(Some(&dir)));
         std::fs::write(dir.join("degraded"), "x").unwrap();
         assert!(degraded(Some(&dir)));

@@ -37,6 +37,8 @@ pub const AGENT_CONFIG: &str = "/var/lib/splendid/agent.json";
 pub const LKG_DIR: &str = "/media/developer/splendid/lkg";
 
 pub const BEAT: &str = "/var/run/splendid/inbox/beat";
+/// The pid of the last launcher that ended normally (it writes this on its way out).
+pub const BYE: &str = "/var/run/splendid/inbox/bye";
 pub const STARTS: &str = "/var/run/splendid/starts";
 pub const RELEASED: &str = "/var/run/splendid/released";
 pub const DEGRADED: &str = "/var/run/splendid/degraded";
@@ -206,10 +208,22 @@ pub fn mark_bad(system: &impl System, version: &str) {
     }
 }
 
+/// The installed build as the safety net tells builds apart: its version, plus `+b<number>` for
+/// a dev build (they all carry the version being worked on). The launcher's heartbeat reports
+/// the same.
 pub fn installed_version(system: &impl System, app_dir: &str) -> Option<String> {
-    system::json(system, format!("{app_dir}/appinfo.json"))
+    let version = system::json(system, format!("{app_dir}/appinfo.json"))
         .ok()
-        .and_then(|v| v["version"].as_str().map(str::to_owned))
+        .and_then(|v| v["version"].as_str().map(str::to_owned))?;
+    let build = system::json(system, format!("{app_dir}/build.json")).ok();
+    let id = match build {
+        Some(b) if b["channel"] == "dev" => match b["build"].as_u64() {
+            Some(n) if n > 0 && n < 1_000_000_000 => format!("{version}+b{n}"),
+            _ => version,
+        },
+        _ => version,
+    };
+    valid_version(&id).then_some(id)
 }
 
 /// Files whose content must match exactly for a snapshot to be trusted.

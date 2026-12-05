@@ -35,10 +35,21 @@ preferences is written. webOS 9 and older lack `releaseBlockSystemApp` and are r
 | `splendidctl`                            | root shell             | Every action by hand over SSH; `splendidctl emergency` restores LG Home in pure shell when every binary is broken.                                                                                                                                                                                   |
 | Uninstall reaper                         | supervisor             | When the package is gone (60 s and `getAppInfo` agrees): remove the players Splendid installed, unmount, remove the hook and all state.                                                                                                                                                              |
 
+Builds are told apart by version, and a dev build (all of them carry the version being worked
+on) by `<version>+b<number>` from its `build.json`, in the heartbeat and in the helper alike. So
+every new dev build is put on trial, confirmed after 90 s and kept as the last known good build,
+and the confirmed build's helper becomes the recovery copy in `bin/`.
+
+The staged Home manifest declares `nativeLifeCycleInterfaceVersion: 2`, as LG's own Home does:
+SDL reads it to register with SAM, and SAM kills and restarts a Home that never registered on
+every relaunch.
+
 ## What the supervisor watches
 
-- **Crash loops.** 3 launcher starts within 60 s, or 5 within 10 min, is a crash loop. The answer
-  escalates: a trial build with an LKG available is **rolled back** (the bad version is
+- **Crash loops.** 3 launcher starts within 60 s, or 5 within 10 min, is a crash loop. Only starts
+  after a bad end count: a launcher that SAM, a signal or the user closed leaves its pid in
+  `inbox/bye` on the way out, so the next start is not counted; one that crashed, was killed or
+  stalled leaves nothing. The answer escalates: a trial build with an LKG available is **rolled back** (the bad version is
   remembered and never confirmed); otherwise the next start is a **safe start** (add-ons off);
   otherwise Home is **released** to LG and a trip is counted. Three trips mean safe mode until you
   resume.
@@ -73,7 +84,7 @@ preferences is written. webOS 9 and older lack `releaseBlockSystemApp` and are r
 | `/var/lib/splendid/`                                                       | `enabled`, `safe-mode`, `boot-attempts`, `trips`, `confirmed.json`, `bad-versions`, `lkg.json`, `state.json` (takeover settings), `stage/` (the Home manifest), `agent.json` (remote server, 0600), `bin/` (helper, boot hook, `splendidctl`); for Continue watching `played.json` (when each app was last in front, 0644), `youtube.json` (YouTube videos played on this TV and how far, 0644) and `youtube-screen` (this TV's YouTube screen id, 0600); `packages-installed` (the players Splendid installed, removed with it) |
 | `/media/developer/splendid/lkg/`                                           | The last known good build                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `/var/run/splendid/` (tmpfs, root's, 0755)                                 | `starts`, `released`, `degraded`, `home` (mounted marker), `supervisor.pid`, `status.json`, `telemetry.json`, `packages.json` (player downloads in progress)                                                                                                                                                                                                                                                                                                                                                                     |
-| `/var/run/splendid/inbox/` (1777)                                          | What the launcher writes: `beat`, `request`, `launcher.log`, `played-off` (Continue watching is off: only its presence is read), `youtube-code` (a YouTube "Link with TV code", digits only). Root reads it without following symlinks or blocking on FIFOs, and acts only on the known request words (`lg-home`, `stock`, `resume`, `restart`, `rollback`, `forget-played`).                                                                                                                                                    |
+| `/var/run/splendid/inbox/` (1777)                                          | What the launcher writes: `beat`, `request`, `bye` (its pid, after a normal end), `launcher.log`, `played-off` (Continue watching is off: only its presence is read), `youtube-code` (a YouTube "Link with TV code", digits only). Root reads it without following symlinks or blocking on FIFOs, and acts only on the known request words (`lg-home`, `stock`, `resume`, `restart`, `rollback`, `forget-played`).                                                                                                               |
 | `/var/lib/webosbrew/splendid-boot.log`, `/var/lib/splendid/supervisor.log` | Logs (rotated at 32 KiB and 256 KiB)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Tests

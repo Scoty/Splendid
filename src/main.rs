@@ -4097,6 +4097,8 @@ fn run() -> Result<(), String> {
     if !options.script.is_empty() {
         return Err("Frame budget ended before the input script completed".into());
     }
+    // A normal end (closed by SAM, the user or a signal): tell the supervisor it was no crash.
+    safety_link::goodbye(run_dir.as_deref());
     if let Some(path) = options.dump {
         let state = serde_json::json!({ "page": state.page, "focus": state.focus, "query": state.query,
             "filter": state.filter, "preferences": state.preferences, "apps": state.apps().iter().map(|a| &a.id).collect::<Vec<_>>(),
