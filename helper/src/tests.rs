@@ -221,6 +221,10 @@ impl System for Fixture {
         let _ = fs::remove_dir_all(self.p(&format!("/proc/{pid}")));
         Ok(())
     }
+    fn renice(&self, tid: u32, nice: i32) -> crate::Result<()> {
+        self.calls.borrow_mut().push(format!("renice {nice} {tid}"));
+        Ok(())
+    }
     fn run(&self, program: &str, args: &[String], _: Duration, _: usize) -> crate::Result<Output> {
         self.calls
             .borrow_mut()
@@ -1207,4 +1211,54 @@ fn removing_splendid_removes_the_players_it_installed_and_updates_follow_the_bui
     assert_eq!(removes.len(), 1);
     assert!(removes[0].contains(crate::packages::PLAYER));
     assert!(!system::exists(&f, crate::packages::INSTALLED));
+}
+
+// ---------------------------------------------------------------- LG behaviour answered for Home
+
+#[test]
+fn new_launchers_run_at_nice_minus_ten_unless_they_already_do() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let stat = |pid: u32, tid: u32, nice: i32| {
+        // Fields 3-19 after the command name, which may hold spaces and parentheses.
+        f.put(
+            &format!("/proc/{pid}/task/{tid}/stat"),
+            format!("{tid} (splendid (main)) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 {nice} 3 0 0")
+                .as_bytes(),
+        );
+    };
+    let pid = f.launcher();
+    stat(pid, pid, 0);
+    stat(pid, pid + 100, 0);
+    stat(pid, pid + 101, -10);
+    s.tick(&[]);
+    let renices: Vec<_> = f
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("renice"))
+        .collect();
+    assert_eq!(
+        renices,
+        vec![
+            format!("renice -10 {pid}"),
+            format!("renice -10 {}", pid + 100)
+        ]
+    );
+    // Only once per launcher.
+    s.tick(&[]);
+    assert_eq!(
+        f.calls().iter().filter(|c| c.starts_with("renice")).count(),
+        2
+    );
+    // A launcher that raised itself (as Home, it runs as root) is left as it is.
+    let pid = f.launcher();
+    stat(pid, pid, -10);
+    s.tick(&[]);
+    assert_eq!(
+        f.calls().iter().filter(|c| c.starts_with("renice")).count(),
+        2
+    );
+    assert_eq!(system::nice(&f, pid, pid), Some(-10));
+    assert_eq!(system::threads(&f, 999_999), vec![999_999]);
 }

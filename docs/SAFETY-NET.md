@@ -74,6 +74,14 @@ registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregist
 - **Status.** `status.json` and `telemetry.json` every 5 s for the launcher's settings, the TV
   status widget and the remote server's agent.
 
+## LG behaviour it answers
+
+Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and GlassHouse's:
+
+- **Priority.** The launcher runs at nice -10 for steadier frames on a TV whose load average sits
+  near 30: it sets that itself as Home (as root); otherwise the supervisor sets it for each new
+  launcher's threads.
+
 ## Getting back to LG
 
 | Situation                      | Way back                                                                                 |

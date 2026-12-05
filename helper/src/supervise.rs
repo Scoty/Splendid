@@ -7,6 +7,7 @@
 //! - confirms a build after 90 s of healthy heartbeats and keeps it as last-known-good;
 //! - honours the launcher's "open LG Home" request and the Home-key gestures;
 //! - takes Home back after a temporary escape, once another app is opened;
+//! - runs each new launcher at nice -10, when it could not do so itself;
 //! - purges everything if the package was uninstalled (the reaper);
 //! - publishes status and telemetry for Settings and the remote agent, and keeps the agent up.
 use crate::{
@@ -22,6 +23,11 @@ use std::{
     process::{Child, Command, Stdio},
     time::Duration,
 };
+
+/// The launcher's nice value: frames came out steadier at -10 on a busy TV (native-tv on a B3:
+/// 14-19 ms apart at normal priority, 15-18 ms at -10, with LG's driver threads keeping the load
+/// average near 30). The launcher sets it itself as Home (`src/lifecycle.rs`); keep them equal.
+pub const LAUNCHER_NICE: i32 = -10;
 
 /// What the main loop should do after a tick.
 #[derive(Debug, PartialEq, Eq)]
@@ -236,6 +242,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         for pid in &pids {
             if !self.known.contains(pid) {
+                self.raise_priority(*pid);
                 if std::mem::take(&mut self.clean_exit) {
                     continue;
                 }
@@ -731,6 +738,36 @@ impl<'a, S: System> Supervisor<'a, S> {
                 safety::log(system, &format!("Home registration failed: {e}"));
                 self.registration_next = now + 60_000;
             }
+        }
+    }
+
+    /// Runs every thread of a new launcher at [`LAUNCHER_NICE`]. A launcher started as Home runs
+    /// as root and does it itself, first thing; one started as an ordinary app cannot, nor can an
+    /// older build after a rollback.
+    fn raise_priority(&self, pid: u32) {
+        let system = self.system;
+        let mut raised = 0;
+        let mut failed = None;
+        for tid in system::threads(system, pid) {
+            if system::nice(system, pid, tid).is_none_or(|nice| nice <= LAUNCHER_NICE) {
+                continue;
+            }
+            match system.renice(tid, LAUNCHER_NICE) {
+                Ok(()) => raised += 1,
+                Err(error) => failed = Some(error),
+            }
+        }
+        if raised > 0 {
+            safety::log(
+                system,
+                &format!("launcher {pid}: {raised} threads now at nice {LAUNCHER_NICE}"),
+            );
+        }
+        if let Some(error) = failed {
+            safety::log(
+                system,
+                &format!("launcher {pid}: priority not raised: {error}"),
+            );
         }
     }
 

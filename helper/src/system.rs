@@ -40,6 +40,8 @@ pub trait System {
     }
     /// SIGTERM (or SIGKILL when `hard`) one validated process.
     fn signal(&self, pid: u32, hard: bool) -> Result<()>;
+    /// Sets one thread's nice value (`setpriority` on its thread id).
+    fn renice(&self, tid: u32, nice: i32) -> Result<()>;
     fn uid(&self) -> u32;
     /// Wall-clock seconds since 1970.
     fn now_s(&self) -> u64 {
@@ -103,6 +105,24 @@ impl System for Tv {
         {
             let _ = (pid, hard);
             Err("TV signals require Unix".into())
+        }
+    }
+    fn renice(&self, tid: u32, nice: i32) -> Result<()> {
+        #[cfg(unix)]
+        {
+            if tid <= 1 || tid > i32::MAX as u32 {
+                return Err("Invalid thread id".into());
+            }
+            // SAFETY: setpriority only changes the scheduling priority of the given thread.
+            if unsafe { libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, nice) } == 0 {
+                return Ok(());
+            }
+            Err(std::io::Error::last_os_error().to_string())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (tid, nice);
+            Err("TV priorities require Unix".into())
         }
     }
     fn uid(&self) -> u32 {
@@ -574,4 +594,35 @@ pub fn processes(system: &impl System) -> Vec<(u32, Vec<String>, Option<PathBuf>
     }
     list.sort_by_key(|(pid, ..)| *pid);
     list
+}
+
+/// The thread ids of process `pid` (`/proc/<pid>/task`), the process itself when the list cannot
+/// be read.
+pub fn threads(system: &impl System, pid: u32) -> Vec<u32> {
+    let mut tids: Vec<u32> = fs::read_dir(system.path(Path::new(&format!("/proc/{pid}/task"))))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| e.file_name().to_str()?.parse().ok())
+                .filter(|tid| *tid > 1 && *tid <= i32::MAX as u32)
+                .collect()
+        })
+        .unwrap_or_default();
+    if tids.is_empty() {
+        tids.push(pid);
+    }
+    tids.sort_unstable();
+    tids
+}
+
+/// A thread's nice value, from field 19 of `/proc/<pid>/task/<tid>/stat`.
+pub fn nice(system: &impl System, pid: u32, tid: u32) -> Option<i32> {
+    let stat = text(system, format!("/proc/{pid}/task/{tid}/stat"))?;
+    // The command name (field 2) is in parentheses and may hold spaces: count after its end.
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(16)?
+        .parse()
+        .ok()
 }

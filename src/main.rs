@@ -1865,6 +1865,8 @@ fn run() -> Result<(), String> {
         if options.webos_home {
             lifecycle::catch_relaunch();
         }
+        // Before any thread starts, so every thread inherits it.
+        lifecycle::raise_priority();
         if !options.webos_home && platform::redirect_to_home()? {
             return Ok(());
         }

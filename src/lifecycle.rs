@@ -93,6 +93,32 @@ pub fn catch_relaunch() {
     }
 }
 
+/// The launcher's nice value. On a busy TV (LG's driver threads keep the load average near 30)
+/// frames came out steadier at -10: 15-18 ms apart instead of 14-19 ms on a B3 (native-tv).
+/// The supervisor uses the same value (`LAUNCHER_NICE` in helper/src/supervise.rs).
+#[cfg_attr(
+    not(all(feature = "webos", target_os = "linux", target_arch = "arm")),
+    allow(dead_code)
+)]
+pub const NICE: i32 = -10;
+
+/// Runs the launcher at [`NICE`]. Call first thing, before any thread starts: Linux keeps a nice
+/// value per thread and new threads take their creator's. As Home the launcher runs as root and
+/// may raise its own priority; started as an ordinary app it may not, and the supervisor raises
+/// it when it runs.
+pub fn raise_priority() {
+    #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+    {
+        // SAFETY: setpriority on the calling thread (who = 0) only changes its scheduling.
+        if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, NICE) } != 0 {
+            eprintln!(
+                "Splendid: priority left as it was: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
+
 /// The event in one SAM reply: v2 replies carry `event`, v1 replies `message`.
 #[cfg_attr(
     not(all(feature = "webos", target_os = "linux", target_arch = "arm")),
