@@ -1,7 +1,9 @@
 //! Home's Continue watching row across apps: what is unfinished, app by app, the app used most
 //! recently first and at most three titles each.
 //!
-//! - Jellyfin and Plex give their unfinished titles (their servers' resume lists).
+//! - Jellyfin and Plex give their unfinished titles (their servers' resume lists). When Litefin
+//!   (a Jellyfin app) was used more recently than Jellyfin through Splendid, Jellyfin's titles open
+//!   in Litefin at that title (its launch parameters take a TMDB id).
 //! - YouTube's come from the TV's own YouTube app, recorded by the root helper as a linked
 //!   remote would see them (`/var/lib/splendid/youtube.json`), and from the user's YouTube
 //!   history when they signed in (Settings › System › Continue watching).
@@ -37,6 +39,8 @@ pub static CONFIG: LazyLock<StackConfig> = LazyLock::new(|| StackConfig {
 });
 
 pub const JELLYFIN_APP: &str = "org.jellyfin.webos";
+/// Litefin, a Jellyfin client: its history is the Jellyfin server's.
+pub const LITEFIN_APP: &str = "org.litefin.app";
 pub const PLEX_APP: &str = "cdp-30";
 pub const YOUTUBE_APP: &str = "youtube.leanback.v4";
 
@@ -48,6 +52,13 @@ pub enum Action {
     YouTube {
         video: String,
         start: u64,
+    },
+    /// A Jellyfin title in Litefin, which opens it on its details page.
+    Litefin {
+        tmdb: u64,
+        /// "movie" or "tv".
+        kind: &'static str,
+        title: String,
     },
 }
 
@@ -66,6 +77,8 @@ pub struct Meta {
     pub detail: String,
     /// When it was last played, where the source knows (seconds since 1970).
     pub at: u64,
+    /// Jellyfin titles: the TMDB id and kind ("movie", "tv") Litefin opens them by.
+    pub tmdb: Option<(u64, &'static str)>,
 }
 
 const TAG: i64 = 1 << 50;
@@ -246,16 +259,37 @@ pub fn build(inputs: &Inputs) -> Vec<(StackItem, Meta)> {
     };
     let mut groups: Vec<(u64, Vec<(StackItem, Meta)>)> = vec![];
 
-    for (source, app, items) in [
-        ("jellyfin", JELLYFIN_APP, &inputs.jellyfin),
-        ("plex", PLEX_APP, &inputs.plex),
+    // Jellyfin titles go to Litefin when that is the Jellyfin app used last.
+    let litefin_at = used(&[LITEFIN_APP]).unwrap_or(0);
+    let in_litefin = installed(LITEFIN_APP).is_some()
+        && litefin_at > 0
+        && litefin_at >= used(&["jellyfin", JELLYFIN_APP]).unwrap_or(0);
+    for (keys, app, items) in [
+        (
+            &["jellyfin", JELLYFIN_APP, LITEFIN_APP][..],
+            if in_litefin {
+                LITEFIN_APP
+            } else {
+                JELLYFIN_APP
+            },
+            &inputs.jellyfin,
+        ),
+        (&["plex", PLEX_APP][..], PLEX_APP, &inputs.plex),
     ] {
-        let at = used(&[source, app])
+        let at = used(keys)
             .unwrap_or(0)
             .max(items.iter().map(|(_, m)| m.at).max().unwrap_or(0));
         if !items.is_empty() {
             // Unfinished titles show even when the app was used through another device.
-            groups.push((at, items.iter().take(PER_APP).cloned().collect()));
+            let cards = items.iter().take(PER_APP).cloned();
+            groups.push((
+                at,
+                if app == LITEFIN_APP {
+                    cards.map(in_litefin_card).collect()
+                } else {
+                    cards.collect()
+                },
+            ));
         } else if recent(at)
             && let Some(card) = app_card(app)
         {
@@ -288,6 +322,7 @@ pub fn build(inputs: &Inputs) -> Vec<(StackItem, Meta)> {
                         app_id: None,
                         detail: info.channel.clone(),
                         at: v.at,
+                        tmdb: None,
                     },
                 ))
             })
@@ -301,7 +336,8 @@ pub fn build(inputs: &Inputs) -> Vec<(StackItem, Meta)> {
     }
 
     for app in &inputs.apps {
-        if excluded(app.id) || [JELLYFIN_APP, PLEX_APP, YOUTUBE_APP].contains(&app.id) {
+        if excluded(app.id) || [JELLYFIN_APP, LITEFIN_APP, PLEX_APP, YOUTUBE_APP].contains(&app.id)
+        {
             continue;
         }
         let at = used(&[app.id]).unwrap_or(0);
@@ -314,6 +350,24 @@ pub fn build(inputs: &Inputs) -> Vec<(StackItem, Meta)> {
 
     groups.sort_by_key(|g| std::cmp::Reverse(g.0));
     groups.into_iter().flat_map(|(_, cards)| cards).collect()
+}
+
+/// A Jellyfin card that opens in Litefin (one without a TMDB id keeps Splendid's title page).
+fn in_litefin_card((item, mut meta): (StackItem, Meta)) -> (StackItem, Meta) {
+    if let Some((tmdb, kind)) = meta.tmdb {
+        meta.app = "Litefin".into();
+        meta.action = Some(Action::Litefin {
+            tmdb,
+            kind,
+            title: item.title.clone(),
+        });
+    }
+    (item, meta)
+}
+
+/// Litefin's launch parameters for a title (`LaunchTargetManager.js` in Litefin).
+pub fn litefin_params(tmdb: u64, kind: &str, title: &str) -> serde_json::Value {
+    serde_json::json!({ "tmdbId": tmdb, "mediaType": kind, "title": title })
 }
 
 /// Where the root helper keeps what it recorded.
@@ -725,6 +779,90 @@ mod tests {
             Some(1_796_416_272)
         );
         assert_eq!(iso_seconds("not a date"), None);
+    }
+
+    #[test]
+    fn jellyfin_titles_open_in_litefin_when_it_is_the_jellyfin_app_used_last() {
+        let mut titles = jellyfin(3, NOW - 7_200);
+        titles[0].1.tmdb = Some((603, "movie"));
+        titles[1].1.tmdb = Some((1399, "tv"));
+        let litefin = || App {
+            id: LITEFIN_APP,
+            title: "Litefin",
+        };
+        let inputs = |apps: Vec<App<'static>>, used: &[(&str, u64)]| Inputs {
+            apps,
+            used: used.iter().map(|(k, t)| ((*k).to_owned(), *t)).collect(),
+            jellyfin: titles.clone(),
+            now: NOW,
+            ..Default::default()
+        };
+        let actions = |row: &[(StackItem, Meta)]| -> Vec<Option<Action>> {
+            row.iter().map(|(_, meta)| meta.action.clone()).collect()
+        };
+
+        let row = build(&inputs(
+            vec![litefin()],
+            &[(LITEFIN_APP, NOW - 60), ("jellyfin", NOW - 3_600)],
+        ));
+        assert_eq!(
+            actions(&row),
+            [
+                Some(Action::Litefin {
+                    tmdb: 603,
+                    kind: "movie",
+                    title: "Episode 0".into(),
+                }),
+                Some(Action::Litefin {
+                    tmdb: 1399,
+                    kind: "tv",
+                    title: "Episode 1".into(),
+                }),
+                // No TMDB id: Splendid's own title page.
+                None,
+            ]
+        );
+        assert_eq!(row[0].1.app, "Litefin");
+        assert_eq!(row[2].1.app, "Jellyfin");
+
+        // Jellyfin used since, or Litefin not installed: Splendid's title pages.
+        let row = build(&inputs(
+            vec![litefin()],
+            &[(LITEFIN_APP, NOW - 3_600), (JELLYFIN_APP, NOW - 60)],
+        ));
+        assert_eq!(actions(&row), [None, None, None]);
+        let row = build(&inputs(vec![], &[(LITEFIN_APP, NOW - 60)]));
+        assert_eq!(actions(&row), [None, None, None]);
+    }
+
+    #[test]
+    fn litefin_without_unfinished_titles_is_one_app_card() {
+        let inputs = Inputs {
+            apps: vec![
+                App {
+                    id: LITEFIN_APP,
+                    title: "Litefin",
+                },
+                App {
+                    id: JELLYFIN_APP,
+                    title: "Jellyfin",
+                },
+            ],
+            used: BTreeMap::from([(LITEFIN_APP.into(), NOW - 60)]),
+            now: NOW,
+            ..Default::default()
+        };
+        let row = build(&inputs);
+        assert_eq!(row.len(), 1);
+        assert_eq!(row[0].1.action, Some(Action::App(LITEFIN_APP.into())));
+    }
+
+    #[test]
+    fn litefin_launch_parameters() {
+        assert_eq!(
+            litefin_params(603, "movie", "The Matrix"),
+            serde_json::json!({"tmdbId": 603, "mediaType": "movie", "title": "The Matrix"})
+        );
     }
 
     #[test]

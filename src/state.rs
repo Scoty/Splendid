@@ -3845,6 +3845,12 @@ impl State {
                                 crate::continue_watching::youtube_params(&video, start),
                             )
                         }
+                        crate::continue_watching::Action::Litefin { tmdb, kind, title } => {
+                            Effect::LaunchWith(
+                                crate::continue_watching::LITEFIN_APP.into(),
+                                crate::continue_watching::litefin_params(tmdb, kind, &title),
+                            )
+                        }
                     }];
                 }
                 if let Some(item) = items.get(index).filter(|i| crate::jellyfin::is_album(i.id)) {

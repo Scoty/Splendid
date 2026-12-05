@@ -1218,6 +1218,15 @@ fn curated_branding_does_not_use_title_words_or_partial_id_matches() {
 }
 
 #[test]
+fn litefin_is_a_streaming_app() {
+    let app = crate::model::App::new("org.litefin.app", "Litefin");
+    assert_eq!(
+        (app.brand.as_str(), app.category.as_str()),
+        ("generic", "Streaming")
+    );
+}
+
+#[test]
 fn known_app_ids_preserve_the_curated_brands_and_categories() {
     let apps = demo_inventory().apps;
     let expected = [

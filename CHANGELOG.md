@@ -19,7 +19,8 @@ First Splendid release, built on Luma 2.2.160 (whose history is in its own repos
   when wanted (Settings › System › Add-ons › Players, or the first time a title needs one),
   checked against the sizes and SHA-256 sums Splendid ships with.
 - Continue watching across apps: Jellyfin, Plex and YouTube titles, and the other streaming
-  apps, the app used last first; an optional YouTube sign-in.
+  apps, the app used last first; an optional YouTube sign-in. Jellyfin titles open in Litefin
+  when that is the Jellyfin app used last.
 - Smart Home: Heating (rooms, targets, Boost, the boiler), Air (purifiers, PM2.5), vacuums,
   washers and dryers and the internet connection; a Home climate widget.
 - Splendid's own name and artwork.

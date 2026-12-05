@@ -643,12 +643,14 @@ fn continue_items(
         &agent,
         link,
         &format!(
-            "/UserItems/Resume?userId={}&MediaTypes=Video&Limit=12&EnableUserData=true&{FIELDS}",
-            link.user_id
+            "/UserItems/Resume?userId={}&MediaTypes=Video&Limit=12&EnableUserData=true&{}",
+            link.user_id,
+            FIELDS.replacen("Fields=", "Fields=ProviderIds,", 1)
         ),
     ));
     let mut out = vec![];
     let mut seen = vec![];
+    let mut series_tmdb: Vec<(String, Option<u64>)> = vec![];
     for item in &items {
         let (target, title) = card_target(item);
         let item_id = text(item, "Id");
@@ -680,6 +682,32 @@ fn continue_items(
             &format!("jf-cw-{}", card_id(&item_id)),
             &image_url(link, &item_id, kind, "fillWidth=640"),
         );
+        // What Litefin opens it by: the film's TMDB id, or the series' for an episode.
+        let tmdb = if episode {
+            let series = text(item, "SeriesId");
+            let known = series_tmdb
+                .iter()
+                .find(|(id, _)| *id == series)
+                .map(|(_, t)| *t);
+            let id = known.unwrap_or_else(|| {
+                let found = (!series.is_empty())
+                    .then(|| {
+                        get(
+                            &agent,
+                            link,
+                            &format!("/Items/{series}?userId={}&Fields=ProviderIds", link.user_id),
+                        )
+                    })
+                    .flatten()
+                    .as_ref()
+                    .and_then(tmdb_id);
+                series_tmdb.push((series.clone(), found));
+                found
+            });
+            id.map(|id| (id, "tv"))
+        } else {
+            tmdb_id(item).map(|id| (id, "movie"))
+        };
         let user = &item["UserData"];
         let progress = user["PlayedPercentage"]
             .as_f64()
@@ -699,6 +727,7 @@ fn continue_items(
                 progress,
                 detail,
                 at,
+                tmdb,
                 ..Default::default()
             },
         ));
@@ -707,6 +736,16 @@ fn continue_items(
         }
     }
     out
+}
+
+/// The TMDB id in an item's provider ids.
+fn tmdb_id(item: &Value) -> Option<u64> {
+    item["ProviderIds"]
+        .as_object()?
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("tmdb"))
+        .and_then(|(_, value)| value.as_str()?.trim().parse().ok())
+        .filter(|id| *id > 0)
 }
 
 /// Cards per Library page: eight rows of six.
@@ -1432,6 +1471,24 @@ fn play(reply: &mpsc::Sender<Response>, link: &JellyfinLink, request: PlayReques
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tmdb_ids_come_from_provider_ids() {
+        assert_eq!(
+            tmdb_id(&json!({"ProviderIds": {"Imdb": "tt0133093", "Tmdb": "603"}})),
+            Some(603)
+        );
+        assert_eq!(
+            tmdb_id(&json!({"ProviderIds": {"tmdb": "1399"}})),
+            Some(1399)
+        );
+        assert_eq!(
+            tmdb_id(&json!({"ProviderIds": {"Imdb": "tt0133093"}})),
+            None
+        );
+        assert_eq!(tmdb_id(&json!({"ProviderIds": {"Tmdb": "0"}})), None);
+        assert_eq!(tmdb_id(&json!({"Name": "No ids"})), None);
+    }
 
     #[test]
     fn hdr_badges_use_the_names_people_know() {

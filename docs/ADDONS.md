@@ -28,7 +28,9 @@ How it works (`src/addons.rs`):
   [SAFETY-NET.md](SAFETY-NET.md)), so a bad add-on cannot keep Splendid from starting.
 - **Continue watching** (`src/continue_watching.rs`, `helper/src/played.rs`,
   `helper/src/youtube.rs`): one Home row across apps, the app used most recently first, at most
-  three titles each. Jellyfin and Plex give their unfinished titles; YouTube's come from the TV's
+  three titles each. Jellyfin and Plex give their unfinished titles; when Litefin (a Jellyfin app)
+  was used more recently than Jellyfin itself, Jellyfin's titles open in Litefin on that title (by
+  TMDB id; a title without one keeps Splendid's page). YouTube's come from the TV's
   own YouTube app, which the root helper follows the way a linked phone does (YouTube's "lounge",
   found through DIAL on the TV, no Google account); Netflix, Prime Video, Disney+, Max,
   SkyShowtime, Apple TV and other apps share nothing, so each is one card that opens the app on its

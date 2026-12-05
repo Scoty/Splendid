@@ -48,6 +48,7 @@ impl App {
         let identity = format!("{id} {title}").to_lowercase();
         let generic = [
             ("kodi", "kodi", "Streaming"),
+            ("litefin", "generic", "Streaming"),
             ("moonlight", "gaming", "Gaming"),
             ("limelight", "gaming", "Gaming"),
             ("game", "gaming", "Gaming"),
