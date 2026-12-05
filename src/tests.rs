@@ -3781,3 +3781,32 @@ fn home_assistant_states_keep_the_attributes_the_panels_need() {
     assert!(parsed.iter().any(|e| e.id == "button.tado_boost"));
     assert!(!parsed.iter().any(|e| e.id == "weather.home"));
 }
+
+#[test]
+fn lg_screen_saver_is_held_from_the_last_key_until_splendids_own_is_due() {
+    use std::time::{Duration, Instant};
+    let mut state = crate::state::State::new(crate::model::Preferences::default());
+    state.preferences.screensaver_minutes = 10;
+    state.last_input = Instant::now();
+    assert!(state.holds_tv_saver());
+    // Splendid's screensaver is due: LG's timer runs again, whether or not Home was quiet.
+    // (A machine up for less than 10 minutes cannot go back that far.)
+    if let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(10 * 60)) {
+        state.last_input = earlier;
+        assert!(!state.holds_tv_saver());
+    }
+    // Its screensaver showing: not held either, even after a recent key on another path.
+    state.last_input = Instant::now();
+    state.ambient = Some((true, Instant::now()));
+    assert!(!state.holds_tv_saver());
+    state.ambient = Some((false, Instant::now()));
+    assert!(state.holds_tv_saver());
+    // The video wallpaper handed over to LG's saver: never held against it.
+    state.rested = true;
+    assert!(!state.holds_tv_saver());
+    state.input_seen();
+    assert!(state.holds_tv_saver());
+    // Splendid's screensaver off: LG's is the screensaver.
+    state.preferences.screensaver_minutes = 0;
+    assert!(!state.holds_tv_saver());
+}

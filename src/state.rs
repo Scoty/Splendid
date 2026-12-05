@@ -5459,6 +5459,21 @@ impl State {
             self.dirty = true;
         }
     }
+
+    /// Whether LG's screen saver is kept away, so Splendid's own comes first: from the last key
+    /// until Splendid's screensaver is due (whether or not a quiet Home lets it start). Then LG's
+    /// idle timer runs again and its saver follows at the TV's own Start-after time, which keeps
+    /// the panel safe from a page left open. With Splendid's screensaver off, LG's is the
+    /// screensaver and is never held; nor once the video wallpaper has handed over to LG's saver
+    /// (`rested`), should the TV have dropped that request. The root supervisor restarts LG's
+    /// timer while this holds and Splendid is in front.
+    pub fn holds_tv_saver(&self) -> bool {
+        let minutes = self.preferences.screensaver_minutes;
+        minutes > 0
+            && !self.rested
+            && !self.ambient.is_some_and(|(on, _)| on)
+            && self.last_input.elapsed().as_secs() < u64::from(minutes) * 60
+    }
 }
 
 impl State {

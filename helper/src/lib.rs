@@ -8,7 +8,7 @@
 //! - [`keys`]: Home-key escape hatches read straight from the remote's input device.
 //! - [`agent`]: the outbound connection to a Splendid server for remote debugging and control.
 //! - [`packages`]: Splendid Player and the web player, installed from Splendid's GitHub release.
-//! - [`webos`]: LG behaviour answered for Home: the preload manager.
+//! - [`webos`]: LG behaviour answered for Home: the screen-saver timer and the preload manager.
 //!
 //! No SDL, GL, image decoding or browser engine is linked here: the thing that restores LG Home
 //! must not depend on the thing that might have broken it.

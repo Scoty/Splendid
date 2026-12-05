@@ -7,8 +7,8 @@
 //! - confirms a build after 90 s of healthy heartbeats and keeps it as last-known-good;
 //! - honours the launcher's "open LG Home" request and the Home-key gestures;
 //! - takes Home back after a temporary escape, once another app is opened;
-//! - has the preload manager leave Home alone while Splendid holds its place (see
-//!   [`crate::webos`]);
+//! - keeps LG's screen saver away while the launcher asks, and has the preload manager leave
+//!   Home alone while Splendid holds its place (see [`crate::webos`]);
 //! - runs each new launcher at nice -10, when it could not do so itself;
 //! - purges everything if the package was uninstalled (the reaper);
 //! - publishes status and telemetry for Settings and the remote agent, and keeps the agent up.
@@ -75,6 +75,12 @@ pub struct Supervisor<'a, S: System> {
     registration: Option<(u32, Child)>,
     registration_next: u64,
     registration_failures: u32,
+    /// Next restart of LG's screen-saver timer, while the launcher holds it off.
+    saver_next: u64,
+    /// LG's Start-after time in seconds (`None`: its screen saver is off), and when it was read.
+    saver_setting: Option<(u64, Option<u64>)>,
+    /// The last restart was refused (logged once until one works again).
+    saver_refused: bool,
     /// Next time Home's preload switch is sent.
     preload_next: u64,
     /// The preload manager accepted "don't preload Home" and has not been told otherwise yet.
@@ -115,6 +121,9 @@ impl<'a, S: System> Supervisor<'a, S> {
             youtube_next: 0,
             youtube_away: None,
             packages: None,
+            saver_next: 0,
+            saver_setting: None,
+            saver_refused: false,
             preload_next: 0,
             preload_off: false,
             preload_refused: false,
@@ -217,6 +226,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         self.watch_beat(now);
         self.retake();
         self.keep_preload(now);
+        self.hold_saver(now);
 
         if now.saturating_sub(self.last_publish) >= 5_000 || self.last_publish == 0 {
             self.last_publish = now.max(1);
@@ -812,6 +822,68 @@ impl<'a, S: System> Supervisor<'a, S> {
                 }
             }
         }
+    }
+
+    /// Keeps LG's screen saver from coming on over Splendid while the launcher asks (from the last
+    /// key until its own screensaver is due: `inbox/hold-saver`). LG's SDL would restart the TV's
+    /// idle timer for its app; with SDL's registration off nobody did. Only while that launcher
+    /// beats in front, so a crashed, hung or covered launcher, or another app, never holds it.
+    fn hold_saver(&mut self, now: u64) {
+        if now < self.saver_next {
+            return;
+        }
+        let system = self.system;
+        let Some(pid) =
+            system::text(system, safety::HOLD_SAVER).and_then(|t| t.trim().parse::<u32>().ok())
+        else {
+            return;
+        };
+        let beating = system::text(system, safety::BEAT)
+            .and_then(|t| Beat::parse(&t))
+            .is_some_and(|b| b.pid == pid && now.saturating_sub(b.at) <= safety::STALE_MS);
+        if !beating || !self.known.contains(&pid) {
+            return;
+        }
+        self.saver_next = now + webos::SAVER_RESET_MS;
+        let front = self.home().foreground().unwrap_or_default();
+        // Home's id is Splendid only while our stage is mounted; otherwise it is LG's Home.
+        if !(front == APP || (front == HOME && self.home().mounted())) {
+            return;
+        }
+        let Some(seconds) = self.saver_seconds(now) else {
+            return;
+        };
+        match webos::reset_saver_timer(system, seconds) {
+            Ok(()) => {
+                if std::mem::take(&mut self.saver_refused) {
+                    safety::log(system, "LG's screen saver is held off again");
+                }
+            }
+            Err(error) => {
+                if !std::mem::replace(&mut self.saver_refused, true) {
+                    safety::log(
+                        system,
+                        &format!("could not hold LG's screen saver off: {error}"),
+                    );
+                }
+                // The Start-after time may have changed: read it again before the next try.
+                self.saver_setting = None;
+                self.saver_next = now + webos::SAVER_RETRY_MS;
+            }
+        }
+    }
+
+    /// LG's Start-after time in seconds, read again every 10 minutes (`None`: its saver is off).
+    fn saver_seconds(&mut self, now: u64) -> Option<u64> {
+        if let Some((at, seconds)) = self.saver_setting
+            && now.saturating_sub(at) < webos::SAVER_SETTING_MS
+        {
+            return seconds;
+        }
+        // No answer: nothing is kept, so the next restart asks again.
+        let seconds = webos::saver_seconds(self.system).ok()?;
+        self.saver_setting = Some((now, seconds));
+        seconds
     }
 
     /// Runs every thread of a new launcher at [`LAUNCHER_NICE`]. A launcher started as Home runs
