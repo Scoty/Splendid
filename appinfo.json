@@ -10,7 +10,12 @@
   "appDescription": "A native, remote-first webOS launcher with customizable home screens, media, games, widgets, and wallpapers.",
   "resolution": "1920x1080",
   "appCategory": ["home"],
-  "requiredACG": ["application.launcher", "application.query", "lunabus.query"],
+  "requiredACG": [
+    "application.launcher",
+    "application.query",
+    "application.query.partner",
+    "lunabus.query"
+  ],
   "nativeLifeCycleInterfaceVersion": 2,
   "handlesRelaunch": false,
   "iconColor": "#25272d",

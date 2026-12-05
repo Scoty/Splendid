@@ -42,7 +42,9 @@ and the confirmed build's helper becomes the recovery copy in `bin/`.
 
 The staged Home manifest declares `nativeLifeCycleInterfaceVersion: 2`, as LG's own Home does:
 SDL reads it to register with SAM, and SAM kills and restarts a Home that never registered on
-every relaunch.
+every relaunch. SDL reads it with `getAppInfo`, which webOS 11 allows only to the
+`application.query.partner` group (Splendid's trust level is partner), so `appinfo.json` asks for
+it.
 
 ## What the supervisor watches
 
