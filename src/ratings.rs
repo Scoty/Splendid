@@ -7,7 +7,9 @@
 //! code is used.
 use serde_json::Value;
 
-/// One chip on a title page: a brand-coloured badge and the score.
+/// One rating on a title page: the provider's icon and the score, like Litefin. The icons are
+/// the MDBList plugin's own (served by the Jellyfin server, never shipped with Splendid); until
+/// one has arrived, or without the plugin, a brand-coloured text badge stands in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rating {
     pub family: &'static str,
@@ -16,6 +18,57 @@ pub struct Rating {
     pub fill: Option<u32>,
     pub ink: u32,
     pub value: String,
+    /// The plugin's icon for this family and score (`/Plugins/MdbListRatings/Assets/<asset>`).
+    pub asset: Option<&'static str>,
+    /// Downloaded icon: local path and width / height.
+    pub icon: Option<(String, f32)>,
+}
+
+/// The plugin's icon file per family, by Litefin's rules: Rotten Tomatoes and the audience
+/// score switch to their rotten pictures under 60%.
+pub fn asset(family: &str, value: &str) -> Option<&'static str> {
+    let number = value.trim_end_matches('%').parse::<f64>().unwrap_or(0.);
+    let rotten = number > 0. && number < 60.;
+    Some(match family {
+        "imdb" => "IMDb.png",
+        "tomatoes" if rotten => "Rotten_Tomatoes_rotten.png",
+        "tomatoes" => "Rotten_Tomatoes.png",
+        "popcorn" if rotten => "Rotten_Tomatoes_negative_audience.png",
+        "popcorn" => "Rotten_Tomatoes_positive_audience.png",
+        "metacritic" => "Metacritic.png",
+        "metacriticms" => "metacriticms.png",
+        "metacriticuser" => "mus2.png",
+        "tmdb" => "TMDB.png",
+        "trakt" => "Trakt.png",
+        "letterboxd" => "letterboxd.png",
+        "myanimelist" => "mal.png",
+        "anilist" => "anilist.png",
+        "simkl" => "simkl.png",
+        "kinopoisk" => "kinopoisk.png",
+        "senscritique" => "senscritique.png",
+        "allocine_critics" | "allocine_users" => "allocine.png",
+        "betaseries" => "betaseries.png",
+        "rogerebert" => "Roger_Ebert.png",
+        "tvmaze" => "tvmaze.png",
+        "whatson" => "whatson.png",
+        // mdblist.svg: the renderer does not draw SVG files.
+        _ => return None,
+    })
+}
+
+/// Icon height on a 1080p title page, matched to Litefin's per-provider sizes so the marks look
+/// equally heavy.
+pub fn icon_height(family: &str) -> f32 {
+    match family {
+        "tvmaze" => 20.,
+        "tmdb" => 22.,
+        "imdb" | "letterboxd" | "simkl" | "senscritique" | "allocine_critics"
+        | "allocine_users" | "betaseries" | "whatson" => 24.,
+        "metacritic" | "metacriticuser" | "kinopoisk" | "myanimelist" | "anilist" | "trakt" => 26.,
+        "tomatoes" | "popcorn" => 28.,
+        "rogerebert" => 30.,
+        _ => 32.,
+    }
 }
 
 /// The plugin's display settings (`/Plugins/MdbListRatings/WebClientSettings`).
@@ -179,6 +232,8 @@ pub fn from_cache(reply: &Value, settings: &Settings) -> Vec<Rating> {
                 badge,
                 fill,
                 ink,
+                asset: asset(family, &value),
+                icon: None,
                 value,
             }
         })
@@ -195,6 +250,8 @@ pub fn from_item(item: &Value) -> Vec<Rating> {
             fill: None,
             ink: 0xf5c518,
             value,
+            asset: None,
+            icon: None,
         });
     }
     if let Some(value) = format("tomatoes", None, item["CriticRating"].as_f64()) {
@@ -204,6 +261,8 @@ pub fn from_item(item: &Value) -> Vec<Rating> {
             fill: None,
             ink: 0xfa320a,
             value,
+            asset: None,
+            icon: None,
         });
     }
     out
@@ -229,6 +288,24 @@ pub fn fetch(get: impl Fn(&str) -> Option<Value>, item_id: &str, item: &Value) -
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn icons_are_the_plugins_own_and_go_rotten_under_sixty() {
+        assert_eq!(asset("imdb", "7.9"), Some("IMDb.png"));
+        assert_eq!(asset("tomatoes", "91%"), Some("Rotten_Tomatoes.png"));
+        assert_eq!(asset("tomatoes", "45%"), Some("Rotten_Tomatoes_rotten.png"));
+        assert_eq!(
+            asset("popcorn", "59%"),
+            Some("Rotten_Tomatoes_negative_audience.png")
+        );
+        assert_eq!(
+            asset("popcorn", "60%"),
+            Some("Rotten_Tomatoes_positive_audience.png")
+        );
+        // SVG is not drawn: MDBList's own score keeps its text badge.
+        assert_eq!(asset("mdblist", "80%"), None);
+        assert_eq!(asset("community", "7.0"), None);
+    }
 
     #[test]
     fn formats_follow_each_provider() {

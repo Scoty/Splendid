@@ -1,6 +1,7 @@
 // Desktop smoke test of the Jellyfin rows and title page against a local mock server:
 // rows load when the launcher starts (not only after linking), and the title page shows the
-// MDBList ratings and the format badges people know (Dolby Vision, 7.1).
+// MDBList ratings (the plugin's icon where the server has one, a text badge where not) and the
+// format badges people know (Dolby Vision, 7.1).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -46,6 +47,17 @@ const server = http.createServer((request, response) => {
   if (url.pathname === '/Items/Latest') return json([item]);
   if (url.pathname === '/UserItems/Resume') return json({ Items: [] });
   if (url.pathname === `/Items/${movie}`) return json(item);
+  if (url.pathname === '/Plugins/MdbListRatings/Assets/IMDb.png') {
+    // A 3×2 stand-in for the plugin's IMDb icon; the others are missing (text badges).
+    response.writeHead(200, { 'Content-Type': 'image/png' });
+    response.end(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAFElEQVR4XmP8elTiPwMUMMEYIAAAQsUC1TBojpwAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    );
+    return;
+  }
   if (url.pathname === '/Plugins/MdbListRatings/WebClientSettings') return json({});
   if (url.pathname === '/Plugins/MdbListRatings/CachedByItemId')
     return json({
@@ -120,17 +132,12 @@ try {
   assert.ok(home.ui_text.includes('Recently added'));
 
   const title = await scenario('title', 'home,down,wait,wait,enter', 420);
-  for (const text of [
-    'The Quiet Meridian',
-    'IMDb',
-    '7.9',
-    'Tomatometer',
-    '91%',
-    'Dolby Vision',
-    '7.1',
-  ]) {
+  for (const text of ['The Quiet Meridian', '7.9', 'Tomatometer', '91%', 'Dolby Vision', '7.1']) {
     assert.ok(title.ui_text.includes(text), text);
   }
+  // IMDb is drawn as the server's icon, so its name is not text on the page.
+  assert.ok(!title.ui_text.includes('IMDb'));
+  assert.ok(requests.includes('/Plugins/MdbListRatings/Assets/IMDb.png'));
   assert.ok(!title.ui_text.some((text) => text.includes('VisionWith')));
   console.log('Jellyfin smoke: rows at start, ratings and format badges on the title page');
 } finally {

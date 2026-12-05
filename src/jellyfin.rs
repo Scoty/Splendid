@@ -1100,6 +1100,8 @@ fn details(
     // text shows without waiting for either.
     if with_ratings {
         detail.ratings = crate::ratings::fetch(|path| get(&agent, link, path), &guid, &item);
+        // Icons with the ratings, so a title never switches from text badges to pictures.
+        rating_icons(&agent, cache, link, &mut detail.ratings);
         if !detail.ratings.is_empty() {
             let _ = reply.send(Response::Details(Box::new(detail.clone())));
         }
@@ -1128,6 +1130,32 @@ fn details(
     });
     crate::media::season_stills(&agent, cache, &mut detail);
     let _ = reply.send(Response::Details(Box::new(detail)));
+}
+
+/// The MDBList plugin's icons (`/Plugins/MdbListRatings/Assets/…`, no token needed), cached
+/// like posters: each provider's picture is fetched once.
+fn rating_icons(
+    agent: &ureq::Agent,
+    cache: &Path,
+    link: &JellyfinLink,
+    ratings: &mut [crate::ratings::Rating],
+) {
+    for rating in ratings {
+        let Some(asset) = rating.asset else {
+            continue;
+        };
+        let name = format!("mdb-{}", asset.trim_end_matches(".png"));
+        let url = format!("{}/Plugins/MdbListRatings/Assets/{asset}", link.server);
+        rating.icon = crate::media::download_as(agent, cache, &name, &url).and_then(|path| {
+            let (w, h) = image::ImageReader::open(&path)
+                .ok()?
+                .with_guessed_format()
+                .ok()?
+                .into_dimensions()
+                .ok()?;
+            (w > 0 && h > 0).then(|| (path, w as f32 / h as f32))
+        });
+    }
 }
 
 /// HLS that Jellyfin remuxes (or transcodes only when it must) for the TV's

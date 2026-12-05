@@ -272,9 +272,20 @@ fn kicker(
     );
 }
 
-/// IMDb / KP chips and quality tags; returns the right edge.
-/// Rating chips (and badges such as 4K when `tags`), left to right; chips that would pass
-/// `max_x` are left out so the row never runs under the poster.
+/// One rating to draw: badge text, badge fill, badge ink, score, and the provider icon
+/// (path, width / height, family) when the server has one.
+type RowItem<'a> = (
+    &'a str,
+    Option<u32>,
+    u32,
+    String,
+    Option<(&'a str, f32, &'a str)>,
+);
+
+/// Ratings and quality badges (4K, Dolby Vision, 7.1), left to right; returns the right edge.
+/// A rating with its provider's icon is drawn as icon and score, like Litefin; one without
+/// (no MDBList plugin, or Plex) as a brand-coloured text badge in a chip. Items that would pass
+/// `max_x` are left out, ratings from the end first, so the row never runs under the poster.
 fn ratings(
     out: &mut Scene,
     assets: &Assets,
@@ -288,10 +299,10 @@ fn ratings(
         return x;
     };
     let value = body(assets, 21., 600);
+    let badge_style = body(assets, 17., 800);
     let tag_style = body(assets, 18., 700).tracking(0.04);
     let tag_w = |tag: &str| assets.width(tag, tag_style).ceil() + 20.;
-    // Format badges (4K, Dolby Vision, 5.1) keep their room: ratings past it are left out
-    // first, from the end of the list.
+    // Format badges keep their room: ratings past it are left out first, from the end.
     let reserved = if tags && !d.tags.is_empty() {
         10. + d.tags.iter().map(|t| tag_w(t) + 12.).sum::<f32>()
     } else {
@@ -299,61 +310,87 @@ fn ratings(
     };
     let rating_max = max_x - reserved;
     let mut x = x;
-    let mut full = false;
-    let mut chip = |out: &mut Scene, badge: &str, fill: Option<u32>, ink: u32, label: String| {
-        let badge_style = body(assets, 17., 800);
-        let bw = assets.width(badge, badge_style).ceil();
-        let lw = assets.width(&label, value).ceil();
-        let badge_w = if fill.is_some() { bw + 14. } else { bw };
-        let w = 14. + badge_w + 10. + lw + 14.;
-        // Keep the order: once one chip does not fit, the rest stay out too.
-        if full || x + w > rating_max {
-            full = true;
-            return;
-        }
-        out.shape(Rect::new(x, y, w, 40.), 12., c(0xffffff, 0.08));
-        let bx = x + 14.;
-        if let Some(fill) = fill {
-            out.shape(Rect::new(bx, y + 8., badge_w, 24.), 6., c(fill, 1.));
-            out.text(
-                badge,
-                line_in(Rect::new(bx + 7., y, bw + 2., 40.), 17.),
-                badge_style,
-                c(ink, 1.),
-                false,
-            );
-        } else {
-            out.text(
-                badge,
-                line_in(Rect::new(bx, y, bw + 2., 40.), 17.),
-                badge_style,
-                c(ink, 1.),
-                false,
-            );
-        }
-        out.text(
-            label,
-            line_in(Rect::new(bx + badge_w + 10., y, lw + 4., 40.), 21.),
-            value,
-            WHITE,
-            false,
-        );
-        x += w + 12.;
-    };
+    let mut shown = 0;
+    let mut items: Vec<RowItem<'_>> = vec![];
     if d.ratings.is_empty() {
         if let Some(score) = d.imdb {
-            chip(out, "IMDb", Some(0xf5c518), 0x000000, format!("{score:.1}"));
+            items.push((
+                "IMDb",
+                Some(0xf5c518),
+                0x000000,
+                format!("{score:.1}"),
+                None,
+            ));
         }
         if let Some(score) = d.kinopoisk {
-            chip(out, "КП", None, 0xff7a1a, format!("{score:.1}"));
+            items.push(("КП", None, 0xff7a1a, format!("{score:.1}"), None));
         }
     }
     // MDBList (or Jellyfin's own) ratings; at most six, so the row stays one line.
     for r in d.ratings.iter().take(6) {
-        chip(out, r.badge, r.fill, r.ink, r.value.clone());
+        let icon = r
+            .icon
+            .as_ref()
+            .map(|(path, aspect)| (path.as_str(), *aspect, r.family));
+        items.push((r.badge, r.fill, r.ink, r.value.clone(), icon));
+    }
+    for (badge, fill, ink, label, icon) in items {
+        let lw = assets.width(&label, value).ceil();
+        if let Some((path, aspect, family)) = icon {
+            let h = crate::ratings::icon_height(family);
+            let iw = (h * aspect).ceil();
+            let w = iw + 8. + lw;
+            // Keep the order: once one item does not fit, the rest stay out too.
+            if x + w > rating_max {
+                break;
+            }
+            out.image(
+                path.to_owned(),
+                Rect::new(x, y + (40. - h) / 2., iw, h),
+                0.,
+                true,
+            );
+            out.text(
+                &label,
+                line_in(Rect::new(x + iw + 8., y, lw + 4., 40.), 21.),
+                value,
+                WHITE,
+                false,
+            );
+            x += w + 26.;
+        } else {
+            let bw = assets.width(badge, badge_style).ceil();
+            let badge_w = if fill.is_some() { bw + 14. } else { bw };
+            let w = 14. + badge_w + 10. + lw + 14.;
+            if x + w > rating_max {
+                break;
+            }
+            out.shape(Rect::new(x, y, w, 40.), 12., c(0xffffff, 0.08));
+            let bx = x + 14.;
+            if let Some(fill) = fill {
+                out.shape(Rect::new(bx, y + 8., badge_w, 24.), 6., c(fill, 1.));
+            }
+            let text_x = if fill.is_some() { bx + 7. } else { bx };
+            out.text(
+                badge,
+                line_in(Rect::new(text_x, y, bw + 2., 40.), 17.),
+                badge_style,
+                c(ink, 1.),
+                false,
+            );
+            out.text(
+                &label,
+                line_in(Rect::new(bx + badge_w + 10., y, lw + 4., 40.), 21.),
+                value,
+                WHITE,
+                false,
+            );
+            x += w + 12.;
+        }
+        shown += 1;
     }
     if tags {
-        if d.imdb.is_some() || d.kinopoisk.is_some() || !d.ratings.is_empty() {
+        if shown > 0 {
             x += 10.;
         }
         for tag in &d.tags {
