@@ -42,6 +42,8 @@
   telemetry, requests to the supervisor.
 - **TV controls** (`src/tv_controls.rs`): settings and power actions over luna, root actions via
   the Homebrew Channel's elevated `exec`.
+- **Home and apps** (`src/home_care.rs`, `src/tv_apps.rs`): the apps-in-memory panel, removing
+  apps, the remote's battery, pixel shift, the screen-saver hand-off and the idle power-off.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 

@@ -1944,6 +1944,9 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
             }
         })
         .collect();
+    use crate::home_care::HomeRow;
+    let home_values: Vec<Option<String>> =
+        HomeRow::ALL.iter().map(|row| row.value(state)).collect();
     let entries = Row::ALL
         .iter()
         .enumerate()
@@ -1959,6 +1962,18 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                 partial: false,
             },
         })
+        .chain(HomeRow::ALL.iter().enumerate().map(|(i, row)| Entry {
+            heading: row.heading(),
+            target: Target::TvRow(Row::ALL.len() + i),
+            content: CellContent {
+                name: row.name(),
+                value: home_values[i].as_deref(),
+                desc: row.description(),
+                chevron: *row == HomeRow::RunningApps,
+                checked: false,
+                partial: false,
+            },
+        }))
         .collect();
     described_list(out, state, assets, entries);
 }

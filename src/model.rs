@@ -312,6 +312,16 @@ pub struct Preferences {
     pub addons: std::collections::BTreeMap<String, bool>,
     /// Settings › System › Playback: player, skip segments, ratings.
     pub playback: crate::playback::Playback,
+    /// The Magic Remote's battery after the date on Home.
+    pub remote_battery: crate::home_care::RemoteBattery,
+    /// Home moves by a couple of pixels every two minutes, so nothing stays on the same OLED
+    /// pixels for hours.
+    pub pixel_shift: bool,
+    /// At the TV's own screen-saver time the video wallpaper stops and the TV's screen saver
+    /// starts (a playing video keeps LG's saver away).
+    pub tv_saver_handoff: bool,
+    /// Hours without the remote on Home before the TV turns itself off (0 = never).
+    pub idle_off_hours: u8,
 }
 
 impl Default for Preferences {
@@ -362,6 +372,10 @@ impl Default for Preferences {
             widgets: Default::default(),
             addons: Default::default(),
             playback: Default::default(),
+            remote_battery: Default::default(),
+            pixel_shift: true,
+            tv_saver_handoff: true,
+            idle_off_hours: 0,
         }
     }
 }
@@ -413,9 +427,10 @@ impl Preferences {
         self.input_names.get(&input.id).map(String::as_str)
     }
 
-    /// The custom name if one is saved, otherwise the port ("HDMI 2").
+    /// The custom name if one is saved, otherwise what the TV calls it: the HDMI-CEC device,
+    /// LG's label or the port ("HDMI 2").
     pub fn input_title<'a>(&'a self, input: &'a Input) -> &'a str {
-        self.input_name(input).unwrap_or(&input.port)
+        self.input_name(input).unwrap_or(&input.title)
     }
 
     /// Saves a cleaned name; an empty name restores the port title.
@@ -497,6 +512,9 @@ impl Preferences {
             .filter(|(_, name)| !name.is_empty())
             .take(128)
             .collect();
+        if !crate::home_care::IDLE_OFF_HOURS.contains(&self.idle_off_hours) {
+            self.idle_off_hours = 0;
+        }
     }
 }
 

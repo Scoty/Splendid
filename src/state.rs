@@ -121,6 +121,9 @@ pub enum Target {
     HomeRow(usize),
     /// Settings › System › TV controls row (index in `tv_controls::Row::ALL`).
     TvRow(usize),
+    /// The apps-in-memory panel (Back on Home): close one, or all of them.
+    RunningApp(usize),
+    RunningAll,
     PlaybackRow(usize),
     WatchingRow(usize),
     YouTubeNewCode,
@@ -298,7 +301,14 @@ pub struct Control {
 
 #[derive(Clone, Debug)]
 pub enum Overlay {
-    Options { id: String, restore: Target },
+    Options {
+        id: String,
+        restore: Target,
+    },
+    /// Apps webOS keeps in memory (Back on Home, Settings › System › TV controls).
+    Running {
+        restore: Target,
+    },
     Keyboard,
     SystemKeyboard,
 }
@@ -340,7 +350,7 @@ pub enum Direction {
     Right,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Save,
     /// Read the app inventory again, keeping decoded icons of unchanged apps.
@@ -358,6 +368,14 @@ pub enum Effect {
     ForgetPlayed,
     /// Install or remove Splendid Player or the web player (root helper).
     Package(crate::platform::PackageAction, String),
+    /// List the apps in memory, closing these first when given.
+    Running(Option<Vec<String>>),
+    /// Remove an app from the TV.
+    Uninstall(String),
+    /// Idle on Home for the chosen hours: turn the TV off if Splendid or a screen saver is
+    /// still in front.
+    IdleOff,
+
     Quit,
     Weather(weather::Command),
     HomeAssistant(crate::smart_home::Command),
@@ -635,6 +653,16 @@ pub struct State {
     pub tv: Option<crate::tv_controls::TvState>,
     /// Second OK on a destructive System row within this time confirms it.
     pub confirm: Option<(Target, Instant)>,
+    /// Apps in memory as last read; `None` while reading.
+    pub running: Option<Vec<crate::tv_apps::RunningApp>>,
+    /// The Magic Remote's battery, when the TV reports it.
+    pub remote: Option<crate::tv_apps::Battery>,
+    /// The TV's screen-saver time in minutes (`None`: off or unknown).
+    pub saver_minutes: Option<u32>,
+    /// The video wallpaper stopped and the TV's screen saver was started; the next key undoes it.
+    pub rested: bool,
+    /// The one-minute warning before the idle power-off was given.
+    pub idle_warned: bool,
     /// Full-screen page opened from a widget.
     pub widget_detail: Option<crate::widgets::Detail>,
     pub widget_detail_started: Option<Instant>,
@@ -813,6 +841,11 @@ impl State {
             telemetry_cpu: std::collections::VecDeque::new(),
             safety: None,
             tv: None,
+            running: None,
+            remote: None,
+            saver_minutes: None,
+            rested: false,
+            idle_warned: false,
             confirm: None,
             widget_detail: None,
             widget_detail_started: None,
@@ -2871,7 +2904,7 @@ impl State {
                         crate::addons::Addon::ALL.len() + self.packages.catalog.len(),
                     )),
                     Target::HomeRow(i) => Some((i, HOME_ROWS)),
-                    Target::TvRow(i) => Some((i, crate::tv_controls::Row::ALL.len())),
+                    Target::TvRow(i) => Some((i, crate::home_care::tv_page_rows())),
                     Target::PlaybackRow(i) => Some((i, crate::playback::Row::ALL.len())),
                     Target::WatchingRow(i) => Some((i, crate::continue_watching::SETTINGS_ROWS)),
                     Target::StackOpt(i) => Some((
@@ -3960,6 +3993,9 @@ impl State {
                 return vec![Effect::Save];
             }
             Target::TvRow(index) => {
+                if let Some(row) = crate::home_care::home_row(index) {
+                    return self.care_row_activate(row);
+                }
                 let Some(row) = crate::tv_controls::Row::ALL.get(index).copied() else {
                     return vec![];
                 };
@@ -4568,6 +4604,9 @@ impl State {
             Target::Retry => return vec![Effect::Reload],
             Target::DismissNotice => self.notice = None,
             Target::CloseDialog => return self.back(),
+            target @ (Target::RunningApp(_) | Target::RunningAll) => {
+                return self.running_activate(&target);
+            }
             Target::TvSettings => return vec![Effect::Launch("com.palm.app.settings".into())],
             Target::App(id) | Target::Input(id) if !self.launching => {
                 return vec![Effect::Launch(id)];
@@ -4962,6 +5001,26 @@ impl State {
                 self.close_subpage();
                 return vec![Effect::Save];
             }
+            Target::Option(2) => {
+                let Some(Overlay::Options { id, .. }) = self.overlay.clone() else {
+                    return vec![];
+                };
+                let title = self
+                    .inventory
+                    .apps
+                    .iter()
+                    .find(|app| app.id == id)
+                    .map_or(id.clone(), |app| app.title.clone());
+                let effects = self.uninstall_activate(&id, &title);
+                if !effects.is_empty() {
+                    let Some(Overlay::Options { restore, .. }) = self.overlay.take() else {
+                        return effects;
+                    };
+                    self.panel_started = None;
+                    self.focus = restore;
+                }
+                return effects;
+            }
             Target::Option(index) => {
                 let Some(Overlay::Options { id, restore }) = self.overlay.take() else {
                     return vec![];
@@ -5101,7 +5160,7 @@ impl State {
         }
         if let Some(overlay) = self.overlay.take() {
             self.panel_started = None;
-            if let Overlay::Options { restore, .. } = overlay {
+            if let Overlay::Options { restore, .. } | Overlay::Running { restore } = overlay {
                 self.focus = restore;
                 return vec![];
             }
@@ -5267,7 +5326,8 @@ impl State {
             self.open(0);
             vec![]
         } else {
-            vec![Effect::Quit]
+            // GlassHouse's Back on Home: the apps kept in memory, to close.
+            self.open_running()
         }
     }
 }

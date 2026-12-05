@@ -57,7 +57,10 @@ fn remote_routes_from_header_and_back_through_settings() {
     assert_eq!(state.focus, Target::Nav(2));
     state.back();
     assert_eq!(state.page, Page::Home);
-    assert_eq!(state.back(), vec![Effect::Quit]);
+    // Back on Home opens the apps in memory (GlassHouse); Back again closes it.
+    assert_eq!(state.back(), vec![Effect::Running(None)]);
+    assert!(state.back().is_empty());
+    assert_eq!(state.focus, Target::Nav(0));
 }
 
 #[test]
@@ -940,9 +943,9 @@ fn a_notice_does_not_escape_modal_focus_and_closing_restores_the_app() {
             .iter()
             .all(|c| matches!(c.target, Target::Option(_) | Target::CloseDialog))
     );
-    state.focus = Target::Option(1);
+    state.focus = Target::Option(2);
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Option(1));
+    assert_eq!(state.focus, Target::Option(2));
     state.back();
     assert_eq!(state.focus, Target::App("netflix".into()));
 }
@@ -1351,8 +1354,8 @@ fn custom_input_names_keep_the_label_port_and_status_as_detail() {
     let status = |preferences: &Preferences| {
         view::input_status(&input, preferences.input_name(&input).is_some(), language)
     };
-    assert_eq!(preferences.input_title(&input), "HDMI 2");
-    assert_eq!(status(&preferences), "AVR-X1800H · Connected");
+    assert_eq!(preferences.input_title(&input), "AVR-X1800H");
+    assert_eq!(status(&preferences), "HDMI 2 · Connected");
     preferences.set_input_name(&input.id, "DENON");
     assert_eq!(preferences.input_title(&input), "DENON");
     assert_eq!(status(&preferences), "AVR-X1800H · HDMI 2 · Connected");
@@ -1365,6 +1368,41 @@ fn custom_input_names_keep_the_label_port_and_status_as_detail() {
         "HDMI 2 · Connected"
     );
     assert_eq!(view::input_status(&plain, false, language), "Connected");
+}
+
+#[test]
+fn hdmi_cec_devices_name_their_inputs() {
+    let raw = serde_json::json!([
+        {"appId": "com.webos.app.hdmi1", "id": "HDMI_1", "port": 1, "label": "HDMI 1", "hdmiPlugIn": true,
+         "subList": [{"id": "SIMPLINK", "osdName": "  PlayStation   5 ", "depth": 1}]},
+        {"appId": "com.webos.app.hdmi2", "id": "HDMI_2", "port": 2, "label": "HDMI 2", "hdmiPlugIn": true,
+         "subList": [
+            {"id": "SIMPLINK", "osdName": "Denon AVR", "depth": 1},
+            {"id": "SIMPLINK", "osdName": "Apple TV", "depth": 2},
+            {"id": "SIMPLINK", "osdName": "Switch", "depth": 2},
+            {"id": "OTHER", "osdName": "Ignored", "depth": 2}
+         ]},
+        {"appId": "com.webos.app.hdmi3", "id": "HDMI_3", "port": 3, "label": "Blu-ray", "hdmiPlugIn": true}
+    ]);
+    let inputs = crate::platform::normalize_inputs(&raw).unwrap();
+    let titles: Vec<&str> = inputs.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(titles, ["PlayStation 5", "Apple TV, Switch", "Blu-ray"]);
+    let preferences = Preferences::default();
+    assert_eq!(preferences.input_title(&inputs[0]), "PlayStation 5");
+}
+
+#[test]
+fn removing_an_app_from_its_menu_asks_twice() {
+    let mut state = ready();
+    state.open(1);
+    state.focus = Target::App("netflix".into());
+    state.options();
+    state.focus = Target::Option(2);
+    assert!(state.activate().is_empty());
+    assert!(state.overlay.is_some());
+    assert_eq!(state.activate(), vec![Effect::Uninstall("netflix".into())]);
+    assert!(state.overlay.is_none());
+    assert_eq!(state.focus, Target::App("netflix".into()));
 }
 
 #[test]
@@ -2588,7 +2626,7 @@ fn focused_connected_input_keeps_prefix_readable_and_green_status() {
     let mut found_green = false;
     for d in &layout.draw {
         if let crate::renderer::Draw::Text(value, rect, _, color, _) = d {
-            if value == "PC · " {
+            if value == "HDMI 1 · " {
                 found_prefix = true;
                 assert_eq!(rect.x, 896.);
                 assert!(color[0] < 0.4 && color[1] < 0.4 && color[2] < 0.4);

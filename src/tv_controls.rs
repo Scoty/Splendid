@@ -300,7 +300,7 @@ pub trait Luna {
     fn root_shell(&self, command: &str) -> Result<String, String>;
 }
 
-fn settings_get(luna: &impl Luna, category: &str, keys: &[&str]) -> Option<Value> {
+pub(crate) fn settings_get(luna: &impl Luna, category: &str, keys: &[&str]) -> Option<Value> {
     for service in ["com.webos.settingsservice", "com.webos.service.settings"] {
         if let Ok(reply) = luna.call(
             &format!("luna://{service}/getSystemSettings"),

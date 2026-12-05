@@ -235,7 +235,7 @@ pub struct Scene {
     pub keep_text: Vec<Range<usize>>,
 }
 impl Scene {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             draw: Vec::new(),
             controls: Vec::new(),
@@ -980,12 +980,15 @@ pub fn scene_with_pill(
         out.settings_panel_range = 0..0;
         out.settings_sidebar_range = 0..0;
     }
-    if let Some(overlay @ (Overlay::Options { .. } | Overlay::Keyboard)) = &state.overlay {
+    if let Some(overlay @ (Overlay::Options { .. } | Overlay::Running { .. } | Overlay::Keyboard)) =
+        &state.overlay
+    {
         out.controls.clear();
         let start = out.draw.len();
         out.shape(Rect::new(0., 0., 1920., 1080.), 0., c(0x080b12, 0.70));
         match overlay {
             Overlay::Options { id, .. } => options(&mut out, state, assets, id),
+            Overlay::Running { .. } => running_panel(&mut out, state, assets),
             Overlay::Keyboard => keyboard(&mut out, state, assets),
             Overlay::SystemKeyboard => {}
         }
@@ -1070,18 +1073,33 @@ fn header(
         false,
     );
     // Caps start 0.41 of the size below the box top: 14 px under the digits.
+    let date = language.date(now);
+    let date_style = text(27., 500, -0.02);
+    let date_y = NAV_TOP + NAV_PAD + NAV_PILL + 14. - 0.41 * 27.;
     out.text(
-        language.date(now),
-        Rect::new(
-            crate::state::HOME_STRIP_LEFT,
-            NAV_TOP + NAV_PAD + NAV_PILL + 14. - 0.41 * 27.,
-            760.,
-            40.,
-        ),
-        text(27., 500, -0.02),
+        &date,
+        Rect::new(crate::state::HOME_STRIP_LEFT, date_y, 760., 40.),
+        date_style,
         c(0xf0f3f6, 0.82),
         false,
     );
+    // The remote's battery after the date (GlassHouse), amber once it is low.
+    if state.page == Page::Home
+        && let Some((badge, low)) = state.remote_badge()
+    {
+        let x = crate::state::HOME_STRIP_LEFT + assets.width(&date, date_style) + 12.;
+        out.text(
+            format!("·  {badge}"),
+            Rect::new(x, date_y, 420., 40.),
+            date_style,
+            if low {
+                c(0xffb347, 0.95)
+            } else {
+                c(0xf0f3f6, 0.82)
+            },
+            false,
+        );
+    }
     let nav = layout.surface;
     out.shadow(nav, NAV_HEIGHT / 2., 18., 4., 0.06);
     out.glass(nav, NAV_HEIGHT / 2.);
@@ -3867,14 +3885,15 @@ fn device_icon(name: &str) -> &'static str {
         "hdmi"
     }
 }
-/// Detail under an input title: the TV's own label (when connected and not just
-/// the port), the port when a custom name replaces it, then the status.
+/// Detail under an input title. The title is the custom name, else what the TV calls the input
+/// (its HDMI-CEC device or LG's label); the detail adds that label under a custom name, the
+/// port whenever the title is not the port, then the status.
 pub fn input_status(input: &Input, renamed: bool, language: Language) -> String {
     let mut parts = vec![];
-    if input.connected == Some(true) && input.title != input.port {
+    if renamed && input.connected == Some(true) && input.title != input.port {
         parts.push(input.title.as_str());
     }
-    if renamed {
+    if renamed || input.title != input.port {
         parts.push(input.port.as_str());
     }
     parts.push(match input.connected {
@@ -3968,7 +3987,7 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str) {
     let title_style = text(38., 600, -0.03).leading(1.1);
     let extra = assets.lines(title, title_style, 440.).saturating_sub(1) as f32 * 42.;
     let (row_h, row_gap) = (72., 16.);
-    let panel_h = 40. + 46. + extra + 8. + 30. + 32. + 2. * row_h + row_gap + 40.;
+    let panel_h = 40. + 46. + extra + 8. + 30. + 32. + 3. * row_h + 2. * row_gap + 40.;
     let panel = Rect::new(660., (1080. - panel_h) / 2., 600., panel_h);
     out.modal = Some(panel);
     out.shadow(panel, 32., 120., 25., 0.47);
@@ -4012,6 +4031,15 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str) {
             language.t("addFavorite")
         },
         language.t(if hidden { "showApp" } else { "hideApp" }),
+        if state
+            .confirm
+            .as_ref()
+            .is_some_and(|(t, at)| *t == Target::Option(2) && at.elapsed().as_secs() < 4)
+        {
+            "Press OK again to remove"
+        } else {
+            "Remove from TV"
+        },
     ]
     .into_iter()
     .enumerate()
@@ -4029,6 +4057,8 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str) {
             assets,
             if index == 0 {
                 if favorite { "heart-filled" } else { "heart" }
+            } else if index == 2 {
+                "trash"
             } else if hidden {
                 "eye"
             } else {
@@ -4049,6 +4079,127 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str) {
         );
         out.control(Target::Option(index), rect, false);
     }
+}
+
+/// Back on Home: the apps webOS keeps in memory, each with its memory; OK closes one.
+fn running_panel(out: &mut Scene, state: &State, assets: &Assets) {
+    let apps = state.running.as_deref();
+    let shown = apps.map_or(0, |a| a.len().min(6));
+    let (row_h, row_gap) = (72., 12.);
+    let rows = if apps.is_some_and(|a| !a.is_empty()) {
+        shown + 1
+    } else {
+        1
+    } as f32;
+    let panel_h = 40. + 46. + 8. + 30. + 32. + rows * row_h + (rows - 1.) * row_gap + 40.;
+    let panel = Rect::new(610., (1080. - panel_h) / 2., 700., panel_h);
+    out.modal = Some(panel);
+    out.shadow(panel, 32., 120., 25., 0.47);
+    out.glass_on_scrim(panel, 32., 0.3);
+    let left = panel.x + 40.;
+    out.text(
+        "Apps in memory",
+        Rect::new(left, panel.y + 40., 540., 46.),
+        text(38., 600, -0.03).leading(1.1),
+        WHITE,
+        false,
+    );
+    let total: u32 = apps.map_or(0, |a| a.iter().filter_map(|a| a.mb).sum());
+    let subtitle = match apps {
+        None => "Reading…".to_owned(),
+        Some([]) => "Nothing else is running".to_owned(),
+        Some(_) if total > 0 => format!("{total} MB · closing an app frees its memory"),
+        Some(_) => "Closing an app frees its memory".to_owned(),
+    };
+    out.text(
+        &subtitle,
+        Rect::new(left, panel.y + 94., 540., 30.),
+        text(22., 400, 0.),
+        c(0xffffff, 0.64),
+        false,
+    );
+    let close = Rect::new(panel.x + panel.w - 40. - 56., panel.y + 36., 56., 56.);
+    let focus = state.focus_level(&Target::CloseDialog);
+    out.pill_progress(close, focus, false);
+    out.icon(
+        assets,
+        "close",
+        close.inset(18.),
+        blend(c(0xffffff, 0.92), accent_ink(state), focus),
+    );
+    out.control(Target::CloseDialog, close, false);
+    let Some(apps) = apps.filter(|a| !a.is_empty()) else {
+        return;
+    };
+    let label_style = text(24., 500, 0.);
+    let detail_style = text(22., 500, 0.);
+    let mut row = |index: usize, target: Target, icon: &str, label: &str, detail: String| {
+        let rect = Rect::new(
+            left,
+            panel.y + 156. + index as f32 * (row_h + row_gap),
+            panel.w - 80.,
+            row_h,
+        );
+        let focus = state.focus_level(&target);
+        out.pill_progress(rect, focus, false);
+        let ink = blend(c(0xffffff, 0.92), accent_ink(state), focus);
+        out.icon(
+            assets,
+            icon,
+            Rect::new(rect.x + 28., rect.y + (row_h - 26.) / 2., 26., 26.),
+            ink,
+        );
+        let detail_w = if detail.is_empty() {
+            0.
+        } else {
+            assets.width(&detail, detail_style) + 28.
+        };
+        out.text(
+            label,
+            line_box(
+                Rect::new(rect.x + 72., rect.y, rect.w - 100. - detail_w, row_h),
+                label_style,
+            ),
+            label_style,
+            ink,
+            false,
+        );
+        if !detail.is_empty() {
+            out.text(
+                &detail,
+                line_box(
+                    Rect::new(rect.x + rect.w - 28. - detail_w, rect.y, detail_w, row_h),
+                    detail_style,
+                ),
+                detail_style.right(),
+                blend(c(0xffffff, 0.64), accent_ink(state), focus),
+                false,
+            );
+        }
+        out.control(target, rect, false);
+    };
+    for (i, app) in apps.iter().take(shown).enumerate() {
+        let mut detail = app.mb.map(|mb| format!("{mb} MB")).unwrap_or_default();
+        if app.foreground {
+            detail = if detail.is_empty() {
+                "Last used".into()
+            } else {
+                format!("Last used · {detail}")
+            };
+        }
+        row(i, Target::RunningApp(i), "close", &app.title, detail);
+    }
+    row(
+        shown,
+        Target::RunningAll,
+        "refresh",
+        if apps.len() > shown {
+            "Close all apps"
+        } else {
+            "Close all"
+        },
+        format!("{} apps", apps.len()),
+    );
 }
 
 fn keyboard(out: &mut Scene, state: &State, assets: &Assets) {

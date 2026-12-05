@@ -11,6 +11,10 @@ First Splendid release, built on Luma 2.2.160 (whose history is in its own repos
   preview can each be switched off. Moonlight and games left the launcher.
 - TV status widget: CPU, memory, temperature, OLED panel hours, uptime and storage wear.
 - TV controls from GlassHouse: picture, sound, power, OLED care, LG ads and firmware updates.
+- Home and apps from GlassHouse: Back on Home lists the apps in memory to close them; apps can
+  be removed from their menu; inputs take their HDMI-CEC device names; the remote's battery after
+  the date; pixel shift on Home; a playing video wallpaper hands over to LG's screen saver at its
+  time; an optional idle power-off.
 - Remote debugging server in Docker with a web page for every TV.
 - Settings › System › Playback; Skip Intro and Skip Credits the Litefin way; MDBList ratings on
   title pages.

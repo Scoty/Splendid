@@ -5,6 +5,7 @@ mod branding;
 mod continue_watching;
 mod diagnostics;
 mod font;
+mod home_care;
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 mod hw_wallpaper;
 mod i18n;
@@ -37,6 +38,7 @@ mod smart_panels;
 mod stacks;
 mod state;
 mod storage;
+mod tv_apps;
 mod tv_controls;
 mod typography;
 mod ui_sound;
@@ -264,6 +266,9 @@ fn effects(
             }
             Effect::Root(change) => platform.send(Request::Root(change)),
             Effect::Tv(change) => platform.send(Request::Tv(change)),
+            Effect::Running(close) => platform.send(Request::Running(close)),
+            Effect::Uninstall(id) => platform.send(Request::Uninstall(id)),
+            Effect::IdleOff => platform.send(Request::IdleOff),
             Effect::Addon(addon, on) => {
                 state.preferences.addons.insert(addon.id().into(), on);
                 match addon {
@@ -878,7 +883,11 @@ fn compose(
     state.rendered_subpage = state.subpage.clone();
     let overlay_open = matches!(
         state.overlay,
-        Some(state::Overlay::Keyboard | state::Overlay::Options { .. })
+        Some(
+            state::Overlay::Keyboard
+                | state::Overlay::Options { .. }
+                | state::Overlay::Running { .. }
+        )
     );
     if !overlay_open && !state.last_overlay.is_empty() {
         state.previous_overlay_layer =
@@ -887,6 +896,10 @@ fn compose(
     let mut scene = view::scene_with_pill(state, assets, pill, width, now);
     if !state.pointer && state.overlay.is_none() && state.reveal_focus(&scene.controls) {
         scene = view::scene_with_pill(state, assets, pill, width, now);
+    }
+    let (dx, dy) = state.pixel_offset(now.unix_timestamp());
+    if dx != 0. || dy != 0. {
+        home_care::shift_scene(&mut scene, dx, dy);
     }
     state.last_body = scene.draw[scene.body_range.clone()].to_vec();
     state.last_panel = scene.draw[scene.settings_panel_range.clone()].to_vec();
@@ -2454,6 +2467,10 @@ fn run() -> Result<(), String> {
     let mut signals_at = Instant::now();
     let mut retry_at = Instant::now();
     let mut signals_pending = false;
+    // The remote's battery and the TV's screen-saver time: at start, then every 10 minutes.
+    let mut glance_at: Option<Instant> = None;
+    let mut removed_refresh: Option<Instant> = None;
+    let mut shift_slot = None;
     // Players: read on Settings › System › Add-ons and every second while one installs.
     let mut packages_at = Instant::now();
     let mut packages_pending = true;
@@ -2614,7 +2631,9 @@ fn run() -> Result<(), String> {
                 && presented > 0
                 && Instant::now() >= video_init_after
                 && state.effective_background() == "video"
-                && state.playback.is_none();
+                && state.playback.is_none()
+                // Handed over to the TV's screen saver until the next key.
+                && !state.rested;
             let requested = enabled.then_some(state.preferences.video_index);
             if !enabled {
                 state.video_frame_ready = false;
@@ -2835,6 +2854,36 @@ fn run() -> Result<(), String> {
                     }
                     state.dirty = true;
                 }
+                Response::Running(result, error) => state.accept_running(result, error),
+                Response::Uninstalled(id, result) => {
+                    let title = state
+                        .inventory
+                        .apps
+                        .iter()
+                        .find(|a| a.id == id)
+                        .map_or(id.clone(), |a| a.title.clone());
+                    match result {
+                        Ok(()) => {
+                            state.notify(format!("{title} was removed"));
+                            // The TV removes it in the background: read the apps once it has.
+                            removed_refresh = Some(Instant::now() + Duration::from_secs(3));
+                        }
+                        Err(error) => {
+                            eprintln!("Splendid: removing {id} refused: {error}");
+                            state.notify(format!("The TV would not remove {title}: {error}"));
+                        }
+                    }
+                }
+                Response::Glance {
+                    battery,
+                    saver_minutes,
+                } => {
+                    if state.remote != battery || state.saver_minutes != saver_minutes {
+                        state.remote = battery;
+                        state.saver_minutes = saver_minutes;
+                        state.dirty = true;
+                    }
+                }
                 Response::PlayerMissing(id) => {
                     state.launching = false;
                     if state.packages.get(id).is_some() {
@@ -2907,6 +2956,32 @@ fn run() -> Result<(), String> {
             packages_at = Instant::now();
             packages_pending = true;
             platform.send(Request::Packages);
+        }
+        if visible && glance_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(600)) {
+            glance_at = Some(Instant::now());
+            platform.send(Request::Glance);
+        }
+        if removed_refresh.is_some_and(|t| Instant::now() >= t) && !state.loading {
+            removed_refresh = None;
+            state.loading = true;
+            platform.send(Request::Refresh);
+        }
+        let care = state.idle_tick(visible);
+        if !care.is_empty() {
+            running &= effects(
+                care,
+                &mut state,
+                &platform,
+                &preferences_path,
+                &weather_service,
+                &home_service,
+            );
+        }
+        // Pixel shift: one redraw when Home moves to its next spot.
+        let slot = state.pixel_offset(now.unix_timestamp());
+        if shift_slot != Some(slot) {
+            shift_slot = Some(slot);
+            state.dirty = true;
         }
         // A failed app list retries by itself: there is no error card to press.
         if state.error.is_some() && !state.loading && retry_at.elapsed() >= Duration::from_secs(10)
@@ -3060,7 +3135,7 @@ fn run() -> Result<(), String> {
                 continue;
             }
             if external_input {
-                state.last_input = std::time::Instant::now();
+                state.input_seen();
             }
             // Clean wallpaper mode: the first key, click or wheel only brings
             // the interface back. Its release is swallowed with it, since the
@@ -3203,6 +3278,8 @@ fn run() -> Result<(), String> {
                     WindowEvent::Shown | WindowEvent::Restored | WindowEvent::FocusGained => {
                         let was_hidden = !visible;
                         visible = true;
+                        // Back in front (from an app or the TV's screen saver) counts as use.
+                        state.input_seen();
                         state.dirty = true;
                         if webos {
                             pending.push(Effect::Refresh);

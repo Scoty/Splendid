@@ -60,6 +60,21 @@ Picture mode, OLED light, energy saving, sound output, sleep timer, screen shift
 (OLED care), panel hours, Quick Start+, LG's ads and promotions, blocking firmware updates, screen
 off, the screen saver, restart and power off, under Settings › System › TV controls.
 
+**Home and apps** (also from GlassHouse)
+
+- Back on Home lists the apps webOS keeps in memory, with how much each uses; OK closes one, or
+  all of them.
+- An app's menu (hold OK) can remove it from the TV. Splendid, the Homebrew Channel and LG's
+  system apps are never offered.
+- Inputs are named by the HDMI-CEC devices on them (a PlayStation 5, the devices behind a
+  receiver), unless you rename them.
+- The Magic Remote's battery after the date on Home: when low (default), always or never.
+- Pixel shift: Home moves by 2 px every 2 minutes so nothing stays on the same OLED pixels.
+- At the TV's own screen-saver time a playing video wallpaper stops and LG's screen saver starts
+  (a playing video otherwise keeps it away). The next key brings Home and the video back.
+- Turn the TV off after 1, 2 or 4 hours without the remote on Splendid, with a notice a minute
+  before. It never turns off while another app or an input is in front.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net

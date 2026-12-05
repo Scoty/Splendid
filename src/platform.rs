@@ -58,6 +58,14 @@ pub enum Request {
     Packages,
     /// Install (in the background) or remove a player, as root.
     Package(PackageAction, String),
+    /// The apps in memory, after closing these first when given.
+    Running(Option<Vec<String>>),
+    /// Remove an app.
+    Uninstall(String),
+    /// The remote's battery and the TV's screen-saver time.
+    Glance,
+    /// Idle for the chosen hours: turn the TV off if Splendid or a screen saver is in front.
+    IdleOff,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +87,16 @@ pub enum Response {
     Package(PackageAction, String, Result<(), String>),
     /// A title needs this player and it is not installed.
     PlayerMissing(&'static str),
+    /// The apps in memory; the error of a refused close.
+    Running(
+        Result<Vec<crate::tv_apps::RunningApp>, String>,
+        Option<String>,
+    ),
+    Uninstalled(String, Result<(), String>),
+    Glance {
+        battery: Option<crate::tv_apps::Battery>,
+        saver_minutes: Option<u32>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -172,6 +190,59 @@ impl Platform {
                             Err("Desktop preview: players install on the TV".into())
                         };
                         Response::Package(action, id, result)
+                    }
+                    Request::Running(close) => {
+                        if webos {
+                            let error = close.as_ref().and_then(|ids| {
+                                crate::tv_apps::close(&TvLuna, ids, &|| {
+                                    thread::sleep(std::time::Duration::from_millis(200))
+                                })
+                                .err()
+                            });
+                            Response::Running(crate::tv_apps::running(&TvLuna, &|_| None), error)
+                        } else {
+                            let mut apps = crate::tv_apps::demo_running();
+                            if let Some(ids) = &close {
+                                apps.retain(|a| !ids.contains(&a.id));
+                            }
+                            Response::Running(Ok(apps), None)
+                        }
+                    }
+                    Request::Uninstall(id) => {
+                        let result = if webos {
+                            crate::tv_apps::uninstall(&TvLuna, &id)
+                        } else {
+                            Err("Desktop preview: apps are removed on the TV".into())
+                        };
+                        Response::Uninstalled(id, result)
+                    }
+                    Request::Glance => {
+                        if webos {
+                            Response::Glance {
+                                battery: crate::tv_apps::battery(&TvLuna),
+                                saver_minutes: crate::tv_apps::screen_saver_minutes(&TvLuna),
+                            }
+                        } else {
+                            Response::Glance {
+                                battery: std::env::var("SPLENDID_REMOTE_BATTERY")
+                                    .ok()
+                                    .and_then(|v| v.parse().ok())
+                                    .map(crate::tv_apps::Battery::Percent),
+                                saver_minutes: None,
+                            }
+                        }
+                    }
+                    Request::IdleOff => {
+                        if webos {
+                            match crate::tv_apps::idle_off(&TvLuna) {
+                                Ok(true) => eprintln!("Splendid: idle time reached, TV off"),
+                                Ok(false) => {
+                                    eprintln!("Splendid: idle time reached, another app in front")
+                                }
+                                Err(e) => eprintln!("Splendid: idle power-off refused: {e}"),
+                            }
+                        }
+                        continue;
                     }
                     Request::Launch(id) => Response::Launched(if webos {
                         if crate::scroll_preview::is_placeholder(&id) {
@@ -761,6 +832,43 @@ pub fn normalize_apps(raw: &Value) -> Result<Vec<App>, String> {
     Ok(apps)
 }
 
+/// The names HDMI-CEC devices on a port give themselves (eim's `subList`, GlassHouse): one
+/// device by its name; behind a receiver, the devices behind it rather than the receiver.
+pub fn cec_name(entry: &Value) -> Option<String> {
+    let mut devices: Vec<(u64, String)> = vec![];
+    for sub in entry.get("subList")?.as_array()?.iter().take(16) {
+        if sub.get("id").and_then(Value::as_str) != Some("SIMPLINK") {
+            continue;
+        }
+        let Some(name) = sub.get("osdName").and_then(Value::as_str) else {
+            continue;
+        };
+        let name = title(
+            Some(&name.split_whitespace().collect::<Vec<_>>().join(" ")),
+            "",
+        );
+        if name.is_empty() || devices.iter().any(|(_, n)| *n == name) {
+            continue;
+        }
+        let depth = sub.get("depth").and_then(Value::as_u64).unwrap_or(1);
+        devices.push((depth, name));
+    }
+    let behind: Vec<&str> = devices
+        .iter()
+        .filter(|(d, _)| *d > 1)
+        .map(|(_, n)| n.as_str())
+        .collect();
+    let names: Vec<&str> = if behind.is_empty() {
+        devices.iter().map(|(_, n)| n.as_str()).collect()
+    } else {
+        behind
+    };
+    (!names.is_empty()).then(|| {
+        let joined = names.join(", ");
+        crate::model::clean_input_name(&joined)
+    })
+}
+
 pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {
     let entries = raw
         .as_array()
@@ -800,9 +908,11 @@ pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {
             continue;
         }
         let port = format!("HDMI {number}");
+        let label = title(entry.get("label").and_then(Value::as_str), &port);
         inputs.push(Input {
             id: id.into(),
-            title: title(entry.get("label").and_then(Value::as_str), &port),
+            // What answers over HDMI-CEC (SIMPLINK) names the input better than LG's label.
+            title: cec_name(entry).unwrap_or(label),
             port,
             // Some firmware reports `connected: true` for every existing port;
             // `hdmiPlugIn` is the actual cable state where it is provided.
