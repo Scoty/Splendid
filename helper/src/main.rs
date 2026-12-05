@@ -26,7 +26,13 @@ Recovery (root):
   restart                Restart the launcher
   rollback               Restore the last-known-good build
   uninstall [--purge]    Remove every trace of Splendid outside its package (--purge: also the
-                         package itself)
+                         package itself and the players it installed)
+
+Companion apps (root):
+  package list           Splendid Player and the web player: this build's versions, installed ones
+  package install ID     Download ID from Splendid's GitHub release, verify it and install it
+  package remove ID      Uninstall ID
+  package sync           Update installed players to this build's versions
 
 Remote debugging (root):
   remote set URL TOKEN|- KEY  Connect this TV to a Splendid server (- reads the token from stdin)
@@ -189,6 +195,10 @@ fn uninstall(system: &impl System, package: bool) -> Result<Value> {
     if let Some(pid) = safety::supervisor_pid(system) {
         let _ = system.signal(pid, false);
     }
+    if package {
+        // The companion apps Splendid installed go with it (purge forgets which ones they were).
+        splendid_helper::packages::remove_installed(system);
+    }
     safety::purge(system)?;
     let _ = Home::new(system).launch(HOME);
     if package {
@@ -239,6 +249,19 @@ fn run() -> Result<Option<Value>> {
                     supervise::run(&system, boot, takeover).map(|_| None)
                 }
                 "agent" => agent::run(&system).map(|_| None),
+                "package" => {
+                    use splendid_helper::packages;
+                    let id = || arg(2).ok_or("Missing app id");
+                    match arg(1) {
+                        Some("list") => packages::list(&system).map(Some),
+                        Some("install") => {
+                            packages::install(&system, id()?, &mut packages::download).map(Some)
+                        }
+                        Some("remove") => packages::remove(&system, id()?).map(Some),
+                        Some("sync") => packages::sync(&system, &mut packages::download).map(Some),
+                        _ => Err("Usage: package list | install ID | remove ID | sync".into()),
+                    }
+                }
                 "youtube" => splendid_helper::youtube::run(&system).map(|_| None),
                 "remote" => match arg(1) {
                     Some("set") => {

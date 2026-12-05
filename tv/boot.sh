@@ -51,8 +51,23 @@ luna luna://com.webos.applicationManager/releaseBlockSystemApp '{"id":"com.webos
 # The package was removed while the TV was off: remove every trace and stop.
 if ! app_dir >/dev/null; then
   echo "Splendid is no longer installed: removing its traces"
+  players=$(cat "$S/packages-installed" 2>/dev/null)
   rm -f "$HOOK"
   rm -rf "$S" "$R/media/developer/splendid" "$RUN"
+  # The players Splendid installed go too, once the app installer is up (detached: never block boot).
+  if [ -n "$players" ]; then
+    (
+      sleep "${SPLENDID_REMOVE_DELAY:-90}"
+      for id in $players; do
+        case "$id" in
+          uk.scoty.splendid.player | uk.scoty.splendid.webplayer)
+            echo "removing $id"
+            luna luna://com.webos.appInstallService/dev/remove "{\"id\":\"$id\"}" >/dev/null
+            ;;
+        esac
+      done
+    ) &
+  fi
   exit 0
 fi
 

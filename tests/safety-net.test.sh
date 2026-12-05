@@ -95,9 +95,14 @@ teardown
 setup
 touch "$T/var/lib/splendid/enabled"
 mkdir -p "$T/media/developer/splendid/lkg"
+printf 'uk.scoty.splendid.player\ncom.example.not.ours\n' >"$T/var/lib/splendid/packages-installed"
 rm -rf "$T/$APP"
-sh "$T/var/lib/webosbrew/init.d/../../splendid/bin/boot.sh" 2>/dev/null || sh "$HERE/tv/boot.sh"
+SPLENDID_REMOVE_DELAY=0 sh "$T/var/lib/webosbrew/init.d/../../splendid/bin/boot.sh" 2>/dev/null || SPLENDID_REMOVE_DELAY=0 sh "$HERE/tv/boot.sh"
+i=0
+while ! grep -q dev/remove "$T/luna.log" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 check "hook removed" '[ ! -e "$T/var/lib/webosbrew/init.d/50-splendid" ] && [ ! -L "$T/var/lib/webosbrew/init.d/50-splendid" ]'
+check "the player Splendid installed is removed" 'grep -q "dev/remove {\"id\":\"uk.scoty.splendid.player\"}" "$T/luna.log"'
+check "nothing else is removed" '[ "$(grep -c dev/remove "$T/luna.log")" = 1 ]'
 check "state removed" '[ ! -d "$T/var/lib/splendid" ]'
 check "snapshot removed" '[ ! -d "$T/media/developer/splendid" ]'
 check "nothing started" '[ ! -f "$T/helper.args" ]'

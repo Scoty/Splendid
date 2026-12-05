@@ -251,7 +251,7 @@ fn install(
     result
 }
 
-fn install_ipk(system: &impl System, file: &str) -> Result<Value> {
+pub(crate) fn install_ipk(system: &impl System, file: &str) -> Result<Value> {
     let payload = json!({"id": "com.ares.defaultName", "ipkUrl": file, "subscribe": true});
     let output = system.run(
         "/usr/bin/luna-send",

@@ -57,6 +57,8 @@ pub struct Supervisor<'a, S: System> {
     youtube_next: u64,
     /// When YouTube left the front (its listener stops a minute later).
     youtube_away: Option<u64>,
+    /// `splendid-helper package sync` after an update.
+    packages: Option<Child>,
 }
 
 impl<'a, S: System> Supervisor<'a, S> {
@@ -86,6 +88,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             youtube: None,
             youtube_next: 0,
             youtube_away: None,
+            packages: None,
         }
     }
 
@@ -368,6 +371,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                     safety::log(system, &format!("recovery tools not updated: {e}"));
                 }
                 safety::log(system, &format!("confirmed {version} as last-known-good"));
+                self.sync_packages();
             }
             Err(e) => safety::log(system, &format!("snapshot of {version} failed: {e}")),
         }
@@ -532,6 +536,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         safety::log(system, "package removed: purging Splendid's traces");
         self.stop_agent();
+        crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),
             Err(e) => eprintln!("splendid purge: {e}"),
@@ -541,6 +546,11 @@ impl<'a, S: System> Supervisor<'a, S> {
 
     fn publish(&mut self) {
         let system = self.system;
+        if let Some(child) = &mut self.packages
+            && let Ok(Some(_)) = child.try_wait()
+        {
+            self.packages = None;
+        }
         let _ = system::write_json(system, safety::STATUS, &safety::status(system));
         let telemetry = self.sampler.sample(system);
         let _ = system::write_json(system, safety::TELEMETRY, &telemetry);
@@ -621,6 +631,33 @@ impl<'a, S: System> Supervisor<'a, S> {
                 self.stop_youtube();
             }
         }
+    }
+
+    /// A healthy update: bring the installed players to this build's versions, in the background.
+    fn sync_packages(&mut self) {
+        if let Some(child) = &mut self.packages {
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            self.packages = None;
+        }
+        let outdated = crate::packages::outdated(self.system, &self.app_dir);
+        if outdated.is_empty() || !crate::ON_TV {
+            return;
+        }
+        let names: Vec<_> = outdated.iter().map(|p| p.title.as_str()).collect();
+        safety::log(
+            self.system,
+            &format!("updating {} to this build", names.join(" and ")),
+        );
+        let program = format!("{}/{HELPER}", safety::BIN);
+        self.packages = Command::new(&program)
+            .args(["package", "sync"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok();
     }
 
     fn stop_youtube(&mut self) {

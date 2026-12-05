@@ -925,3 +925,186 @@ fn the_youtube_lounge_stream_is_read_chunk_by_chunk() {
     recorder.event(&mut session, &bad, 1_800_000_001);
     assert_eq!(recorder.videos.videos.len(), 1);
 }
+
+// ---------------------------------------------------------------- companion apps
+
+const PLAYER_DIR: &str = "/media/developer/apps/usr/palm/applications/uk.scoty.splendid.player";
+
+fn ipk(body: &[u8]) -> Vec<u8> {
+    [b"!<arch>\n".as_slice(), body].concat()
+}
+
+/// Puts a catalog with Splendid Player (these exact bytes) in the launcher's package.
+fn player_catalog(f: &Fixture, bytes: &[u8]) -> crate::packages::Package {
+    use sha2::Digest;
+    let package = crate::packages::Package {
+        id: crate::packages::PLAYER.into(),
+        title: "Splendid Player".into(),
+        version: "0.12.0".into(),
+        url: "https://github.com/Scoty/Splendid/releases/download/player-v0.12.0/uk.scoty.splendid.player_0.12.0_arm.ipk".into(),
+        sha256: format!("{:x}", sha2::Sha256::digest(bytes)),
+        size: bytes.len() as u64,
+    };
+    f.put_json(
+        &format!("{DIR}/packages.json"),
+        json!({"packages": [package]}),
+    );
+    package
+}
+
+#[test]
+fn catalog_accepts_only_files_from_this_repositorys_releases() {
+    use crate::packages::{Package, validate};
+    let good = Package {
+        id: crate::packages::WEB_PLAYER.into(),
+        title: "Web player".into(),
+        version: "0.1.0".into(),
+        url: "https://github.com/Scoty/Splendid/releases/download/v0.1.0/uk.scoty.splendid.webplayer_0.1.0_all.ipk".into(),
+        sha256: "a".repeat(64),
+        size: 1000,
+    };
+    assert!(validate(&good).is_ok());
+    let bad = |change: &dyn Fn(&mut Package)| {
+        let mut p = good.clone();
+        change(&mut p);
+        validate(&p).is_err()
+    };
+    for url in [
+        "https://github.com/Other/Splendid/releases/download/v0.1.0/x.ipk",
+        "http://github.com/Scoty/Splendid/releases/download/v0.1.0/x.ipk",
+        "https://github.com/Scoty/Splendid/releases/download/v0.1.0/../x.ipk",
+        "https://github.com/Scoty/Splendid/releases/download/v0.1.0/sub/x.ipk",
+        "https://github.com/Scoty/Splendid/releases/download/v0.1.0/x.sh",
+        "https://github.com/Scoty/Splendid/releases/download/x.ipk",
+    ] {
+        assert!(bad(&|p| p.url = url.into()), "{url} must be refused");
+    }
+    assert!(bad(&|p| p.id = "com.example.other".into()));
+    assert!(bad(&|p| p.sha256 = "zz".into()));
+    assert!(bad(&|p| p.size = 0));
+    assert!(bad(&|p| p.version = "1.0; rm".into()));
+}
+
+#[test]
+fn a_player_is_downloaded_verified_installed_and_recorded() {
+    let f = Fixture::new();
+    let bytes = ipk(b"splendid player");
+    player_catalog(&f, &bytes);
+    f.reply(
+        "install",
+        Ok(json!({"returnValue": true, "details": {"state": "installed"}})),
+    );
+    let mut seen = vec![];
+    let reply = crate::packages::install(&f, crate::packages::PLAYER, &mut |p, progress| {
+        seen.push(p.url.clone());
+        progress(bytes.len() as u64);
+        Ok(bytes.clone())
+    })
+    .unwrap();
+    assert_eq!(reply["version"], "0.12.0");
+    assert_eq!(seen.len(), 1);
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| c.contains("appInstallService/dev/install"))
+    );
+    // The downloaded file is gone, the app is recorded, Settings sees it installed.
+    assert!(
+        !f.p("/media/developer/temp").read_dir().unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".ipk"))
+    );
+    assert_eq!(
+        system::text(&f, crate::packages::INSTALLED).unwrap().trim(),
+        crate::packages::PLAYER
+    );
+    let board = crate::packages::board(&f);
+    assert_eq!(board[crate::packages::PLAYER].state, "installed");
+}
+
+#[test]
+fn a_download_that_does_not_match_the_catalog_is_never_installed() {
+    let f = Fixture::new();
+    let bytes = ipk(b"splendid player");
+    player_catalog(&f, &bytes);
+    let mut tampered = bytes.clone();
+    *tampered.last_mut().unwrap() ^= 1;
+    let error =
+        crate::packages::install(
+            &f,
+            crate::packages::PLAYER,
+            &mut |_, _| Ok(tampered.clone()),
+        )
+        .unwrap_err();
+    assert!(error.contains("Checksum"), "{error}");
+    let short = crate::packages::install(&f, crate::packages::PLAYER, &mut |_, _| {
+        Ok(bytes[..4].to_vec())
+    })
+    .unwrap_err();
+    assert!(short.contains("bytes"), "{short}");
+    assert!(!f.calls().iter().any(|c| c.contains("dev/install")));
+    assert!(!system::exists(&f, crate::packages::INSTALLED));
+    let board = crate::packages::board(&f);
+    assert_eq!(board[crate::packages::PLAYER].state, "error");
+    // Only the two companion apps, and only from the catalog.
+    assert!(
+        crate::packages::install(&f, crate::packages::WEB_PLAYER, &mut |_, _| Ok(vec![]))
+            .unwrap_err()
+            .contains("not part of this Splendid build")
+    );
+}
+
+#[test]
+fn one_install_at_a_time() {
+    let f = Fixture::new();
+    let bytes = ipk(b"splendid player");
+    player_catalog(&f, &bytes);
+    let other = f.spawn("/usr/bin/sh", &["splendid-helper", "package", "install"]);
+    system::mkdir(&f, crate::RUN).unwrap();
+    system::write_json(
+        &f,
+        crate::packages::PROGRESS,
+        &json!({crate::packages::WEB_PLAYER: {"state": "downloading", "pid": other, "at": 1}}),
+    )
+    .unwrap();
+    let error =
+        crate::packages::install(&f, crate::packages::PLAYER, &mut |_, _| Ok(bytes.clone()))
+            .unwrap_err();
+    assert!(error.contains("still being installed"), "{error}");
+}
+
+#[test]
+fn removing_splendid_removes_the_players_it_installed_and_updates_follow_the_build() {
+    let f = Fixture::new();
+    let bytes = ipk(b"splendid player");
+    player_catalog(&f, &bytes);
+    f.put_json(
+        &format!("{PLAYER_DIR}/appinfo.json"),
+        json!({"id": crate::packages::PLAYER, "version": "0.11.0"}),
+    );
+    // An older player than this build's: the supervisor's sync will update it.
+    let outdated = crate::packages::outdated(&f, DIR);
+    assert_eq!(outdated.len(), 1);
+    assert_eq!(outdated[0].version, "0.12.0");
+
+    system::mkdir(&f, crate::STATE).unwrap();
+    system::write(
+        &f,
+        crate::packages::INSTALLED,
+        b"uk.scoty.splendid.player\nnot.ours\n",
+        0o644,
+    )
+    .unwrap();
+    f.reply("remove", Ok(json!({"returnValue": true})));
+    crate::packages::remove_installed(&f);
+    let removes: Vec<_> = f
+        .calls()
+        .into_iter()
+        .filter(|c| c.contains("dev/remove"))
+        .collect();
+    assert_eq!(removes.len(), 1);
+    assert!(removes[0].contains(crate::packages::PLAYER));
+    assert!(!system::exists(&f, crate::packages::INSTALLED));
+}

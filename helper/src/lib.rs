@@ -7,12 +7,14 @@
 //! - [`supervise`]: the watchdog daemon started by the boot hook.
 //! - [`keys`]: Home-key escape hatches read straight from the remote's input device.
 //! - [`agent`]: the outbound connection to a Splendid server for remote debugging and control.
+//! - [`packages`]: Splendid Player and the web player, installed from Splendid's GitHub release.
 //!
 //! No SDL, GL, image decoding or browser engine is linked here: the thing that restores LG Home
 //! must not depend on the thing that might have broken it.
 pub mod agent;
 pub mod home;
 pub mod keys;
+pub mod packages;
 pub mod played;
 pub mod safety;
 pub mod supervise;
