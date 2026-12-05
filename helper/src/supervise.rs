@@ -378,7 +378,14 @@ impl<'a, S: System> Supervisor<'a, S> {
     fn handle_request(&mut self, request: &str) {
         let system = self.system;
         // Anyone on the TV can write the inbox: only the known words are acted on or logged.
-        const WORDS: [&str; 5] = ["lg-home", "stock", "resume", "restart", "rollback"];
+        const WORDS: [&str; 6] = [
+            "lg-home",
+            "stock",
+            "resume",
+            "restart",
+            "rollback",
+            "forget-played",
+        ];
         if !WORDS.contains(&request) {
             safety::log(system, "unknown request ignored");
             return;
@@ -412,6 +419,14 @@ impl<'a, S: System> Supervisor<'a, S> {
                     std::thread::sleep(Duration::from_millis(500));
                     let _ = self.home().launch(HOME);
                 }
+            }
+            // Continue watching: forget the apps in front and the YouTube videos recorded.
+            "forget-played" => {
+                self.played = crate::played::Tracker::default();
+                let _ = system::remove(system, crate::played::PLAYED);
+                let _ = system::remove(system, crate::youtube::VIDEOS);
+                self.stop_youtube();
+                safety::log(system, "continue watching history forgotten");
             }
             "rollback" => {
                 for pid in self.launcher_pids() {

@@ -122,6 +122,9 @@ pub enum Target {
     /// Settings › System › TV controls row (index in `tv_controls::Row::ALL`).
     TvRow(usize),
     PlaybackRow(usize),
+    WatchingRow(usize),
+    YouTubeNewCode,
+    YouTubeCancel,
     StackPick(usize),
     /// Jellyfin sign-in rows: servers found, then "Enter address with your phone".
     JellyfinServer(usize),
@@ -258,6 +261,10 @@ pub enum SettingsLevel {
     Tv,
     /// Settings › System › Playback (player, skip segments, ratings).
     Playback,
+    /// Settings › System › Continue watching.
+    Watching,
+    /// Continue watching › YouTube account: the sign-in code.
+    YouTubeLink,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -321,6 +328,8 @@ pub enum TextField {
     HomeAddress,
     /// Library page search.
     Library,
+    /// YouTube's "Link with TV code" (Continue watching).
+    YouTubeCode,
 }
 
 #[derive(Clone, Copy)]
@@ -341,6 +350,12 @@ pub enum Effect {
     Launch(String),
     /// Open an app at a title (deep link): app id and its launch parameters.
     LaunchWith(String, serde_json::Value),
+    /// Continue watching: start or stop a YouTube sign-in, hand the helper a TV code, and
+    /// forget what was recorded.
+    YouTubeLink,
+    YouTubeCancel,
+    YouTubeTvCode(String),
+    ForgetPlayed,
     Quit,
     Weather(weather::Command),
     HomeAssistant(crate::smart_home::Command),
@@ -439,6 +454,13 @@ pub struct State {
     pub continue_items: Vec<crate::stacks::StackItem>,
     pub continue_meta: std::collections::HashMap<i64, crate::continue_watching::Meta>,
     pub continue_sources: crate::continue_watching::Sources,
+    /// YouTube sign-in page: code to enter, where, QR, status line.
+    pub youtube_code: Option<String>,
+    pub youtube_url: String,
+    pub youtube_qr: Vec<Vec<bool>>,
+    pub youtube_status: Option<String>,
+    pub youtube_error: bool,
+    pub youtube_tv_code: String,
     /// Device code shown on the link page: (user code, site).
     /// Bookmark folders and collections of the linked account: (id, label).
     /// Last link or fetch problem, shown on the link page.
@@ -654,6 +676,12 @@ impl State {
             continue_items: vec![],
             continue_meta: Default::default(),
             continue_sources: Default::default(),
+            youtube_code: None,
+            youtube_url: String::new(),
+            youtube_qr: vec![],
+            youtube_status: None,
+            youtube_error: false,
+            youtube_tv_code: String::new(),
             jellyfin_servers: vec![],
             jellyfin_selected: None,
             jellyfin_code: None,
@@ -1763,6 +1791,8 @@ impl State {
                 SettingsLevel::HomeTakeover => Target::HomeRow(0),
                 SettingsLevel::Tv => Target::TvRow(0),
                 SettingsLevel::Playback => Target::PlaybackRow(0),
+                SettingsLevel::Watching => Target::WatchingRow(0),
+                SettingsLevel::YouTubeLink => Target::YouTubeCancel,
                 SettingsLevel::JellyfinLink => Target::JellyfinServer(0),
                 SettingsLevel::PlexLink => Target::PlexCancel,
                 SettingsLevel::StackConfig(_) => Target::StackOpt(0),
@@ -1896,6 +1926,7 @@ impl State {
                                 | SettingsLevel::HomeTakeover
                                 | SettingsLevel::Tv
                                 | SettingsLevel::Playback
+                                | SettingsLevel::Watching
                         )
                         || self.section == STACKS_SECTION
                         || self.section == SMARTHOME_SECTION)
@@ -1928,6 +1959,7 @@ impl State {
                                 | SettingsLevel::HomeTakeover
                                 | SettingsLevel::Tv
                                 | SettingsLevel::Playback
+                                | SettingsLevel::Watching
                         )
                         || self.section == STACKS_SECTION
                         || self.section == SMARTHOME_SECTION)
@@ -2618,6 +2650,7 @@ impl State {
                     Target::HomeRow(i) => Some((i, HOME_ROWS)),
                     Target::TvRow(i) => Some((i, crate::tv_controls::Row::ALL.len())),
                     Target::PlaybackRow(i) => Some((i, crate::playback::Row::ALL.len())),
+                    Target::WatchingRow(i) => Some((i, crate::continue_watching::SETTINGS_ROWS)),
                     Target::StackOpt(i) => Some((
                         i,
                         if let SettingsLevel::StackConfig(n) = self.settings_level {
@@ -2649,6 +2682,7 @@ impl State {
                         Target::HomeRow(_) => Target::HomeRow(n),
                         Target::TvRow(_) => Target::TvRow(n),
                         Target::PlaybackRow(_) => Target::PlaybackRow(n),
+                        Target::WatchingRow(_) => Target::WatchingRow(n),
                         Target::StackOpt(_) => Target::StackOpt(n),
                         _ => Target::StackPick(n),
                     };
@@ -3201,6 +3235,13 @@ impl State {
 
     pub fn text(&mut self, text: &str) {
         if self.text_input_active() {
+            if self.keyboard_field == TextField::YouTubeCode {
+                let room = 16usize.saturating_sub(self.youtube_tv_code.len());
+                self.youtube_tv_code
+                    .extend(text.chars().filter(char::is_ascii_digit).take(room));
+                self.dirty = true;
+                return;
+            }
             if self.keyboard_field == TextField::HomeAddress {
                 self.ha_address_draft
                     .extend(text.chars().filter(|c| !c.is_control()).take(200));
@@ -3261,7 +3302,9 @@ impl State {
 
     pub fn delete(&mut self) {
         if self.text_input_active() {
-            if self.keyboard_field == TextField::HomeAddress {
+            if self.keyboard_field == TextField::YouTubeCode {
+                self.youtube_tv_code.pop();
+            } else if self.keyboard_field == TextField::HomeAddress {
                 self.ha_address_draft.pop();
             } else if self.keyboard_field == TextField::Library {
                 if let Some(library) = self.library.as_mut() {
@@ -3305,6 +3348,13 @@ impl State {
     fn commit_text_input(&mut self) -> Vec<Effect> {
         if self.keyboard_field == TextField::Library {
             self.library_commit_search();
+            return vec![];
+        }
+        if self.keyboard_field == TextField::YouTubeCode {
+            let code = std::mem::take(&mut self.youtube_tv_code);
+            if (8..=16).contains(&code.len()) {
+                return vec![Effect::YouTubeTvCode(code)];
+            }
             return vec![];
         }
         if self.keyboard_field == TextField::HomeAddress {
@@ -3382,6 +3432,7 @@ impl State {
     pub fn editing_text(&self) -> &str {
         match self.keyboard_field {
             TextField::HomeAddress => &self.ha_address_draft,
+            TextField::YouTubeCode => &self.youtube_tv_code,
             TextField::Location => &self.weather.query,
             TextField::Name => &self.greeting_name_draft,
             TextField::InputName => &self.input_name,
@@ -3413,6 +3464,7 @@ impl State {
             self.overlay = Some(Overlay::SystemKeyboard);
             self.focus = match field {
                 TextField::HomeAddress => Target::SmartAddress,
+                TextField::YouTubeCode => Target::WatchingRow(1),
                 TextField::Location => Target::WeatherQuery,
                 TextField::Name => Target::GreetingName,
                 TextField::InputName => Target::InputRename,
@@ -3443,6 +3495,7 @@ impl State {
     fn keyboard_return(&self) -> Target {
         match self.keyboard_field {
             TextField::HomeAddress => Target::SmartAddress,
+            TextField::YouTubeCode => Target::WatchingRow(1),
             TextField::Location => Target::WeatherSearch,
             TextField::Name => Target::GreetingName,
             TextField::InputName => Target::InputRename,
@@ -3614,6 +3667,55 @@ impl State {
                 return vec![Effect::Addon(addon, on)];
             }
             Target::HomeRow(index) => return self.home_row_activate(index),
+            Target::WatchingRow(index) => {
+                let on = self.addon_on(crate::addons::Addon::ContinueWatching);
+                match index {
+                    0 => return vec![Effect::Addon(crate::addons::Addon::ContinueWatching, !on)],
+                    1 => {
+                        self.open_keyboard(TextField::YouTubeCode);
+                        return vec![];
+                    }
+                    2 if self.preferences.youtube.linked() => {
+                        if !self.confirmed(
+                            &Target::WatchingRow(2),
+                            "Press OK again to sign out of YouTube",
+                        ) {
+                            return vec![];
+                        }
+                        self.preferences.youtube = Default::default();
+                        self.continue_sources.youtube_account.clear();
+                        crate::continue_watching::rebuild(self);
+                        self.notify("Signed out of YouTube".to_owned());
+                        return vec![Effect::Save];
+                    }
+                    2 => {
+                        self.youtube_code = None;
+                        self.youtube_qr.clear();
+                        self.youtube_error = false;
+                        self.youtube_status = Some("Getting a code from YouTube…".into());
+                        self.settings_push(SettingsLevel::YouTubeLink, Target::YouTubeCancel);
+                        return vec![Effect::YouTubeLink];
+                    }
+                    3 => {
+                        if !self.confirmed(
+                            &Target::WatchingRow(3),
+                            "Press OK again to forget what was watched",
+                        ) {
+                            return vec![];
+                        }
+                        return vec![Effect::ForgetPlayed];
+                    }
+                    _ => return vec![],
+                }
+            }
+            Target::YouTubeNewCode => {
+                self.youtube_code = None;
+                self.youtube_qr.clear();
+                self.youtube_error = false;
+                self.youtube_status = Some("Getting a code from YouTube…".into());
+                return vec![Effect::YouTubeCancel, Effect::YouTubeLink];
+            }
+            Target::YouTubeCancel => return self.back(),
             Target::PlaybackRow(index) => {
                 let Some(row) = crate::playback::Row::ALL.get(index).copied() else {
                     return vec![];
@@ -4395,6 +4497,10 @@ impl State {
                         self.settings_push(SettingsLevel::Addons, Target::AddonRow(0));
                         return vec![];
                     }
+                    15 => {
+                        self.settings_push(SettingsLevel::Watching, Target::WatchingRow(0));
+                        return vec![];
+                    }
                     12 => {
                         self.settings_push(SettingsLevel::HomeTakeover, Target::HomeRow(0));
                         return vec![];
@@ -4674,6 +4780,7 @@ impl State {
                 "Delete" => self.delete(),
                 "Clear" => match self.keyboard_field {
                     TextField::HomeAddress => self.ha_address_draft.clear(),
+                    TextField::YouTubeCode => self.youtube_tv_code.clear(),
                     TextField::Location => self.weather.edit(String::new()),
                     TextField::Name => self.greeting_name_draft.clear(),
                     TextField::InputName => self.input_name.clear(),
@@ -4801,6 +4908,16 @@ impl State {
                 SettingsLevel::Tv => self.settings_pop(SettingsLevel::Section, Target::Setting(13)),
                 SettingsLevel::Playback => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(14))
+                }
+                SettingsLevel::Watching => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(15))
+                }
+                SettingsLevel::YouTubeLink => {
+                    self.settings_pop(SettingsLevel::Watching, Target::WatchingRow(2));
+                    self.youtube_code = None;
+                    self.youtube_status = None;
+                    self.youtube_qr.clear();
+                    return vec![Effect::YouTubeCancel];
                 }
                 SettingsLevel::StackAdd => self.settings_pop(
                     SettingsLevel::Section,

@@ -842,9 +842,10 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, Playback, then the launcher actions.
+    // Add-ons, Splendid as Home, TV controls, Playback, Continue watching, then the launcher
+    // actions.
     assert_eq!(state.focus, Target::Setting(11));
-    for target in [12, 13, 14, 3] {
+    for target in [12, 13, 14, 15, 3] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(target));
     }

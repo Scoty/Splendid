@@ -50,6 +50,7 @@ mod weather_sky;
 mod webos_compat;
 mod widgets;
 mod widgets_state;
+mod youtube_account;
 
 #[cfg(test)]
 mod tests;
@@ -326,6 +327,32 @@ fn effects(
                         state.notify(format!("Desktop preview: would open {id} with {params}"));
                     }
                 }
+            }
+            Effect::YouTubeLink => youtube_account_service().send(youtube_account::Command::Link),
+            Effect::YouTubeCancel => {
+                youtube_account_service().send(youtube_account::Command::Cancel)
+            }
+            Effect::YouTubeTvCode(code) => {
+                // The root helper links the TV's YouTube app with it the next time it runs.
+                let inbox = safety_link::run_dir(platform.webos).map(|d| d.join("inbox"));
+                match inbox.filter(|d| d.is_dir()) {
+                    Some(inbox) if std::fs::write(inbox.join("youtube-code"), &code).is_ok() => {
+                        state.notify("Code saved. Open YouTube on the TV to link it".to_owned());
+                    }
+                    _ => state.notify("Linking the TV's YouTube app needs root".to_owned()),
+                }
+            }
+            Effect::ForgetPlayed => {
+                state.preferences.played.clear();
+                state.continue_sources.played.clear();
+                state.continue_sources.youtube_local.clear();
+                let _ = storage::save(preferences, &state.preferences);
+                safety_link::request(
+                    safety_link::run_dir(platform.webos).as_deref(),
+                    "forget-played",
+                );
+                continue_watching::rebuild(state);
+                state.notify("Forgot what was watched".to_owned());
             }
             Effect::Quit => return false,
             Effect::Weather(command) => weather.send(command),
@@ -885,12 +912,69 @@ fn jellyfin_form_start() {
 }
 
 /// Apply Jellyfin replies; stacks refresh with the media ones (30 min).
-/// YouTube titles and thumbnails as they arrive.
-fn continue_tick(state: &mut State) {
+/// YouTube titles and thumbnails, the sign-in and the account's history as they arrive.
+fn continue_tick(state: &mut State, preferences_path: &std::path::Path) {
     if !state.addon_on(addons::Addon::ContinueWatching) {
         return;
     }
     let mut changed = false;
+    if state.settings_level == state::SettingsLevel::YouTubeLink
+        || state.preferences.youtube.linked()
+    {
+        while let Ok(response) = youtube_account_service()
+            .receiver
+            .lock()
+            .unwrap()
+            .try_recv()
+        {
+            state.dirty = true;
+            match response {
+                youtube_account::Response::Code { code, url } => {
+                    state.youtube_qr = phone_link::qr_matrix(&format!("{url}?user_code={code}"));
+                    state.youtube_code = Some(code);
+                    state.youtube_url = url;
+                    state.youtube_status = Some("Waiting for you to allow it…".into());
+                    state.youtube_error = false;
+                }
+                youtube_account::Response::Linked(account) => {
+                    state.preferences.youtube = account;
+                    let _ = storage::save(preferences_path, &state.preferences);
+                    state.youtube_code = None;
+                    state.youtube_qr.clear();
+                    state.youtube_status = None;
+                    if state.settings_level == state::SettingsLevel::YouTubeLink {
+                        state.settings_pop(state::SettingsLevel::Watching, Target::WatchingRow(2));
+                    }
+                    state.notify("Signed in to YouTube".to_owned());
+                    youtube_account_service().send(youtube_account::Command::History(
+                        state.preferences.youtube.clone(),
+                    ));
+                }
+                youtube_account::Response::Failed(why) => {
+                    if state.settings_level == state::SettingsLevel::YouTubeLink {
+                        state.youtube_status = Some(why);
+                        state.youtube_error = true;
+                    } else {
+                        eprintln!("youtube: {why}");
+                    }
+                }
+                youtube_account::Response::History(videos, account) => {
+                    state.preferences.youtube.access_token = account.access_token;
+                    state.preferences.youtube.expires = account.expires;
+                    let known: Vec<(String, Option<continue_watching::VideoInfo>)> = videos
+                        .iter()
+                        .filter(|(v, _)| v.unfinished())
+                        .take(continue_watching::PER_APP * 2)
+                        .map(|(v, info)| (v.id.clone(), Some(info.clone())))
+                        .collect();
+                    state.continue_sources.youtube_account =
+                        videos.into_iter().map(|(v, _)| v).collect();
+                    youtube_info_service().send(known);
+                    changed = true;
+                }
+            }
+        }
+    }
     while let Ok((id, info)) = youtube_info_service().receiver.lock().unwrap().try_recv() {
         state.continue_sources.youtube_info.insert(id, info);
         changed = true;
@@ -1336,6 +1420,11 @@ fn web_player_params(state: &State, request: &player::OpenRequest) -> serde_json
     })
 }
 
+fn youtube_account_service() -> &'static youtube_account::Service {
+    static SERVICE: std::sync::OnceLock<youtube_account::Service> = std::sync::OnceLock::new();
+    SERVICE.get_or_init(youtube_account::Service::new)
+}
+
 fn youtube_info_service() -> &'static continue_watching::InfoService {
     static SERVICE: std::sync::OnceLock<continue_watching::InfoService> =
         std::sync::OnceLock::new();
@@ -1367,6 +1456,11 @@ fn continue_refresh(state: &mut State) {
     }
     if state.preferences.plex.linked() && state.addon_on(addons::Addon::Plex) {
         plex_service().send(plex::Command::Continue(state.preferences.plex.clone()));
+    }
+    if state.preferences.youtube.linked() {
+        youtube_account_service().send(youtube_account::Command::History(
+            state.preferences.youtube.clone(),
+        ));
     }
     youtube_info_service().send(continue_watching::missing_info(state));
     continue_watching::rebuild(state);
@@ -2694,7 +2788,7 @@ fn run() -> Result<(), String> {
         }
         jellyfin_tick(&mut state, &preferences_path, &platform);
         plex_tick(&mut state, &preferences_path, &platform);
-        continue_tick(&mut state);
+        continue_tick(&mut state, &preferences_path);
         // Poll a native worker rather than doing any media I/O in the render loop.
         while let Some(update) = player_backend::poll() {
             if let Some(session) = state.playback.as_mut() {
@@ -3523,7 +3617,7 @@ fn run() -> Result<(), String> {
         }
         jellyfin_tick(&mut state, &preferences_path, &platform);
         plex_tick(&mut state, &preferences_path, &platform);
-        continue_tick(&mut state);
+        continue_tick(&mut state, &preferences_path);
         library_tick(&mut state, &preferences_path);
         if state.music.tick() {
             state.music_changed();

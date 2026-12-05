@@ -1738,6 +1738,162 @@ fn playback_page(out: &mut Scene, state: &State, assets: &Assets) {
     described_list(out, state, assets, entries);
 }
 
+fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
+    panels(out, MAX_HEIGHT);
+    let start = out.draw.len();
+    let on = state.addon_on(crate::addons::Addon::ContinueWatching);
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::System,
+        "Continue watching",
+        "Unfinished titles from your apps, the app you used last first",
+        MAX_HEIGHT,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let tv_youtube = if state.root.is_none() {
+        "Needs root"
+    } else if state.continue_sources.youtube_local.is_empty() {
+        "Not seen yet"
+    } else {
+        "Following"
+    };
+    let account = if state.preferences.youtube.linked() {
+        "Signed in"
+    } else {
+        "Sign in"
+    };
+    let entries = vec![
+        Entry {
+            heading: None,
+            target: Target::WatchingRow(0),
+            content: CellContent {
+                name: "On Home",
+                value: Some(if on { "On" } else { "Off" }),
+                desc: Some("Off: the row goes and nothing is recorded"),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
+            heading: Some("YOUTUBE"),
+            target: Target::WatchingRow(1),
+            content: CellContent {
+                name: "This TV's YouTube app",
+                value: Some(tv_youtube),
+                desc: Some("Found while it plays. If not: OK, then YouTube's Link with TV code"),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
+            heading: None,
+            target: Target::WatchingRow(2),
+            content: CellContent {
+                name: "Your YouTube account",
+                value: Some(account),
+                desc: Some("Adds what you watched on other devices · unofficial, may stop working"),
+                chevron: !state.preferences.youtube.linked(),
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
+            heading: Some("HISTORY"),
+            target: Target::WatchingRow(3),
+            content: CellContent {
+                name: "Forget what was watched",
+                value: None,
+                desc: Some("Clears the apps used and the YouTube videos noted on this TV"),
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        },
+    ];
+    described_list(out, state, assets, entries);
+}
+
+fn youtube_link(out: &mut Scene, state: &State, assets: &Assets) {
+    panels(out, MAX_HEIGHT);
+    let start = out.draw.len();
+    sign_in_qr(
+        out,
+        assets,
+        &state.youtube_qr,
+        "Scan with your phone",
+        "Sign in with the Google account you use on YouTube",
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let url = state
+        .youtube_url
+        .trim_start_matches("https://")
+        .trim_start_matches("www.");
+    let heading = if url.is_empty() {
+        "Sign in to YouTube".to_owned()
+    } else {
+        format!("Go to {url}")
+    };
+    let block_y = TOP + 120.;
+    out.text(
+        &heading,
+        Rect::new(RIGHT + S32, block_y, WIDTH - 2. * S32, 64.),
+        TextStyle::new(44.)
+            .display(true)
+            .weight(600)
+            .tracking(-0.01),
+        WHITE,
+        true,
+    );
+    out.text(
+        "and enter this code",
+        Rect::new(RIGHT + S32, block_y + 64., WIDTH - 2. * S32, 40.),
+        text(27., 500, 0.),
+        c(0xffffff, 0.78),
+        true,
+    );
+    let code = state.youtube_code.as_deref().unwrap_or("");
+    let code_rect = Rect::new(RIGHT + S32, block_y + 128., WIDTH - 2. * S32, 136.);
+    out.shape(code_rect, 28., c(0xffffff, 0.085));
+    out.border(code_rect, 28., 1., c(0xffffff, 0.15));
+    out.text(
+        code,
+        Rect::new(code_rect.x, code_rect.y + 26., code_rect.w, 90.),
+        TextStyle::new(72.).display(true).weight(600).tabular(),
+        WHITE,
+        true,
+    );
+    let hint_y = code_rect.y + code_rect.h + S32;
+    out.text(
+        "Then allow YouTube on TV. Splendid reads only your watch history",
+        Rect::new(RIGHT + S32, hint_y, WIDTH - 2. * S32, 44.),
+        text(25., 500, 0.),
+        c(0xffffff, 0.78),
+        true,
+    );
+    if let Some(status) = state.youtube_status.as_deref() {
+        sign_in_status(
+            out,
+            state,
+            assets,
+            status,
+            state.youtube_error,
+            hint_y + 44. + S24,
+        );
+    }
+    sign_in_buttons(
+        out,
+        state,
+        [
+            (Target::YouTubeNewCode, "New code"),
+            (Target::YouTubeCancel, "Cancel"),
+        ],
+    );
+}
+
 fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
     use crate::tv_controls::Row;
     panels(out, MAX_HEIGHT);
@@ -2466,6 +2622,8 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::HomeTakeover => home_page(out, state, assets),
         SettingsLevel::Tv => tv_page(out, state, assets),
         SettingsLevel::Playback => playback_page(out, state, assets),
+        SettingsLevel::Watching => watching_page(out, state, assets),
+        SettingsLevel::YouTubeLink => youtube_link(out, state, assets),
         SettingsLevel::JellyfinLink => jellyfin_link(out, state, assets),
         SettingsLevel::PlexLink => plex_link(out, state, assets),
         SettingsLevel::StackConfig(i) => stack_config(out, state, assets, i),

@@ -3016,6 +3016,13 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 None => "Needs root",
             };
             let playback = crate::playback::summary(&state.preferences.playback);
+            let watching = if !state.addon_on(crate::addons::Addon::ContinueWatching) {
+                "Off"
+            } else if state.preferences.youtube.linked() {
+                "On · YouTube signed in"
+            } else {
+                "On"
+            };
             for (position, (index, title, icon, value, chevron)) in [
                 (11, "Add-ons", "puzzle", Some(addons.as_str()), true),
                 (12, "Splendid as Home", "shield", Some(home), true),
@@ -3027,6 +3034,7 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                     Some(playback.as_str()),
                     true,
                 ),
+                (15, "Continue watching", "play", Some(watching), true),
                 (
                     3,
                     language.t(if state.loading {
@@ -4057,6 +4065,7 @@ fn keyboard(out: &mut Scene, state: &State, assets: &Assets) {
             TextField::InputName => language.t("inputName"),
             TextField::Apps => language.t("findApp"),
             TextField::Library => "Find a title",
+            TextField::YouTubeCode => "YouTube › Settings › Link with TV code",
         },
         Rect::new(389., 324., 1000., 44.),
         text(37.6, 500, -0.055).leading(1.1),

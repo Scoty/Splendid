@@ -24,6 +24,8 @@ pub const PER_APP: usize = 3;
 /// Apps not used for this long drop out of the row.
 pub const DAYS: u64 = 30;
 pub const SOURCE: &str = "continue";
+/// Rows on Settings › System › Continue watching.
+pub const SETTINGS_ROWS: usize = 4;
 
 pub static CONFIG: LazyLock<StackConfig> = LazyLock::new(|| StackConfig {
     name: "Continue watching".into(),
@@ -179,12 +181,12 @@ pub fn rebuild(state: &mut crate::state::State) {
 }
 
 /// Videos whose title and thumbnail are still unknown.
-pub fn missing_info(state: &crate::state::State) -> Vec<String> {
+pub fn missing_info(state: &crate::state::State) -> Vec<(String, Option<VideoInfo>)> {
     let sources = &state.continue_sources;
     merge_videos(&sources.youtube_local, &sources.youtube_account)
         .into_iter()
         .filter(|v| v.unfinished() && !sources.youtube_info.contains_key(&v.id))
-        .map(|v| v.id)
+        .map(|v| (v.id, None))
         .take(PER_APP * 2)
         .collect()
 }
@@ -357,17 +359,27 @@ pub fn valid_video(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Newest first, one entry per video: this TV's record wins over the account's (it has the
-/// exact position), and the newer time of the two is kept.
+/// One entry per video, newest first. With an account, its history sets the order (it holds
+/// every device's plays, newest first, but no times) and this TV's record gives the exact
+/// position where it has one; videos only this TV saw follow, newest first.
 pub fn merge_videos(local: &[Video], account: &[Video]) -> Vec<Video> {
-    let mut out: Vec<Video> = local.to_vec();
-    for video in account {
-        match out.iter_mut().find(|v| v.id == video.id) {
-            Some(known) => known.at = known.at.max(video.at),
-            None => out.push(video.clone()),
-        }
-    }
-    out.sort_by_key(|v| std::cmp::Reverse(v.at));
+    let mut out: Vec<Video> = account
+        .iter()
+        .map(|video| match local.iter().find(|v| v.id == video.id) {
+            Some(known) => Video {
+                at: known.at.max(video.at),
+                ..known.clone()
+            },
+            None => video.clone(),
+        })
+        .collect();
+    let mut rest: Vec<Video> = local
+        .iter()
+        .filter(|v| !account.iter().any(|a| a.id == v.id))
+        .cloned()
+        .collect();
+    rest.sort_by_key(|v| std::cmp::Reverse(v.at));
+    out.extend(rest);
     out
 }
 
@@ -422,15 +434,18 @@ fn youtube_bases() -> (String, String) {
     )
 }
 
+/// Video ids to look up, with the title when it is already known.
+type Lookups = Vec<(String, Option<VideoInfo>)>;
+
 /// Looks up titles and thumbnails of YouTube videos in the background, remembering them.
 pub struct InfoService {
-    sender: std::sync::Mutex<std::sync::mpsc::Sender<Vec<String>>>,
+    sender: std::sync::Mutex<std::sync::mpsc::Sender<Lookups>>,
     pub receiver: std::sync::Mutex<std::sync::mpsc::Receiver<(String, VideoInfo)>>,
 }
 
 impl InfoService {
     pub fn new(cache: PathBuf) -> Self {
-        let (sender, requests) = std::sync::mpsc::channel::<Vec<String>>();
+        let (sender, requests) = std::sync::mpsc::channel::<Lookups>();
         let (reply, receiver) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("youtube-info".into())
@@ -449,7 +464,11 @@ impl InfoService {
                 let (pages, images) = youtube_bases();
                 for ids in requests {
                     let mut changed = false;
-                    for id in ids.into_iter().filter(|id| valid_video(id)) {
+                    for (id, given) in ids.into_iter().filter(|(id, _)| valid_video(id)) {
+                        if let Some(info) = given {
+                            changed |= known.get(&id) != Some(&info);
+                            known.insert(id.clone(), info);
+                        }
                         let mut info = match known.get(&id) {
                             Some(info) => info.clone(),
                             None => {
@@ -488,7 +507,8 @@ impl InfoService {
         }
     }
 
-    pub fn send(&self, ids: Vec<String>) {
+    /// Videos to look up; a title already known (from the account's history) is kept as given.
+    pub fn send(&self, ids: Lookups) {
         if !ids.is_empty() {
             let _ = self.sender.lock().unwrap().send(ids);
         }
@@ -685,9 +705,16 @@ mod tests {
             video("bbbbbbbbbbb", 0., NOW - 10),
         ];
         let merged = merge_videos(&local, &account);
-        assert_eq!(merged[0].id, "bbbbbbbbbbb");
-        assert_eq!(merged[1].position, 120.);
-        assert_eq!(merged[1].at, NOW - 50);
+        // The account's order, this TV's exact position.
+        assert_eq!(merged[0].id, "aaaaaaaaaaa");
+        assert_eq!((merged[0].position, merged[0].at), (120., NOW - 50));
+        assert_eq!(merged[1].id, "bbbbbbbbbbb");
+        // Without an account, this TV's record, newest first.
+        let local = [
+            video("bbbbbbbbbbb", 1., NOW - 200),
+            video("aaaaaaaaaaa", 1., NOW - 100),
+        ];
+        assert_eq!(merge_videos(&local, &[])[0].id, "aaaaaaaaaaa");
     }
 
     #[test]

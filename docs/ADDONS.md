@@ -33,7 +33,11 @@ How it works (`src/addons.rs`):
   found through DIAL on the TV, no Google account); Netflix, Prime Video, Disney+, Max,
   SkyShowtime, Apple TV and other apps share nothing, so each is one card that opens the app on its
   own continue-watching row. With the add-on off the helper records nothing (`inbox/played-off`).
-  While it is on, Jellyfin's Resume and Plex's On Deck rows are folded into it.
+  While it is on, Jellyfin's Resume and Plex's On Deck rows are folded into it. Settings › System
+  › Continue watching also offers an optional YouTube sign-in (`src/youtube_account.rs`): the
+  account's watch history from every device, read the way the TV's YouTube app reads it (a
+  google.com/device code; the app's OAuth client is read from youtube.com/tv at sign-in and is
+  never in this repository). It is unofficial and can stop working; signed out, nothing changes.
 - Switching one off stops its work at once: Home Assistant pauses its connection, the weather and
   price workers stop polling, rows from a switched-off media source disappear, widgets of a
   switched-off add-on cannot be placed, and video wallpapers fall back to a photo.

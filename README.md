@@ -16,7 +16,8 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
 
 - Favorite apps and media rows ("stacks") from Jellyfin and Plex, each with a library page.
 - **Continue watching across apps**: unfinished Jellyfin, Plex and YouTube titles (up to three per
-  app) and cards for the other streaming apps, the app you used last first.
+  app) and cards for the other streaming apps, the app you used last first. Optionally sign in to
+  YouTube to add what you watched on your other devices.
 - Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
 - One accent colour or gradient across the launcher and both players; fonts and UI resolution.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
@@ -150,7 +151,8 @@ More in [development.md](development.md), [docs/ARCHITECTURE.md](docs/ARCHITECTU
   numbers and send them nowhere you did not set up.
 - Continue watching keeps its record on the TV: which apps were in front and when, and the YouTube
   videos this TV played (ids and positions). Titles and thumbnails come from YouTube's public pages;
-  nothing is sent anywhere else. Switch the add-on off and nothing is recorded.
+  nothing is sent anywhere else. Switch the add-on off and nothing is recorded. The optional
+  YouTube sign-in reads only your watch history; its token stays on the TV.
 - Settings, favorites and tokens stay in a local JSON file on the TV. The remote server keeps TV
   tokens only as hashes.
 - No API keys are built in. Ratings come from your own Jellyfin server's plugin.
