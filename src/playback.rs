@@ -180,15 +180,13 @@ impl Row {
             Row::Recap => "Recaps",
             Row::Preview => "Previews",
             Row::Source => "Find segments in",
-            Row::Ratings => "Ratings on title pages",
+            Row::Ratings => "Ratings",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Row::Player => {
-                "Splendid Player for Dolby Vision, HDR10 and Atmos; the web player on any TV"
-            }
+            Row::Player => "Splendid Player for Dolby Vision and Atmos; else the web player",
             Row::Intro => {
                 "Opening titles: ask with a Skip Intro button, skip on its own, or do nothing"
             }
@@ -198,17 +196,14 @@ impl Row {
             Row::Source => {
                 "Media Segments and Intro Skipper on the server, chapters named \"Intro\""
             }
-            Row::Ratings => {
-                "IMDb, Rotten Tomatoes, Metacritic and more from the MDBList Ratings plugin on your server"
-            }
+            Row::Ratings => "IMDb, Rotten Tomatoes and more, from your server's MDBList plugin",
         }
     }
 
     pub fn heading(self) -> Option<&'static str> {
         match self {
-            Row::Player => Some("Player"),
-            Row::Intro => Some("Skip"),
-            Row::Ratings => Some("Title pages"),
+            Row::Intro => Some("SKIP"),
+            Row::Ratings => Some("TITLE PAGES"),
             _ => None,
         }
     }

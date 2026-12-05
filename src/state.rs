@@ -1883,6 +1883,10 @@ impl State {
                                 | SettingsLevel::UiResolution
                                 | SettingsLevel::StackCollection(_)
                                 | SettingsLevel::StackShape(_)
+                                | SettingsLevel::Addons
+                                | SettingsLevel::HomeTakeover
+                                | SettingsLevel::Tv
+                                | SettingsLevel::Playback
                         )
                         || self.section == STACKS_SECTION
                         || self.section == SMARTHOME_SECTION)
@@ -1911,6 +1915,10 @@ impl State {
                                 | SettingsLevel::UiResolution
                                 | SettingsLevel::StackCollection(_)
                                 | SettingsLevel::StackShape(_)
+                                | SettingsLevel::Addons
+                                | SettingsLevel::HomeTakeover
+                                | SettingsLevel::Tv
+                                | SettingsLevel::Playback
                         )
                         || self.section == STACKS_SECTION
                         || self.section == SMARTHOME_SECTION)
