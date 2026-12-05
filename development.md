@@ -10,8 +10,10 @@ vector-geometry/             Shared fill tessellation and vector boundary covera
 tools/vector-assets/         Host-only SVG compiler
 tools/                       Asset preparation, SDK/runtime setup, packaging and release feed
 tests/                       Desktop rendering and mocked HTTP smoke scripts
-tv/autostart.sh              Optional cold-boot launch hook
-tv/home.sh / home.cjs         Optional root-only native Home integration
+helper/                      Root helper: safety net supervisor, Home takeover, remote agent
+tv/                          Boot hook, splendidctl recovery tool and wake helper (shell)
+server/                      Remote debugging server (Docker)
+player/                      Splendid Player: JellyRust patch series (GPL)
 dist/                        Generated ARM IPK, checksum and Homebrew feed
 .build/                      Generated assets, SDK/runtime caches and rendering diagnostics
 ```
@@ -128,12 +130,10 @@ System text events update app/location queries; Done/Back stops editing and rest
 `pnpm assets` renders one 1920×1080 PNG per background into `.build/assets/splash/` from the shaded
 wallpapers. `tools/package.mjs` ships them under `splash/` plus `splash.png` (the default background),
 which `appinfo.json` names as `splashBackground`, with `bgColor` set to the UI base colour so the
-frame between the splash and the first draw is not black. With Home takeover enabled, `tv/home.cjs`
-copies the selected background's splash into the staged Home app on every apply, reading the saved
-preferences from the TV storage candidates in `storage.rs`. Production installations prefer internal
-storage; developer installations prefer developer storage, with existing files taking precedence over
-the legacy installation-local preferences. Reapplying an active Home mount also refreshes the splash.
-`pnpm test:home` checks splash selection and mounted refreshes with a mocked filesystem and no TV calls.
+frame between the splash and the first draw is not black. With Home takeover enabled, the helper's
+staged Home app links the installed package's artwork, so the Home splash is the default background's
+(`splash.png`), not the one selected in Settings. `pnpm test:home` runs the safety-net shell tests;
+the staging itself is covered in `helper/src/tests.rs`.
 
 ## Vector rendering
 

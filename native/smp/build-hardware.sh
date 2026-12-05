@@ -17,5 +17,5 @@ export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
 export PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/share/pkgconfig"
 GST_CFLAGS=$(pkg-config --cflags gstreamer-app-1.0)
 GST_LIBS=$(pkg-config --libs gstreamer-app-1.0)
-"$CC" --sysroot="$SYSROOT" -O2 $GST_CFLAGS "$ROOT/native/smp/splendid-demux.c" -o "$OUT/splendid-demux" $GST_LIBS
+"$CC" --sysroot="$SYSROOT" -O2 $GST_CFLAGS "$ROOT/native/smp/splendid_demux.c" -o "$OUT/splendid-demux" $GST_LIBS
 file "$OUT/libsplendid_hwplayer.so" "$OUT/splendid-demux"
