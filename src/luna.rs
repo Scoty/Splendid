@@ -205,8 +205,26 @@ impl Drop for Connection {
     }
 }
 
+thread_local! {
+    /// This thread's bus connection, kept between calls: registering anew for every call costs a
+    /// hub round trip and logs a role warning each time. Dropped after any failure, so a timed-out
+    /// call's callback storage is never reused.
+    static CONNECTION: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn call(uri: &str, payload: &Value) -> Result<Value, String> {
-    Connection::open()?.request(uri, payload)
+    CONNECTION.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let connection = match slot.as_mut() {
+            Some(connection) => connection,
+            None => slot.insert(Connection::open()?),
+        };
+        let result = connection.request(uri, payload);
+        if result.is_err() {
+            *slot = None;
+        }
+        result
+    })
 }
 
 #[link(name = "luna-service2")]
