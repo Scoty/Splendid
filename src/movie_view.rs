@@ -288,6 +288,16 @@ fn ratings(
         return x;
     };
     let value = body(assets, 21., 600);
+    let tag_style = body(assets, 18., 700).tracking(0.04);
+    let tag_w = |tag: &str| assets.width(tag, tag_style).ceil() + 20.;
+    // Format badges (4K, Dolby Vision, 5.1) keep their room: ratings past it are left out
+    // first, from the end of the list.
+    let reserved = if tags && !d.tags.is_empty() {
+        10. + d.tags.iter().map(|t| tag_w(t) + 12.).sum::<f32>()
+    } else {
+        0.
+    };
+    let rating_max = max_x - reserved;
     let mut x = x;
     let mut full = false;
     let mut chip = |out: &mut Scene, badge: &str, fill: Option<u32>, ink: u32, label: String| {
@@ -297,7 +307,7 @@ fn ratings(
         let badge_w = if fill.is_some() { bw + 14. } else { bw };
         let w = 14. + badge_w + 10. + lw + 14.;
         // Keep the order: once one chip does not fit, the rest stay out too.
-        if full || x + w > max_x {
+        if full || x + w > rating_max {
             full = true;
             return;
         }
@@ -346,15 +356,17 @@ fn ratings(
         if d.imdb.is_some() || d.kinopoisk.is_some() || !d.ratings.is_empty() {
             x += 10.;
         }
-        let style = body(assets, 18., 700).tracking(0.04);
         for tag in &d.tags {
-            let w = assets.width(tag, style).ceil() + 20.;
+            let w = tag_w(tag);
+            if x + w > max_x {
+                break;
+            }
             let rect = Rect::new(x, y + 3., w, 34.);
             out.border(rect, 9., 1.5, c(0xffffff, 0.4));
             out.text(
                 tag,
                 line_in(Rect::new(x, y + 3., w, 34.), 18.),
-                style,
+                tag_style,
                 c(0xffffff, 0.85),
                 true,
             );

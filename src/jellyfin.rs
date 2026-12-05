@@ -943,6 +943,17 @@ fn stream_label(stream: &Value) -> String {
     }
 }
 
+/// Jellyfin's VideoRangeType ("DOVIWithHDR10", "HDR10Plus", …) as the badge people know.
+fn range_label(kind: &str) -> &'static str {
+    match kind {
+        k if k.starts_with("DOVI") => "Dolby Vision",
+        "HDR10Plus" => "HDR10+",
+        "HDR10" => "HDR10",
+        "HLG" => "HLG",
+        _ => "HDR",
+    }
+}
+
 fn tags(item: &Value) -> Vec<String> {
     let mut tags = vec![];
     if let Some(video) = streams(item, "Video").first() {
@@ -953,13 +964,17 @@ fn tags(item: &Value) -> Vec<String> {
         }
         let range = text(video, "VideoRange");
         if !range.is_empty() && range != "SDR" {
-            tags.push(text(video, "VideoRangeType").replace("DOVI", "Dolby Vision"));
+            tags.push(range_label(&text(video, "VideoRangeType")).to_owned());
         }
     }
-    if streams(item, "Audio")
+    let channels = streams(item, "Audio")
         .iter()
-        .any(|a| a.get("Channels").and_then(Value::as_u64).unwrap_or(0) >= 6)
-    {
+        .filter_map(|a| a.get("Channels").and_then(Value::as_u64))
+        .max()
+        .unwrap_or(0);
+    if channels >= 8 {
+        tags.push("7.1".to_owned());
+    } else if channels >= 6 {
         tags.push("5.1".to_owned());
     }
     tags.retain(|t| !t.is_empty());
@@ -1306,6 +1321,21 @@ fn play(reply: &mpsc::Sender<Response>, link: &JellyfinLink, request: PlayReques
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_badges_use_the_names_people_know() {
+        for (kind, label) in [
+            ("DOVIWithHDR10", "Dolby Vision"),
+            ("DOVI", "Dolby Vision"),
+            ("DOVIWithHLG", "Dolby Vision"),
+            ("HDR10Plus", "HDR10+"),
+            ("HDR10", "HDR10"),
+            ("HLG", "HLG"),
+            ("", "HDR"),
+        ] {
+            assert_eq!(range_label(kind), label, "{kind}");
+        }
+    }
 
     /// Real LAN: `cargo test discover_lan -- --ignored --nocapture`.
     #[test]
