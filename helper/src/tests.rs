@@ -271,7 +271,7 @@ impl System for Fixture {
                 )?;
                 json!({"returnValue": true, "appInfo": app})
             }
-            "blockSystemApp" | "releaseBlockSystemApp" | "createToast" => {
+            "blockSystemApp" | "releaseBlockSystemApp" | "createToast" | "setPreloadPolicy" => {
                 json!({"returnValue": true})
             }
             "getPanelUsageTime" => json!({"returnValue": true, "panelUsageTime": 28614}),
@@ -1214,6 +1214,113 @@ fn removing_splendid_removes_the_players_it_installed_and_updates_follow_the_bui
 }
 
 // ---------------------------------------------------------------- LG behaviour answered for Home
+
+/// Calls of one luna method, in order.
+fn luna_calls(f: &Fixture, method: &str) -> Vec<String> {
+    f.calls()
+        .into_iter()
+        .filter(|c| c.contains(&format!("/{method} ")))
+        .collect()
+}
+
+#[test]
+fn home_preloading_is_off_while_splendid_holds_home_and_given_back_after() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    assert!(
+        luna_calls(&f, "setPreloadPolicy").is_empty(),
+        "LG's Home keeps its own"
+    );
+
+    Home::new(&f).apply(&config, true).unwrap();
+    f.advance(60_000);
+    s.tick(&[]);
+    let calls = luna_calls(&f, "setPreloadPolicy");
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].contains(r#"{"application":{"id":"com.webos.app.home","isEnabled":false}}"#));
+    // Sent again each minute: the preload manager forgets it when it restarts.
+    for _ in 0..59 {
+        f.advance(1_000);
+        s.tick(&[]);
+    }
+    assert_eq!(luna_calls(&f, "setPreloadPolicy").len(), 1);
+    f.advance(1_000);
+    s.tick(&[]);
+    assert_eq!(luna_calls(&f, "setPreloadPolicy").len(), 2);
+    // And at once after a wake from standby.
+    f.advance(3_600_000);
+    s.tick(&[]);
+    assert_eq!(luna_calls(&f, "setPreloadPolicy").len(), 3);
+
+    // Given back to LG: its Home may preload again, once.
+    s.tick(&[Gesture::HomeHeld]);
+    f.advance(1_000);
+    s.tick(&[]);
+    let calls = luna_calls(&f, "setPreloadPolicy");
+    assert_eq!(calls.len(), 4);
+    assert!(calls[3].contains(r#""isEnabled":true"#));
+    for _ in 0..120 {
+        f.advance(1_000);
+        s.tick(&[]);
+    }
+    assert_eq!(luna_calls(&f, "setPreloadPolicy").len(), 4);
+}
+
+#[test]
+fn a_tv_that_refuses_the_preload_switch_is_asked_again_later_and_logged_once() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    for _ in 0..2 {
+        f.reply(
+            "setPreloadPolicy",
+            Ok(json!({"returnValue": false, "errorText": "Not allowed"})),
+        );
+    }
+    let mut s = supervisor(&f);
+    for _ in 0..599 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(
+        luna_calls(&f, "setPreloadPolicy").len(),
+        1,
+        "every 10 minutes"
+    );
+    for _ in 0..2 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(luna_calls(&f, "setPreloadPolicy").len(), 2);
+    let log = String::from_utf8(f.read(safety::LOG)).unwrap();
+    assert_eq!(log.matches("the TV keeps preloading Home").count(), 1);
+    assert!(log.contains("Not allowed"));
+    // A refusal is never undone on release: there is nothing to give back.
+    s.tick(&[Gesture::HomeHeld]);
+    s.tick(&[]);
+    assert!(
+        !luna_calls(&f, "setPreloadPolicy")
+            .iter()
+            .any(|c| c.contains(r#""isEnabled":true"#))
+    );
+    // Accepted later (the third call): it is logged that it works now.
+    for _ in 0..3 {
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(Home::new(&f).mounted());
+    s.tick(&[]);
+    let calls = luna_calls(&f, "setPreloadPolicy");
+    assert!(
+        calls.last().unwrap().contains(r#""isEnabled":false"#),
+        "{calls:?}"
+    );
+    let log = String::from_utf8(f.read(safety::LOG)).unwrap();
+    assert!(log.contains("the preload manager now leaves Home alone"));
+}
 
 #[test]
 fn new_launchers_run_at_nice_minus_ten_unless_they_already_do() {

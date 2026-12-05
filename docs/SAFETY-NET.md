@@ -78,6 +78,12 @@ registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregist
 
 Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and GlassHouse's:
 
+- **Home preloading.** Low on memory, webOS's preload manager launches Home in the background,
+  which brought Home over a playing film and got the player closed. While Splendid holds Home's
+  place, the supervisor sends `setPreloadPolicy` with `isEnabled: false` for Home every minute
+  (the preload manager forgets it when it restarts and at each switch-on) and gives LG's Home its
+  preloading back with the place. A TV that refuses (a C5 on webOS 11.2 did) is logged once and
+  asked again every 10 minutes.
 - **Priority.** The launcher runs at nice -10 for steadier frames on a TV whose load average sits
   near 30: it sets that itself as Home (as root); otherwise the supervisor sets it for each new
   launcher's threads.

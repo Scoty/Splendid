@@ -7,6 +7,8 @@
 //! - confirms a build after 90 s of healthy heartbeats and keeps it as last-known-good;
 //! - honours the launcher's "open LG Home" request and the Home-key gestures;
 //! - takes Home back after a temporary escape, once another app is opened;
+//! - has the preload manager leave Home alone while Splendid holds its place (see
+//!   [`crate::webos`]);
 //! - runs each new launcher at nice -10, when it could not do so itself;
 //! - purges everything if the package was uninstalled (the reaper);
 //! - publishes status and telemetry for Settings and the remote agent, and keeps the agent up.
@@ -17,6 +19,7 @@ use crate::{
     safety::{self, Beat, Escalation},
     system::{self, System},
     telemetry::Sampler,
+    webos::{self, Preload},
 };
 use std::{
     path::Path,
@@ -72,6 +75,12 @@ pub struct Supervisor<'a, S: System> {
     registration: Option<(u32, Child)>,
     registration_next: u64,
     registration_failures: u32,
+    /// Next time Home's preload switch is sent.
+    preload_next: u64,
+    /// The preload manager accepted "don't preload Home" and has not been told otherwise yet.
+    preload_off: bool,
+    /// It refused (logged once).
+    preload_refused: bool,
 }
 
 impl<'a, S: System> Supervisor<'a, S> {
@@ -106,6 +115,9 @@ impl<'a, S: System> Supervisor<'a, S> {
             youtube_next: 0,
             youtube_away: None,
             packages: None,
+            preload_next: 0,
+            preload_off: false,
+            preload_refused: false,
         }
     }
 
@@ -169,6 +181,8 @@ impl<'a, S: System> Supervisor<'a, S> {
             self.stale_checks = 0;
             self.healthy_since = None;
             self.grace_until = now + 10_000;
+            // The preload manager forgets Home's switch at each switch-on.
+            self.preload_next = 0;
         }
         self.last_tick = Some(now);
 
@@ -202,6 +216,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         self.keep_registration(now);
         self.watch_beat(now);
         self.retake();
+        self.keep_preload(now);
 
         if now.saturating_sub(self.last_publish) >= 5_000 || self.last_publish == 0 {
             self.last_publish = now.max(1);
@@ -447,6 +462,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                 {
                     safety::log(system, &format!("resume failed: {e}"));
                 }
+                self.preload_next = 0;
             }
             "restart" => {
                 let front = self.home().foreground().unwrap_or_default();
@@ -507,6 +523,8 @@ impl<'a, S: System> Supervisor<'a, S> {
         );
         let _ = self.home().launch(HOME);
         self.away_polls = 0;
+        // LG's Home is back: give it its preloading back too.
+        self.preload_next = 0;
         safety::log(system, &format!("released Home ({reason})"));
         system::toast(system, notice);
     }
@@ -537,6 +555,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                 Ok(()) => {
                     let _ = system::remove(system, safety::RELEASED);
                     safety::log(system, "took Home back");
+                    self.preload_next = 0;
                 }
                 Err(e) => safety::log(system, &format!("could not take Home back: {e}")),
             }
@@ -570,6 +589,9 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         safety::log(system, "package removed: purging Splendid's traces");
         self.stop_agent();
+        if self.preload_off {
+            let _ = webos::preload_home(system, true);
+        }
         crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),
@@ -737,6 +759,57 @@ impl<'a, S: System> Supervisor<'a, S> {
             Err(e) => {
                 safety::log(system, &format!("Home registration failed: {e}"));
                 self.registration_next = now + 60_000;
+            }
+        }
+    }
+
+    /// While Splendid holds Home's place, the preload manager is told not to launch Home in the
+    /// background: under memory pressure it did so over a playing film, and the player was
+    /// closed. Sent again every minute (the preload manager forgets it when it restarts, and at
+    /// each switch-on) and given back once LG's Home has the place again. A TV that refuses
+    /// (some webOS 11 sets) is logged once and asked again every 10 minutes.
+    fn keep_preload(&mut self, now: u64) {
+        if now < self.preload_next {
+            return;
+        }
+        self.preload_next = now + webos::PRELOAD_EVERY_MS;
+        let system = self.system;
+        let held = self.home().mounted();
+        if !held && !self.preload_off {
+            return;
+        }
+        match webos::preload_home(system, !held) {
+            Preload::Accepted => {
+                if held && self.preload_refused {
+                    safety::log(system, "the preload manager now leaves Home alone");
+                }
+                self.preload_refused = false;
+                self.preload_off = held;
+            }
+            Preload::Refused(error) if held => {
+                if !std::mem::replace(&mut self.preload_refused, true) {
+                    safety::log(
+                        system,
+                        &format!(
+                            "the TV keeps preloading Home ({error}): it may still open Home over \
+                             playback when memory runs low"
+                        ),
+                    );
+                }
+                self.preload_next = now + webos::PRELOAD_RETRY_MS;
+            }
+            // Giving it back: any answer settles it; no answer, try again next minute.
+            Preload::Refused(_) => self.preload_off = false,
+            Preload::Silent(error) => {
+                if held && !std::mem::replace(&mut self.preload_refused, true) {
+                    safety::log(
+                        system,
+                        &format!("the preload manager did not answer: {error}"),
+                    );
+                }
+                if held {
+                    self.preload_next = now + webos::PRELOAD_RETRY_MS;
+                }
             }
         }
     }

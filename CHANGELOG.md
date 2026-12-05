@@ -33,5 +33,6 @@ First Splendid release, built on Luma 2.2.160 (whose history is in its own repos
   brings it back instead of killing and restarting it; restarts after a normal close no longer
   count as crashes (they had put Splendid in safe start); one bus connection is reused instead of
   a new one every 4 seconds; dev builds are told apart by the safety net (`0.1.0+b18`).
-- From native-tv's research of LG TVs: the launcher runs at a higher priority for steadier
-  frames; the Home-button escapes keep working after the remote reconnects.
+- From native-tv's research of LG TVs: as Home, Splendid stops webOS from opening Home over a
+  film when memory runs low (where the TV allows it); the launcher runs at a higher priority for
+  steadier frames; the Home-button escapes keep working after the remote reconnects.
