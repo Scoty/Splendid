@@ -12,13 +12,107 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push supersedes a run still going (on main too: its dev build would be replaced anyway).
+  # Release tags always finish.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+# Checks, the rendering smoke tests and the TV package run side by side; the dev build or release
+# waits for all three. Generated assets are cached by their inputs.
+env:
+  ASSETS_KEY: assets-${{ hashFiles('assets/**', 'appinfo.json', 'tools/*.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}
 
 jobs:
-  build:
-    name: Rust checks, rendering, and native package
+  check:
+    name: Format, lint and unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@1.93.0
+        with:
+          components: rustfmt, clippy
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: check
+      - name: Install desktop dependencies
+        run: |
+          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends libsdl2-dev pkg-config
+      - name: Check formatting
+        run: pnpm format:check
+      - name: Lint Rust and packaging tools
+        run: pnpm check
+      - name: Run unit tests
+        run: pnpm test
+
+  smoke:
+    name: Desktop rendering smoke tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Optimised, with debug assertions (Cargo.toml): software GL renders many frames per scenario.
+      SPLENDID_SMOKE_PROFILE: smoke
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@1.93.0
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: smoke
+      - name: Cache generated assets
+        id: assets
+        uses: actions/cache@v5
+        with:
+          path: .build/assets
+          key: ${{ env.ASSETS_KEY }}
+      - name: Install desktop and asset dependencies
+        run: |
+          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          sudo apt-get "${apt_options[@]}" update
+          # FontTools recommends large optional scientific Python packages. xauth is needed by xvfb-run.
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends \
+            libsdl2-dev pkg-config woff2 python3-fonttools libgl1-mesa-dri xvfb xauth
+      - name: Generate native assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: pnpm assets
+      - name: Build the launcher for the smoke tests
+        run: cargo build --locked --package splendid --profile smoke
+      - name: Exercise desktop rendering and mocked weather
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a -s '-screen 0 1920x1080x24' pnpm test:smoke
+      - name: Upload native rendering diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-rendering
+          if-no-files-found: ignore
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            .build/*.png
+            .build/*-render.json
+
+  package:
+    name: Native package for the TV
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       tag: ${{ steps.package.outputs.tag }}
       dev_tag: ${{ steps.package.outputs.dev_tag }}
@@ -33,31 +127,33 @@ jobs:
         run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@1.93.0
         with:
-          components: rustfmt, clippy
           targets: armv7-unknown-linux-gnueabi
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           key: webos-${{ hashFiles('tools/build-webos.sh', 'tools/setup-webos-sdk.mjs', 'tools/webos-runtime.mjs') }}
-      - name: Install desktop and asset dependencies
-        run: |
-          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
-          sudo apt-get "${apt_options[@]}" update
-          # FontTools recommends large optional scientific Python packages. xauth is needed by xvfb-run.
-          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends \
-            libsdl2-dev pkg-config woff2 python3-fonttools libgl1-mesa-dri xvfb xauth
-      - name: Check formatting
-        run: pnpm format:check
-      - name: Lint Rust and packaging tools
-        run: pnpm check
-      - name: Run unit tests
-        run: pnpm test
-      - name: Generate native assets
-        run: pnpm assets
-      - name: Exercise desktop rendering and mocked weather
+      - name: Cache generated assets
+        id: assets
+        uses: actions/cache@v5
+        with:
+          path: .build/assets
+          key: ${{ env.ASSETS_KEY }}
+      - name: Install packaging dependencies
         env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' pnpm test:smoke
+          ASSETS_CACHED: ${{ steps.assets.outputs.cache-hit }}
+        run: |
+          # pkg-config for the cross-build (the runner image has it); font tools only to generate assets.
+          need=()
+          command -v pkg-config >/dev/null || need+=(pkg-config)
+          [ "$ASSETS_CACHED" = true ] || need+=(woff2 python3-fonttools)
+          if [ ${#need[@]} -gt 0 ]; then
+            apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${need[@]}"
+          fi
+      - name: Generate native assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: pnpm assets
       - name: Set up the webOS SDK
         run: pnpm sdk
       - name: Cross-build and verify the native IPK and Homebrew feed
@@ -86,17 +182,6 @@ jobs:
             dist/description.html
             dist/player-description.html
             dist/app-icon-large.png
-      - name: Upload native rendering diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-rendering
-          if-no-files-found: ignore
-          retention-days: 7
-          include-hidden-files: true
-          path: |
-            .build/*.png
-            .build/*-render.json
 
   server-image:
     name: Server image (build and smoke test)
@@ -123,7 +208,7 @@ jobs:
     # Every change to main becomes a dev build: a pre-release dev-b<run>-<commit> with the tested package, which
     # LG Dev Manager's Splendid page lists beside the releases (like Litefin's dev builds). The newest 5 are kept.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build]
+    needs: [check, smoke, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -137,7 +222,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.build.outputs.dev_tag }}
+          TAG: ${{ needs.package.outputs.dev_tag }}
           COMMIT_SHA: ${{ github.sha }}
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
@@ -163,7 +248,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    needs: [build]
+    needs: [check, smoke, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -177,7 +262,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_TAG: ${{ needs.package.outputs.tag }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then

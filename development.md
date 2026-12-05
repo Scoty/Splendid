@@ -422,8 +422,13 @@ pnpm assets
 xvfb-run -a pnpm test:smoke
 ```
 
-CI uses this native-only flow, then cross-links with a pinned Linux SDK, inspects/normalizes the
-actual ARM IPK and generates checksums/feed. It uploads release/rendering artifacts on PRs,
+`SPLENDID_SMOKE_PROFILE=smoke` makes the smoke scripts build and run the `smoke` profile
+(optimised, with debug assertions), several times faster on software GL; CI uses it.
+
+CI runs three jobs side by side: format, lint and unit tests; the smoke tests; and the TV package,
+which cross-links with a pinned Linux SDK, inspects/normalizes the actual ARM IPK and generates
+checksums/feed. Generated assets are cached by their inputs, and a newer push cancels a run still
+going (release tags always finish). It uploads release/rendering artifacts on PRs,
 main-branch pushes and manual runs. `pnpm check` also validates synchronized release versions,
 and `pnpm test:release` covers version synchronization and the publish gate, including the real
 Changesets version command in an isolated fixture. Host CI cannot prove hardware compatibility,
