@@ -423,7 +423,8 @@ xvfb-run -a pnpm test:smoke
 ```
 
 `SPLENDID_SMOKE_PROFILE=smoke` makes the smoke scripts build and run the `smoke` profile
-(optimised, with debug assertions), several times faster on software GL; CI uses it.
+(optimised, with debug assertions), several times faster on software GL; CI uses it, and runs the
+five scripts side by side with `tests/smoke-parallel.sh`.
 
 CI runs three jobs side by side: format, lint and unit tests; the smoke tests; and the TV package,
 which cross-links with a pinned Linux SDK, inspects/normalizes the actual ARM IPK and generates
