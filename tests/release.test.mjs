@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { syncVersions } from '../tools/sync-version.mjs';
 import { isReleaseMerge, isVersionIncrease } from '../tools/release-gate.mjs';
+import { buildCatalog, readPlayerPin } from '../tools/catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const metadata = ['appinfo.json', 'Cargo.toml', 'Cargo.lock', 'README.md'];
@@ -223,4 +224,57 @@ test('missing PRs and failed GitHub lookups never permit publication', async () 
     throw new Error('GitHub unavailable');
   };
   await assert.rejects(isReleaseMerge(fixture), /GitHub unavailable/);
+});
+
+test("the player catalog lists only files of this repository's releases", async (t) => {
+  const webPlayer = {
+    id: 'uk.scoty.splendid.webplayer',
+    version: '0.1.0',
+    filename: 'uk.scoty.splendid.webplayer_0.1.0_all.ipk',
+    sha256: 'a'.repeat(64),
+    size: 1234,
+  };
+  const pin = {
+    tag: 'player-v0.12.0',
+    version: '0.12.0',
+    file: 'uk.scoty.splendid.player_0.12.0_arm.ipk',
+    sha256: 'b'.repeat(64),
+    size: 99,
+  };
+  const { packages } = buildCatalog({ version: '0.1.0', webPlayer, playerPin: pin });
+  assert.deepEqual(
+    packages.map((p) => [p.id, p.url, p.size]),
+    [
+      [
+        'uk.scoty.splendid.player',
+        'https://github.com/Scoty/Splendid/releases/download/player-v0.12.0/uk.scoty.splendid.player_0.12.0_arm.ipk',
+        99,
+      ],
+      [
+        'uk.scoty.splendid.webplayer',
+        'https://github.com/Scoty/Splendid/releases/download/v0.1.0/uk.scoty.splendid.webplayer_0.1.0_all.ipk',
+        1234,
+      ],
+    ],
+  );
+  assert.equal(buildCatalog({ version: '0.1.0', webPlayer, playerPin: null }).packages.length, 1);
+  assert.throws(() => buildCatalog({ version: '0.1.0', webPlayer: { ...webPlayer, sha256: 'x' } }));
+
+  const directory = await fs.mkdtemp(path.join(root, '.build', 'pin-test-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  assert.equal(await readPlayerPin(directory), null);
+  await fs.mkdir(path.join(directory, 'player'));
+  const write = (value) =>
+    fs.writeFile(path.join(directory, 'player/release.json'), JSON.stringify(value));
+  await write(pin);
+  assert.deepEqual(await readPlayerPin(directory), pin);
+  for (const bad of [
+    { ...pin, tag: 'v0.12.0' },
+    { ...pin, file: '../evil.ipk' },
+    { ...pin, sha256: 'B'.repeat(63) },
+    { ...pin, size: 0 },
+  ]) {
+    await write(bad);
+    await assert.rejects(readPlayerPin(directory), /does not describe/);
+  }
 });

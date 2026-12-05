@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { prepareWebosRuntime, verifyWebosSdl } from './webos-runtime.mjs';
 import { normalizeAndVerifyPackage } from './ipk.mjs';
+import { packageWebPlayer } from './package-player.mjs';
+import { buildCatalog, readPlayerPin } from './catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const highResolution = process.argv.includes('--4k');
@@ -153,6 +155,15 @@ await fs.cp(path.join(root, 'assets/licenses'), path.join(stage, 'licenses'), { 
 // Luma's and GlassHouse's licences and the Rust crate list (THIRD_PARTY_NOTICES.md links them).
 await fs.cp(path.join(root, 'licenses'), path.join(stage, 'licenses'), { recursive: true });
 await fs.writeFile(path.join(stage, 'appinfo.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+// The players are separate apps the root helper downloads on request: package the web player
+// first, so the launcher carries its exact size and SHA-256 (and Splendid Player's, pinned).
+const webPlayer = await packageWebPlayer();
+const playerPin = await readPlayerPin(root);
+if (!playerPin && process.env.GITHUB_REF_TYPE === 'tag')
+  throw new Error('A release needs player/release.json: the Splendid Player release it offers.');
+const catalog = `${JSON.stringify(buildCatalog({ version: manifest.version, webPlayer, playerPin }), null, 2)}\n`;
+await fs.writeFile(path.join(stage, 'packages.json'), catalog);
+await fs.writeFile(path.join(dist, 'packages.json'), catalog);
 const state = path.join(out, 'cli-state');
 await fs.mkdir(state, { recursive: true });
 const result = spawnSync(
@@ -172,7 +183,8 @@ const filename = `${manifest.id}_${manifest.version}_arm.ipk`;
 const packaged = normalizeAndVerifyPackage(await fs.readFile(path.join(dist, filename)), manifest);
 await fs.writeFile(path.join(dist, filename), packaged);
 const hash = createHash('sha256').update(packaged).digest('hex');
-await fs.writeFile(path.join(dist, 'sha256sums'), `${hash}  ${filename}\n`);
+await fs.writeFile(
+  path.join(dist, 'sha256sums'),
+  `${hash}  ${filename}\n${webPlayer.sha256}  ${webPlayer.filename}\n`,
+);
 console.log(`Ready to install: dist/${filename}\nSHA-256: ${hash}`);
-// Companion webOS web app is distributed as a separate IPK.
-await import('./package-player.mjs');

@@ -74,6 +74,7 @@ jobs:
           path: |
             dist/*.ipk
             dist/*.manifest.json
+            dist/packages.json
             dist/sha256sums
             dist/repo.json
             dist/description.html
@@ -157,13 +158,17 @@ jobs:
             fi
           fi
 
-          files=(release/*.ipk release/*.manifest.json release/sha256sums release/repo.json release/description.html release/player-description.html release/app-icon-large.png)
+          files=(release/*.ipk release/*.manifest.json release/packages.json release/sha256sums release/repo.json release/description.html release/player-description.html release/app-icon-large.png)
+          # 0.x releases are pre-releases: tested builds, not yet "latest".
+          prerelease=false
+          [[ "$RELEASE_TAG" == v0.* ]] && prerelease=true
           if [ "$state" = true ]; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --draft=false
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease="$prerelease"
           else
             gh release create "$RELEASE_TAG" "${files[@]}" \
               --target "$COMMIT_SHA" \
               --generate-notes \
+              --prerelease="$prerelease" \
               --title "Splendid ${RELEASE_TAG#v}"
           fi

@@ -84,6 +84,7 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     manifest.icon,
     manifest.largeIcon,
     'splendid-helper',
+    'packages.json',
     'tv/boot.sh',
     'tv/splendidctl',
     'LICENSE',

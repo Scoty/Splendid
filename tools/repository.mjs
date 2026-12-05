@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { RELEASES, readPlayerPin } from './catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'appinfo.json'), 'utf8'));
@@ -17,7 +18,8 @@ if (requestedTag && requestedTag !== tag)
 const repository = process.env.GITHUB_REPOSITORY || 'Scoty/Splendid';
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid GitHub repository name.');
 const sourceUrl = `https://github.com/${repository}`;
-const releaseUrl = `${sourceUrl}/releases/latest/download`;
+// Files of this exact release (a pre-release is never "latest").
+const releaseUrl = `${sourceUrl}/releases/download/${tag}`;
 const filename = `${manifest.id}_${manifest.version}_arm.ipk`;
 const output = path.join(root, 'dist');
 const bytes = await fs.readFile(path.join(output, filename));
@@ -83,6 +85,33 @@ const feed = {
     },
   ],
 };
+// Splendid Player, from its own release (GPL, with its source), for TVs without root.
+const pin = await readPlayerPin(root);
+if (pin) {
+  const nativeIcon = `https://raw.githubusercontent.com/${repository}/main/assets/app-icon-large.png`;
+  const nativeDescription =
+    'Native Jellyfin player for Splendid: Dolby Vision, HDR10 and Atmos (GPL-3.0, based on JellyRust).';
+  feed.packages.splice(1, 0, {
+    id: 'uk.scoty.splendid.player',
+    title: 'Splendid Player',
+    shortDescription: nativeDescription,
+    iconUri: nativeIcon,
+    manifest: {
+      id: 'uk.scoty.splendid.player',
+      version: pin.version,
+      type: 'native',
+      title: 'Splendid Player',
+      appDescription: nativeDescription,
+      iconUri: nativeIcon,
+      sourceUrl: `${sourceUrl}/releases/tag/${pin.tag}`,
+      rootRequired: false,
+      ipkUrl: `${RELEASES}/${pin.tag}/${pin.file}`,
+      ipkHash: { sha256: pin.sha256 },
+      ipkSize: pin.size,
+    },
+  });
+}
+feed.paging.count = feed.paging.itemsTotal = feed.packages.length;
 await fs.writeFile(
   path.join(output, `${player.id}.manifest.json`),
   JSON.stringify(playerManifest, null, 2) + '\n',

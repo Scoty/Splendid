@@ -483,6 +483,22 @@ to `dist/description.html` and sets the package's `fullDescriptionUrl` to that v
 asset. Homebrew Channel prefers this HTML description when the URL is present. CI uploads the
 HTML alongside the feed and IPK, so the feed and its description must be published together.
 
+### The players in a release
+
+Splendid's package carries `packages.json`, the players it can download (docs/ADDONS.md). A
+release therefore goes in this order:
+
+1. Tag `player-vX.Y.Z` (the version in the patched `pkg/appinfo.json`). `player.yml` builds
+   Splendid Player, proves its source rebuilds and publishes both.
+2. Pin that release in `player/release.json` (`tag`, `version`, `file`, `sha256` and `size` of the
+   published `.ipk`, from its `sha256sums`) and commit it.
+3. Tag `vX.Y.Z`. CI packages the web player first, writes both players' size and SHA-256 into the
+   launcher's `packages.json`, and publishes the launcher, the web player and the feed. A tag build
+   without `player/release.json` fails.
+
+Versions 0.x of both are published as pre-releases, so their URLs name the version
+(`releases/download/vX.Y.Z/...`), never `releases/latest`.
+
 Key modules: `state.rs` focus/preferences, `view.rs` geometry, `renderer.rs` GPU caches/draws,
 `font.rs` lazy metrics/outlines, `vector.rs` GPU mesh upload, `platform.rs` worker/inventory,
 `luna.rs` LS2, `weather*.rs` scheduling/HTTPS/cache, `storage.rs` atomic JSON, and `main.rs` SDL loop.

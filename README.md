@@ -88,21 +88,25 @@ Splendid as Home and for some TV controls; everything else works on developer-mo
 
 ### Homebrew Channel
 
-Add this repository in Homebrew Channel › Settings › Repositories:
+Add this repository in Homebrew Channel › Settings › Repositories (0.x versions are
+pre-releases, so the address names the version):
 
 ```text
-https://github.com/Scoty/Splendid/releases/latest/download/repo.json
+https://github.com/Scoty/Splendid/releases/download/v0.1.0/repo.json
 ```
 
-Install **Splendid**, and **Splendid Web Player** for Jellyfin, Plex and music playback.
-**Splendid Player** (native Jellyfin playback) is a separate download from the
-[Splendid Player releases](../../releases?q=player-v).
+Install **Splendid**. On a rooted TV that is all: Splendid downloads its players itself when you
+want them (Settings › System › Add-ons › Players, or the first time a title needs one). Without
+root, install **Splendid Player** (Jellyfin in Dolby Vision, HDR10 and Atmos) and **Splendid Web
+Player** (Plex, music and the fallback) from the same repository.
 
 ### Manual (IPK)
 
-Download `uk.scoty.splendid_0.1.0_arm.ipk` from [Releases](../../releases/latest) and install it with
+Download `uk.scoty.splendid_0.1.0_arm.ipk` from [Releases](../../releases) and install it with
 [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), LG Dev Manager or
-`ares-install`. Install the web player (`uk.scoty.splendid.webplayer`) from the same release.
+`ares-install`. On a rooted TV the players then come from Settings › System › Add-ons. Without
+root, install the web player (`uk.scoty.splendid.webplayer`, same release) and Splendid Player
+(its [own release](../../releases?q=player-v), with its source) the same way.
 
 ### Make Splendid your Home
 
@@ -115,14 +119,14 @@ newer.
 Every route leaves nothing behind: the takeover is a bind mount that disappears at reboot, and the
 boot hook removes itself when Splendid is uninstalled.
 
-| Want                                  | Do                                                                                                |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| LG's Home for a moment                | Hold Home for 1.5 s, or Splendid as Home › Open LG Home now                                       |
-| LG's Home for good                    | Settings › System › Splendid as Home, OK on Splendid as Home (Off)                                |
-| Splendid is broken and will not start | Press Home 5 times within 3 s: LG's Home, and Splendid in safe mode                               |
-| Nothing reacts                        | Reboot twice in a row, or put a file named `SPLENDID_SAFE` on a USB stick                         |
-| Over SSH                              | `splendidctl stock`, or `splendidctl emergency` (pure shell)                                      |
-| Remove it all                         | Uninstall Splendid in the Homebrew Channel (`splendidctl uninstall --purge` also clears settings) |
+| Want                                  | Do                                                                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| LG's Home for a moment                | Hold Home for 1.5 s, or Splendid as Home › Open LG Home now                                                                        |
+| LG's Home for good                    | Settings › System › Splendid as Home, OK on Splendid as Home (Off)                                                                 |
+| Splendid is broken and will not start | Press Home 5 times within 3 s: LG's Home, and Splendid in safe mode                                                                |
+| Nothing reacts                        | Reboot twice in a row, or put a file named `SPLENDID_SAFE` on a USB stick                                                          |
+| Over SSH                              | `splendidctl stock`, or `splendidctl emergency` (pure shell)                                                                       |
+| Remove it all                         | Uninstall Splendid in the Homebrew Channel (`splendidctl uninstall --purge` also clears settings); the players it installed go too |
 
 A build that crashes over and over is rolled back automatically to the last one that ran fine for
 90 seconds. Details: [docs/SAFETY-NET.md](docs/SAFETY-NET.md).

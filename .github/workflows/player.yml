@@ -150,6 +150,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+          prerelease=false
+          [[ "$TAG" == player-v0.* ]] && prerelease=true
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --prerelease="$prerelease" \
             --title "Splendid Player ${TAG#player-v}" \
             --notes "Splendid Player, the native Jellyfin player for Splendid (GPL-3.0-or-later, based on JellyRust). The source of this exact build is attached."
