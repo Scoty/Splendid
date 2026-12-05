@@ -64,7 +64,9 @@ registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregist
 - **Hangs.** A heartbeat older than 8 s, twice in a row, while the launcher is in front: it is
   killed and SAM starts it again (counted as a start). After the TV wakes from suspend, there is a
   10 s grace period, since the clock jumped.
-- **Gestures**, read from `/dev/input` (key codes 773 and 172 for Home):
+- **Gestures**, read from `/dev/input` (key codes 773 and 172 for Home). The devices are looked
+  for every 5 s: a remote that reconnects is read again, and a device that ends is closed rather
+  than read in a loop.
   - Hold Home for 1.5 s: LG's Home now; Splendid takes Home back when you open another app.
   - Press Home 5 times within 3 s: LG's Home and safe mode, until you resume.
 - **Requests** from the launcher's settings and from `splendidctl`, through

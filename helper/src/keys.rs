@@ -8,11 +8,11 @@
 //! LG remotes report Home as evdev code 773 (IR_KEY_HOME 781 minus 8, per GlassHouse); keyboards
 //! and some Bluetooth remotes send KEY_HOMEPAGE (172).
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     fs,
-    io::Read,
+    io::{ErrorKind, Read},
     path::PathBuf,
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -21,6 +21,9 @@ pub const HOME_CODES: [u16; 2] = [773, 172];
 pub const HOLD_MS: u64 = 1_500;
 pub const PANIC_PRESSES: usize = 5;
 pub const PANIC_WINDOW_MS: u64 = 3_000;
+/// How often `/dev/input` is looked through for devices without a reader: new ones, remotes that
+/// reconnected and devices whose reader ended (native-tv found 5 s right).
+pub const RESCAN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Gesture {
@@ -101,9 +104,74 @@ fn parse_event(bytes: &[u8]) -> Option<(u16, u16, i32)> {
     Some((kind, code, value))
 }
 
-/// Starts one reader thread per input device (re-scanned every 30 s for remotes that reconnect)
-/// and returns a channel of recognised gestures.
+/// Starts one reader thread per input device and returns a channel of recognised gestures.
 pub fn watch(devices: PathBuf) -> mpsc::Receiver<Gesture> {
+    watch_every(devices, RESCAN)
+}
+
+/// A device node: its path and what is behind it (device number and inode), so a node that was
+/// replaced under the same name counts as a new device.
+type Node = (PathBuf, u64, u64);
+
+fn node(path: PathBuf) -> Option<Node> {
+    let metadata = fs::metadata(&path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((path, metadata.rdev(), metadata.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        Some((path, 0, 0))
+    }
+}
+
+/// Takes its device out of the open set when its reader ends, however it ends, so the next scan
+/// opens the device again.
+struct Reading {
+    node: Node,
+    open: Arc<Mutex<HashSet<Node>>>,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        if let Ok(mut open) = self.open.lock() {
+            open.remove(&self.node);
+        }
+    }
+}
+
+/// Reads key events from one device until it ends. End of file and lasting errors (the device
+/// went away) close it: retrying such a descriptor only spins (native-tv measured a reader at 85 %
+/// CPU on one). Interrupted reads are retried.
+fn read_device(mut file: fs::File, reading: Reading, raw_tx: mpsc::Sender<(u16, i32)>) {
+    let _reading = reading;
+    // A whole number of events on 32- and 64-bit alike (16 and 24 bytes each).
+    let mut buffer = [0u8; 64 * 24];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(n) => {
+                for chunk in buffer[..n].chunks(EVENT_SIZE) {
+                    // EV_KEY only.
+                    if let Some((1, code, value)) = parse_event(chunk)
+                        && raw_tx.send((code, value)).is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(250))
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+pub(crate) fn watch_every(devices: PathBuf, every: Duration) -> mpsc::Receiver<Gesture> {
     let (tx, rx) = mpsc::channel();
     let (raw_tx, raw_rx) = mpsc::channel::<(u16, i32)>();
     thread::spawn(move || {
@@ -125,42 +193,35 @@ pub fn watch(devices: PathBuf) -> mpsc::Receiver<Gesture> {
         }
     });
     thread::spawn(move || {
-        let mut open: Vec<PathBuf> = vec![];
+        // Devices with a reader. Readers remove their own entry as they end.
+        let open: Arc<Mutex<HashSet<Node>>> = Arc::default();
         loop {
             if let Ok(entries) = fs::read_dir(&devices) {
                 for entry in entries.flatten() {
-                    let path = entry.path();
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if !name.starts_with("event") || open.contains(&path) {
+                    if !entry.file_name().to_string_lossy().starts_with("event") {
                         continue;
                     }
-                    let Ok(mut file) = fs::File::open(&path) else {
+                    let Some(node) = node(entry.path()) else {
                         continue;
                     };
-                    open.push(path);
+                    if open.lock().map_or(true, |open| open.contains(&node)) {
+                        continue;
+                    }
+                    let Ok(file) = fs::File::open(&node.0) else {
+                        continue;
+                    };
+                    if let Ok(mut set) = open.lock() {
+                        set.insert(node.clone());
+                    }
+                    let reading = Reading {
+                        node,
+                        open: Arc::clone(&open),
+                    };
                     let raw_tx = raw_tx.clone();
-                    thread::spawn(move || {
-                        let mut buffer = [0u8; 64 * 24];
-                        loop {
-                            let Ok(n) = file.read(&mut buffer) else {
-                                return;
-                            };
-                            if n == 0 {
-                                return;
-                            }
-                            for chunk in buffer[..n].chunks(EVENT_SIZE) {
-                                // EV_KEY only.
-                                if let Some((1, code, value)) = parse_event(chunk)
-                                    && raw_tx.send((code, value)).is_err()
-                                {
-                                    return;
-                                }
-                            }
-                        }
-                    });
+                    thread::spawn(move || read_device(file, reading, raw_tx));
                 }
             }
-            thread::sleep(Duration::from_secs(30));
+            thread::sleep(every);
         }
     });
     rx
@@ -200,6 +261,32 @@ mod tests {
         }
         assert_eq!(d.feed(28, 1, 20_000), None);
         assert_eq!(d.check_hold(40_000), None);
+    }
+
+    fn event(code: u16, value: i32) -> Vec<u8> {
+        let mut bytes = vec![0u8; EVENT_SIZE];
+        let base = 2 * std::mem::size_of::<usize>();
+        bytes[base..base + 2].copy_from_slice(&1u16.to_ne_bytes());
+        bytes[base + 2..base + 4].copy_from_slice(&code.to_ne_bytes());
+        bytes[base + 4..base + 8].copy_from_slice(&value.to_ne_bytes());
+        bytes
+    }
+
+    /// A device that ended (here: a file at its end) is closed and opened again by a later scan,
+    /// where a remembered path once kept it shut for good.
+    #[test]
+    fn a_device_that_ended_is_opened_again_by_the_next_scan() {
+        let dir = std::env::temp_dir().join(format!("splendid-keys-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // One short Home press per opening; five openings in 3 s read as the panic gesture.
+        let mut press = event(773, 1);
+        press.extend(event(773, 0));
+        fs::write(dir.join("event3"), press).unwrap();
+        fs::write(dir.join("mouse0"), event(773, 1)).unwrap();
+        let gestures = watch_every(dir.clone(), Duration::from_millis(20));
+        let gesture = gestures.recv_timeout(Duration::from_secs(5));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(gesture, Ok(Gesture::Panic));
     }
 
     #[test]
