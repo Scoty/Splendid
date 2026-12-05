@@ -860,3 +860,68 @@ fn only_requests_the_paired_server_signed_are_obeyed() {
         .is_err()
     );
 }
+
+#[test]
+fn an_app_counts_as_played_after_a_minute_in_front() {
+    use crate::played::{PLAYED, Tracker, counts, load};
+    let f = Fixture::new();
+    let mut tracker = Tracker::default();
+    let t = 1_800_000_000;
+    tracker.update(&f, "netflix", t);
+    tracker.update(&f, "netflix", t + 30);
+    assert!(!f.p(PLAYED).exists(), "half a minute is not watching");
+    tracker.update(&f, "netflix", t + 61);
+    assert_eq!(load(&f).unwrap().apps["netflix"], t + 61);
+    // Another app for a few seconds does not count; Netflix keeps its time.
+    tracker.update(&f, "youtube.leanback.v4", t + 70);
+    tracker.update(&f, "youtube.leanback.v4", t + 90);
+    tracker.update(&f, "netflix", t + 95);
+    let played = load(&f).unwrap();
+    assert!(!played.apps.contains_key("youtube.leanback.v4"));
+    // The launcher, LG's own apps and odd ids are never recorded.
+    for app in [
+        APP,
+        "com.webos.app.livetv",
+        "com.webos.app.hdmi1",
+        "",
+        "a b",
+        "../x",
+    ] {
+        assert!(!counts(app), "{app}");
+    }
+    assert!(counts("youtube.leanback.v4") && counts("com.disney.disneyplus-prod"));
+}
+
+#[test]
+fn the_youtube_lounge_stream_is_read_chunk_by_chunk() {
+    use crate::youtube::{Chunks, Recorder, Session, Videos};
+    let events = r#"[[1,["c","SID-1","",8]],[2,["S","GS-1"]]]"#;
+    let more = r#"[[3,["nowPlaying",{"videoId":"dQw4w9WgXcQ","currentTime":"12.5","duration":"212.0","state":"1"}]],[4,["onStateChange",{"currentTime":"80.25","duration":"212.0","state":"2"}]]]"#;
+    let stream = format!(
+        "{}\n{events}\n{}\n{more}\n",
+        events.len() + 1,
+        more.len() + 1
+    );
+    let mut chunks = Chunks::default();
+    let mut session = Session::default();
+    let mut recorder = Recorder::new(Videos::default());
+    // Bytes arrive in pieces that cut through lengths and JSON alike.
+    let mut seen = vec![];
+    for piece in stream.as_bytes().chunks(7) {
+        seen.extend(chunks.feed(piece));
+    }
+    assert_eq!(seen.len(), 4);
+    for event in &seen {
+        recorder.event(&mut session, event, 1_800_000_000);
+    }
+    assert_eq!(session.sid.as_deref(), Some("SID-1"));
+    assert_eq!(session.gsession.as_deref(), Some("GS-1"));
+    assert_eq!(session.aid, 4);
+    let video = &recorder.videos.videos[0];
+    assert_eq!(video.id, "dQw4w9WgXcQ");
+    assert_eq!((video.position, video.duration), (80.25, 212.));
+    // Anything that is not a video id is ignored.
+    let bad = serde_json::json!([5, ["nowPlaying", {"videoId": "../../etc", "currentTime": "1"}]]);
+    recorder.event(&mut session, &bad, 1_800_000_001);
+    assert_eq!(recorder.videos.videos.len(), 1);
+}

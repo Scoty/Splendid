@@ -239,6 +239,7 @@ fn run() -> Result<Option<Value>> {
                     supervise::run(&system, boot, takeover).map(|_| None)
                 }
                 "agent" => agent::run(&system).map(|_| None),
+                "youtube" => splendid_helper::youtube::run(&system).map(|_| None),
                 "remote" => match arg(1) {
                     Some("set") => {
                         let (url, token, key) = (

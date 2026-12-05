@@ -392,7 +392,7 @@ pub fn signed_by_server(
 }
 
 /// Fresh random hex (from the kernel); a time-and-pid digest only if that cannot be read.
-fn random_hex(bytes: usize) -> String {
+pub(crate) fn random_hex(bytes: usize) -> String {
     use std::io::Read;
     let mut buf = vec![0u8; bytes];
     if std::fs::File::open("/dev/urandom")

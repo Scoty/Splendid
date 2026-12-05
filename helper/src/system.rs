@@ -41,6 +41,12 @@ pub trait System {
     /// SIGTERM (or SIGKILL when `hard`) one validated process.
     fn signal(&self, pid: u32, hard: bool) -> Result<()>;
     fn uid(&self) -> u32;
+    /// Wall-clock seconds since 1970.
+    fn now_s(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+    }
     /// Milliseconds since boot, including suspended time (`/proc/uptime`).
     fn uptime_ms(&self) -> u64
     where

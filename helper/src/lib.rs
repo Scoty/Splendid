@@ -13,10 +13,12 @@
 pub mod agent;
 pub mod home;
 pub mod keys;
+pub mod played;
 pub mod safety;
 pub mod supervise;
 pub mod system;
 pub mod telemetry;
+pub mod youtube;
 
 pub type Result<T> = std::result::Result<T, String>;
 
