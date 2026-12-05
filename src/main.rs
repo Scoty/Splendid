@@ -1974,7 +1974,8 @@ fn run() -> Result<(), String> {
     let bitcoin_updates = (webos && state.addon_on(addons::Addon::Crypto)).then(bitcoin_worker);
     let platform = Platform::new(webos);
     effects(
-        vec![Effect::Refresh, Effect::Root(None)],
+        // Home's Jellyfin/Plex rows load at start too, not only after linking or editing a row.
+        vec![Effect::Refresh, Effect::Root(None), Effect::StacksRefresh],
         &mut state,
         &platform,
         &preferences_path,
@@ -2824,10 +2825,15 @@ fn run() -> Result<(), String> {
                     }
                     WindowEvent::FocusLost => press = None,
                     WindowEvent::Shown | WindowEvent::Restored | WindowEvent::FocusGained => {
+                        let was_hidden = !visible;
                         visible = true;
                         state.dirty = true;
                         if webos {
                             pending.push(Effect::Refresh);
+                        }
+                        // Back from an app: Continue watching and Recently added may have moved.
+                        if was_hidden {
+                            pending.push(Effect::StacksRefresh);
                         }
                         // Back from the web player: media has the new watch time.
                         if let Some(id) = state.web_player_item.take()
