@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import sharp from 'sharp';
-import { buildArgs, launcher } from './launcher.mjs';
+import { buildArgs, launcher, prebuilt } from './launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build');
@@ -15,7 +15,7 @@ function run(command, args) {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${command} failed`);
 }
-run('cargo', buildArgs('--no-default-features'));
+if (!prebuilt) run('cargo', buildArgs('--no-default-features'));
 const binary = launcher(root);
 const scratch = await fs.mkdtemp(path.join(out, 'brand-gallery-'));
 try {

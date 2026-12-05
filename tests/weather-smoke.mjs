@@ -4,7 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import sharp from 'sharp';
-import { buildArgs, launcher } from './launcher.mjs';
+import { buildArgs, launcher, prebuilt } from './launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build');
@@ -153,7 +153,7 @@ const widgetsRoot = 'settings,down,down,down,down,down,enter';
 const weatherSection = `${widgetsRoot},down,down,down,enter`;
 const locationPage = `${weatherSection},down,enter`;
 try {
-  await run('cargo', buildArgs());
+  if (!prebuilt) await run('cargo', buildArgs());
   await writePreferences();
   await scenario('unconfigured', 'home,down');
   assert.equal(requests.length, 0, 'No geolocation or automatic city discovery');

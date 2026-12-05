@@ -4,6 +4,8 @@
 set -u
 cd "$(dirname "$0")/.."
 mkdir -p .build
+cargo build --locked --package splendid --profile "${SPLENDID_SMOKE_PROFILE:-dev}" || exit 1
+export SPLENDID_SMOKE_PREBUILT=1
 status=0
 pids=()
 tests=(smoke brands-smoke weather-smoke jellyfin-smoke translations-smoke)

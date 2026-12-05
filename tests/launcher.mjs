@@ -4,6 +4,10 @@ import path from 'node:path';
 // CI uses "smoke" (Cargo.toml): optimised, with the debug assertions their preview switches need.
 export const profile = process.env.SPLENDID_SMOKE_PROFILE || 'dev';
 
+// smoke-parallel.sh builds once before starting the scripts: parallel cargo runs would only wait
+// on each other's locks.
+export const prebuilt = Boolean(process.env.SPLENDID_SMOKE_PREBUILT);
+
 export const buildArgs = (...extra) => [
   'build',
   '--locked',
