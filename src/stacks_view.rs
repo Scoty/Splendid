@@ -5,16 +5,13 @@ use crate::stacks::{CardShape, StackItem};
 
 const CARD_RADIUS: f32 = crate::view::TILE_RADIUS;
 
-fn rows(state: &State) -> Vec<(String, &'static str, CardShape, Vec<StackItem>, bool)> {
+/// (title, source, shape, cards, ends with View Library, is Continue watching), top to bottom.
+type Row = (String, &'static str, CardShape, Vec<StackItem>, bool, bool);
+
+fn rows(state: &State) -> Vec<Row> {
     let mut rows = Vec::new();
-    for (i, stack) in state.preferences.stacks.iter().enumerate() {
-        if !stack.show {
-            continue;
-        }
-        let mut items = state.stack_items.get(i).cloned().unwrap_or_default();
-        if items.is_empty() {
-            continue;
-        }
+    for (i, stack) in crate::stacks::visible_rows(state) {
+        let mut items = crate::stacks::items(state, i).to_vec();
         items.truncate(crate::stacks::HOME_ROW_MAX);
         rows.push((
             stack.name.clone(),
@@ -22,6 +19,7 @@ fn rows(state: &State) -> Vec<(String, &'static str, CardShape, Vec<StackItem>, 
             stack.shape,
             items,
             crate::stacks::has_library(&stack.source),
+            i == crate::continue_watching::STACK,
         ));
     }
     // Desktop-only design QA: SPLENDID_STACK_PREVIEW=1 shows placeholder "New" and "Popular" rows.
@@ -33,6 +31,7 @@ fn rows(state: &State) -> Vec<(String, &'static str, CardShape, Vec<StackItem>, 
             CardShape::Poster,
             vec![StackItem::default(); 12],
             true,
+            false,
         ));
         rows.push((
             "Popular Movies".into(),
@@ -40,6 +39,7 @@ fn rows(state: &State) -> Vec<(String, &'static str, CardShape, Vec<StackItem>, 
             CardShape::Poster,
             vec![StackItem::default(); 12],
             true,
+            false,
         ));
     }
     rows
@@ -47,7 +47,9 @@ fn rows(state: &State) -> Vec<(String, &'static str, CardShape, Vec<StackItem>, 
 
 pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: f32) {
     let mut y = top;
-    for (row, (name, source, shape, items, library)) in rows(state).into_iter().enumerate() {
+    for (row, (name, source, shape, items, library, watching)) in
+        rows(state).into_iter().enumerate()
+    {
         if y > 1080. {
             // Off screen: not drawn, but the page can still scroll down to it.
             y += SECTION_TITLE_H + SECTION_TITLE_GAP + shape.size().1 + 48.;
@@ -89,8 +91,20 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
             );
             out.shadow(r, CARD_RADIUS, 26. + 14. * f, 8. + 4. * f, 0.16 + 0.1 * f);
             out.accent_glow(r, CARD_RADIUS, f, state);
+            let meta = item
+                .filter(|_| watching)
+                .and_then(|i| state.continue_meta.get(&i.id));
+            let app = meta
+                .and_then(|m| m.app_id.as_deref())
+                .and_then(|id| state.inventory.apps.iter().find(|a| a.id == id));
             if item.is_none() {
                 library_card(out, assets, r, f);
+            } else if let Some(app) = app {
+                crate::view::app_surface(out, assets, app, r);
+                // The mark at a Favorites tile's size (a little larger), centred on the card.
+                let (w, h) = (r.w * 0.6, r.w * 0.6 * 152. / 268.);
+                let mark = Rect::new(r.x + (r.w - w) / 2., r.y + (r.h - h) / 2. - 8., w, h);
+                crate::view::app_logo(out, assets, app, mark, state.preferences.language);
             } else if let Some(path) = item.and_then(|i| i.poster.as_ref()) {
                 out.draw.push(Draw::TintedImage(
                     path.clone(),
@@ -110,7 +124,9 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
                     },
                 );
             }
-            if item.is_some_and(|it| it.poster.is_none()) {
+            if let (Some(meta), Some(it)) = (meta, item) {
+                watching_overlay(out, assets, state, r, it, meta, app.is_some());
+            } else if item.is_some_and(|it| it.poster.is_none()) {
                 let it = item.unwrap();
                 out.text(
                     &it.title,
@@ -142,6 +158,81 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
         y = card_y + h + 48.;
     }
     out.page_bottom = out.page_bottom.max(y - 48.);
+}
+
+/// Continue watching: title, where it is and how far it got, over the card's lower part. App
+/// cards (apps that share no titles) say when the app was last used instead.
+fn watching_overlay(
+    out: &mut Scene,
+    assets: &Assets,
+    state: &State,
+    r: Rect,
+    item: &StackItem,
+    meta: &crate::continue_watching::Meta,
+    app_card: bool,
+) {
+    if app_card {
+        let label = format!("Continue in {}", meta.app);
+        let style = TextStyle::new(20.).weight(600);
+        let w = assets.width(&label, style) + 28.;
+        let pill = Rect::new(r.x + 16., r.y + r.h - 50., w, 34.);
+        out.shape(pill, 17., c(0x000000, 0.45));
+        out.text(
+            &label,
+            line_box(pill, style),
+            style,
+            c(0xffffff, 0.92),
+            true,
+        );
+        return;
+    }
+    let shade = Rect::new(r.x, r.y + r.h * 0.38, r.w, r.h * 0.62);
+    out.draw.push(Draw::RoundedGradient(
+        shade,
+        CARD_RADIUS,
+        c(0x000000, 0.),
+        c(0x000000, 0.78),
+    ));
+    let x = r.x + 22.;
+    let w = r.w - 44.;
+    let bar_y = r.y + r.h - 18.;
+    let mut y = r.y + r.h - 34.;
+    if let Some(progress) = meta.progress {
+        out.shape(Rect::new(x, bar_y, w, 5.), 2.5, c(0xffffff, 0.28));
+        let (a, b) = state.accent_colors();
+        let b = if state.preferences.accent.kind == "gradient" {
+            b
+        } else {
+            a
+        };
+        out.draw.push(Draw::HGradient(
+            Rect::new(x, bar_y, (w * progress.clamp(0.02, 1.)).max(6.), 5.),
+            2.5,
+            c(a, 1.),
+            c(b, 1.),
+        ));
+        y -= 8.;
+    }
+    let small = TextStyle::new(19.).weight(500);
+    let second = if meta.detail.is_empty() {
+        meta.app.clone()
+    } else {
+        format!("{}  ·  {}", meta.app, meta.detail)
+    };
+    out.text(
+        &second,
+        Rect::new(x, y - 24., w, 26.),
+        small,
+        c(0xffffff, 0.72),
+        false,
+    );
+    out.text(
+        &item.title,
+        Rect::new(x, y - 62., w, 36.),
+        heading_fixed(assets, 27., 700),
+        c(0xffffff, 0.96),
+        false,
+    );
 }
 
 /// Last card of a row: the grey View Library card that opens the whole list.

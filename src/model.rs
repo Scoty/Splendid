@@ -297,6 +297,9 @@ pub struct Preferences {
     pub plex: crate::plex::PlexLink,
     /// Last playback position, keyed by media item ID; never stores URLs or tokens.
     pub playback_progress: BTreeMap<String, u64>,
+    /// Continue watching: app id or source ("jellyfin", "plex") → when Splendid last launched
+    /// or played it (seconds since 1970). The root helper adds what it saw in front.
+    pub played: BTreeMap<String, u64>,
     /// Play opens Splendid's own player instead of the TV's (Settings › Player).
     pub luma_player: bool,
     /// Home widgets right of the headline (Settings › Widgets).
@@ -350,6 +353,7 @@ impl Default for Preferences {
             jellyfin: Default::default(),
             plex: Default::default(),
             playback_progress: BTreeMap::new(),
+            played: BTreeMap::new(),
             luma_player: true,
             widgets: Default::default(),
             addons: Default::default(),

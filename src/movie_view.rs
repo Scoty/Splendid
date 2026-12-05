@@ -502,7 +502,7 @@ pub fn warm(out: &mut Scene, state: &State) {
         return;
     };
     let Some(detail) = crate::stacks::row_stack(state, row)
-        .and_then(|stack| state.stack_items.get(stack)?.get(index))
+        .and_then(|stack| crate::stacks::items(state, stack).get(index))
         .and_then(|item| state.movie_cache.get(&item.id))
     else {
         return;

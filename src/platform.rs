@@ -34,6 +34,8 @@ pub fn redirect_to_home() -> Result<bool, String> {
 pub enum Request {
     Refresh,
     Launch(String),
+    /// An app opened at a title: id and launch parameters (`contentTarget` and the like).
+    LaunchWith(String, Value),
     /// Open Splendid's web player app with these launch parameters. They hold
     /// signed URLs and a token, so they are never logged.
     /// Open a title: Splendid Player (native) with `native` params when given, else, or when it
@@ -148,6 +150,19 @@ impl Platform {
                             call(
                                 "luna://com.webos.applicationManager/launch",
                                 json!({"id": id}),
+                            )
+                            .map(|_| ())
+                        }
+                    } else {
+                        Ok(())
+                    }),
+                    Request::LaunchWith(id, params) => Response::Launched(if webos {
+                        if !valid_app_id(&id) || !params.is_object() {
+                            Err("Invalid application identifier".into())
+                        } else {
+                            call(
+                                "luna://com.webos.applicationManager/launch",
+                                json!({"id": id, "params": params}),
                             )
                             .map(|_| ())
                         }

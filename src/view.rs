@@ -1273,6 +1273,88 @@ struct TileOptions {
     pinned: bool,
 }
 
+/// An app card's background: its brand surface, or the icon's own colour.
+pub(super) fn app_surface(out: &mut Scene, assets: &Assets, app: &App, rect: Rect) {
+    let logo = crate::branding::for_key(&app.brand);
+    let artwork = logo
+        .is_none()
+        .then(|| {
+            app.icon
+                .as_ref()
+                .and_then(|source| assets.artwork.get(source))
+        })
+        .flatten();
+    if let Some(image) = artwork.as_ref() {
+        let rgb = image.color;
+        out.shape(
+            rect,
+            TILE_RADIUS,
+            [
+                rgb[0] as f32 / 255.,
+                rgb[1] as f32 / 255.,
+                rgb[2] as f32 / 255.,
+                // App cards are always opaque: LG ships square JPEG/PNG icons
+                // that show as boxes on any translucent card.
+                1.,
+            ],
+        );
+    } else {
+        out.draw.push(Draw::TintedImage(
+            assets.path(format!("surfaces/{}.png", app.brand)),
+            rect,
+            TILE_RADIUS,
+            false,
+            [1.; 4],
+        ));
+    }
+}
+
+/// An app card's mark over its surface: the brand logo, the app's icon or its initials.
+pub(super) fn app_logo(
+    out: &mut Scene,
+    assets: &Assets,
+    app: &App,
+    rect: Rect,
+    language: crate::i18n::Language,
+) {
+    let logo = crate::branding::for_key(&app.brand);
+    let artwork = logo
+        .is_none()
+        .then(|| {
+            app.icon
+                .as_ref()
+                .and_then(|source| assets.artwork.get(source))
+        })
+        .flatten();
+    if let Some(brand) = logo {
+        let (ratio, h) = brand.artwork_size();
+        out.image(
+            assets.path(format!("logos/{}.lvec", app.brand)),
+            Rect::new(
+                rect.x + rect.w * (1. - ratio) / 2.,
+                rect.y + (rect.h - h) / 2.,
+                rect.w * ratio,
+                h,
+            ),
+            0.,
+            true,
+        );
+    } else if let Some(image) = artwork {
+        out.draw.push(Draw::AppImage(
+            image,
+            Rect::new(
+                rect.x + rect.w * 0.16,
+                rect.y + rect.h * 0.16,
+                rect.w * 0.68,
+                rect.h * 0.68,
+            ),
+            [1.; 4],
+        ));
+    } else {
+        brand_mark(out, assets, app, rect, language);
+    }
+}
+
 fn tile(
     out: &mut Scene,
     state: &State,
@@ -1341,68 +1423,11 @@ fn tile(
         );
     }
     out.accent_glow(rect, TILE_RADIUS, level, state);
-    let logo = crate::branding::for_key(&app.brand);
-    let artwork = logo
-        .is_none()
-        .then(|| {
-            app.icon
-                .as_ref()
-                .and_then(|source| assets.artwork.get(source))
-        })
-        .flatten();
-    if let Some(image) = artwork.as_ref() {
-        let rgb = image.color;
-        out.shape(
-            rect,
-            TILE_RADIUS,
-            [
-                rgb[0] as f32 / 255.,
-                rgb[1] as f32 / 255.,
-                rgb[2] as f32 / 255.,
-                // App cards are always opaque: LG ships square JPEG/PNG icons
-                // that show as boxes on any translucent card.
-                1.,
-            ],
-        );
-    } else {
-        out.draw.push(Draw::TintedImage(
-            assets.path(format!("surfaces/{}.png", app.brand)),
-            rect,
-            TILE_RADIUS,
-            false,
-            [1.; 4],
-        ));
-    }
+    app_surface(out, assets, app, rect);
     out.border(rect, TILE_RADIUS, 1., c(0xffffff, 0.063));
     out.focus_ring(rect, TILE_RADIUS, level, state);
     let surface_end = out.draw.len();
-    if let Some(brand) = logo {
-        let (ratio, h) = brand.artwork_size();
-        out.image(
-            assets.path(format!("logos/{}.lvec", app.brand)),
-            Rect::new(
-                rect.x + rect.w * (1. - ratio) / 2.,
-                rect.y + (rect.h - h) / 2.,
-                rect.w * ratio,
-                h,
-            ),
-            0.,
-            true,
-        );
-    } else if let Some(image) = artwork {
-        out.draw.push(Draw::AppImage(
-            image,
-            Rect::new(
-                rect.x + rect.w * 0.16,
-                rect.y + rect.h * 0.16,
-                rect.w * 0.68,
-                rect.h * 0.68,
-            ),
-            [1.; 4],
-        ));
-    } else {
-        brand_mark(out, assets, app, rect, state.preferences.language);
-    }
+    app_logo(out, assets, app, rect, state.preferences.language);
     if pinned {
         out.icon(
             assets,

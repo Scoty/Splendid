@@ -315,7 +315,7 @@ impl State {
         let stack = crate::stacks::row_stack(self, row)?;
         // The focused card first, then its neighbours on screen, one per
         // frame: by the time OK lands on one, its banner is usually on disk.
-        let items = self.stack_items.get(stack)?;
+        let items = crate::stacks::items(self, stack);
         let id = [
             index,
             index + 1,
@@ -328,7 +328,10 @@ impl State {
         .filter_map(|i| items.get(i))
         .map(|item| item.id)
         .find(|id| {
-            *id > 0 && !self.movie_cache.contains_key(id) && !self.movie_prefetch.1.contains(id)
+            *id > 0
+                && !crate::continue_watching::owns(*id)
+                && !self.movie_cache.contains_key(id)
+                && !self.movie_prefetch.1.contains(id)
         })?;
         self.movie_prefetch.1.insert(id);
         self.movie_prefetch_busy = Some((id, Instant::now()));

@@ -15,6 +15,8 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
 **Home**
 
 - Favorite apps and media rows ("stacks") from Jellyfin and Plex, each with a library page.
+- **Continue watching across apps**: unfinished Jellyfin, Plex and YouTube titles (up to three per
+  app) and cards for the other streaming apps, the app you used last first.
 - Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
 - One accent colour or gradient across the launcher and both players; fonts and UI resolution.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
@@ -40,8 +42,8 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
 
 **Add-ons**
 
-Video wallpapers, Home Assistant, Jellyfin, Plex, weather, TV status, crypto and HDMI preview are
-add-ons: switch off what you do not use and Splendid stops starting, polling and drawing it.
+Video wallpapers, Home Assistant, Continue watching, Jellyfin, Plex, weather, TV status, crypto and
+HDMI preview are add-ons: switch off what you do not use and Splendid stops starting, polling and drawing it.
 
 ![Add-ons](docs/screenshots/addons.jpg)
 
@@ -146,6 +148,9 @@ More in [development.md](development.md), [docs/ARCHITECTURE.md](docs/ARCHITECTU
 
 - No analytics, no accounts, no ads. The TV status widget and the remote server read the TV's own
   numbers and send them nowhere you did not set up.
+- Continue watching keeps its record on the TV: which apps were in front and when, and the YouTube
+  videos this TV played (ids and positions). Titles and thumbnails come from YouTube's public pages;
+  nothing is sent anywhere else. Switch the add-on off and nothing is recorded.
 - Settings, favorites and tokens stay in a local JSON file on the TV. The remote server keeps TV
   tokens only as hashes.
 - No API keys are built in. Ratings come from your own Jellyfin server's plugin.

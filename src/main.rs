@@ -2,6 +2,7 @@ mod addons;
 mod aerial_video;
 mod app_artwork;
 mod branding;
+mod continue_watching;
 mod diagnostics;
 mod font;
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
@@ -258,6 +259,14 @@ fn effects(
                 match addon {
                     addons::Addon::SmartHome => home.send(smart_home::Command::Pause(!on)),
                     addons::Addon::Jellyfin | addons::Addon::Plex if on => stacks_refresh(state),
+                    // Off: the row goes and the helper stops noting apps; on: both come back.
+                    addons::Addon::ContinueWatching => {
+                        continue_flag(state);
+                        continue_refresh(state);
+                    }
+                    addons::Addon::Jellyfin | addons::Addon::Plex => {
+                        continue_watching::rebuild(state)
+                    }
                     _ => {}
                 }
                 state.dirty = true;
@@ -287,6 +296,7 @@ fn effects(
                     continue;
                 }
                 if !state.launching {
+                    note_played(state, &id, preferences);
                     if platform.webos {
                         state.launching = true;
                         platform.send(Request::Launch(id));
@@ -303,6 +313,17 @@ fn effects(
                                 .language
                                 .format("desktopPreview", &[("app", title)]),
                         );
+                    }
+                }
+            }
+            Effect::LaunchWith(id, params) => {
+                if !state.launching {
+                    note_played(state, &id, preferences);
+                    if platform.webos {
+                        state.launching = true;
+                        platform.send(Request::LaunchWith(id, params));
+                    } else {
+                        state.notify(format!("Desktop preview: would open {id} with {params}"));
                     }
                 }
             }
@@ -352,6 +373,7 @@ fn effects(
                 }
             }
             Effect::MediaPlay(request) if plex::owns(request.id) => {
+                note_played(state, "plex", preferences);
                 if !state.launching {
                     state.launching = true;
                     plex_service()
@@ -359,6 +381,7 @@ fn effects(
                 }
             }
             Effect::MediaPlay(request) if jellyfin::owns(request.id) => {
+                note_played(state, "jellyfin", preferences);
                 if !state.launching {
                     state.launching = true;
                     jellyfin_service().send(jellyfin::Command::Play(
@@ -369,6 +392,7 @@ fn effects(
             }
             Effect::MediaPlay(_) => state.notify("Unknown media source"),
             Effect::Player(player::Command::Episode(id, season, number)) if plex::owns(id) => {
+                note_played(state, "plex", preferences);
                 state.launching = true;
                 plex_service().send(plex::Command::Play(
                     state.preferences.plex.clone(),
@@ -381,6 +405,7 @@ fn effects(
                 ));
             }
             Effect::Player(player::Command::Episode(id, season, number)) if jellyfin::owns(id) => {
+                note_played(state, "jellyfin", preferences);
                 state.launching = true;
                 jellyfin_service().send(jellyfin::Command::Play(
                     state.preferences.jellyfin.clone(),
@@ -860,6 +885,21 @@ fn jellyfin_form_start() {
 }
 
 /// Apply Jellyfin replies; stacks refresh with the media ones (30 min).
+/// YouTube titles and thumbnails as they arrive.
+fn continue_tick(state: &mut State) {
+    if !state.addon_on(addons::Addon::ContinueWatching) {
+        return;
+    }
+    let mut changed = false;
+    while let Ok((id, info)) = youtube_info_service().receiver.lock().unwrap().try_recv() {
+        state.continue_sources.youtube_info.insert(id, info);
+        changed = true;
+    }
+    if changed {
+        continue_watching::rebuild(state);
+    }
+}
+
 fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform: &Platform) {
     let mut found = vec![];
     if let Some(form) = JELLYFIN_FORM.lock().unwrap().as_ref() {
@@ -994,6 +1034,10 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
             jellyfin::Response::Views(views) => state.jellyfin_views = views,
             jellyfin::Response::Details(detail) => state.media_detail(*detail),
             jellyfin::Response::Album(album) => state.album_details(*album),
+            jellyfin::Response::Continue(items) => {
+                state.continue_sources.jellyfin = items;
+                continue_watching::rebuild(state);
+            }
             jellyfin::Response::Play(mut request) => {
                 state.launching = false;
                 // Albums play in the background; the album card stays open.
@@ -1097,6 +1141,10 @@ fn plex_tick(state: &mut State, preferences_path: &std::path::Path, platform: &P
             }
             plex::Response::Views(views) => state.plex_views = views,
             plex::Response::Details(detail) => state.media_detail(*detail),
+            plex::Response::Continue(items) => {
+                state.continue_sources.plex = items;
+                continue_watching::rebuild(state);
+            }
             plex::Response::Play(mut request) => {
                 state.launching = false;
                 if let Some(card) = state.movie.as_ref() {
@@ -1288,7 +1336,80 @@ fn web_player_params(state: &State, request: &player::OpenRequest) -> serde_json
     })
 }
 
+fn youtube_info_service() -> &'static continue_watching::InfoService {
+    static SERVICE: std::sync::OnceLock<continue_watching::InfoService> =
+        std::sync::OnceLock::new();
+    SERVICE.get_or_init(|| {
+        let cache = if std::path::Path::new("/media/developer/uk.scoty.splendid").exists() {
+            std::path::PathBuf::from("/media/developer/uk.scoty.splendid/posters")
+        } else {
+            std::env::temp_dir().join("splendid-posters")
+        };
+        continue_watching::InfoService::new(cache)
+    })
+}
+
+/// Continue watching: what the root helper recorded, the servers' unfinished titles and
+/// YouTube titles still unknown; the row is rebuilt as each arrives.
+fn continue_refresh(state: &mut State) {
+    let dir = continue_watching::state_dir(cfg!(feature = "webos"));
+    if !state.addon_on(addons::Addon::ContinueWatching) {
+        state.continue_items.clear();
+        state.continue_meta.clear();
+        return;
+    }
+    state.continue_sources.played = continue_watching::read_played(dir.as_deref());
+    state.continue_sources.youtube_local = continue_watching::read_youtube(dir.as_deref());
+    if state.preferences.jellyfin.linked() && state.addon_on(addons::Addon::Jellyfin) {
+        jellyfin_service().send(jellyfin::Command::Continue(
+            state.preferences.jellyfin.clone(),
+        ));
+    }
+    if state.preferences.plex.linked() && state.addon_on(addons::Addon::Plex) {
+        plex_service().send(plex::Command::Continue(state.preferences.plex.clone()));
+    }
+    youtube_info_service().send(continue_watching::missing_info(state));
+    continue_watching::rebuild(state);
+}
+
+/// The root helper records the app in front only while Continue watching is on: off leaves a
+/// flag in its inbox.
+fn continue_flag(state: &State) {
+    let Some(inbox) = safety_link::run_dir(cfg!(feature = "webos")).map(|d| d.join("inbox")) else {
+        return;
+    };
+    let flag = inbox.join("played-off");
+    if state.addon_on(addons::Addon::ContinueWatching) {
+        let _ = std::fs::remove_file(flag);
+    } else if inbox.is_dir() {
+        let _ = std::fs::write(flag, b"");
+    }
+}
+
+/// What Splendid itself launched or played, for the row's order.
+fn note_played(state: &mut State, key: &str, preferences: &std::path::Path) {
+    if !state.addon_on(addons::Addon::ContinueWatching) {
+        return;
+    }
+    state
+        .preferences
+        .played
+        .insert(key.to_owned(), continue_watching::now());
+    if state.preferences.played.len() > 60
+        && let Some(oldest) = state
+            .preferences
+            .played
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(k, _)| k.clone())
+    {
+        state.preferences.played.remove(&oldest);
+    }
+    let _ = storage::save(preferences, &state.preferences);
+}
+
 fn stacks_refresh(state: &mut State) {
+    continue_refresh(state);
     if state.preferences.plex.linked() && state.addon_on(addons::Addon::Plex) {
         let wanted = state
             .preferences
@@ -1982,6 +2103,7 @@ fn run() -> Result<(), String> {
         &weather_service,
         &home_service,
     );
+    continue_flag(&state);
     startup_stage("preferences and workers");
 
     if webos {
@@ -2572,6 +2694,7 @@ fn run() -> Result<(), String> {
         }
         jellyfin_tick(&mut state, &preferences_path, &platform);
         plex_tick(&mut state, &preferences_path, &platform);
+        continue_tick(&mut state);
         // Poll a native worker rather than doing any media I/O in the render loop.
         while let Some(update) = player_backend::poll() {
             if let Some(session) = state.playback.as_mut() {
@@ -3400,6 +3523,7 @@ fn run() -> Result<(), String> {
         }
         jellyfin_tick(&mut state, &preferences_path, &platform);
         plex_tick(&mut state, &preferences_path, &platform);
+        continue_tick(&mut state);
         library_tick(&mut state, &preferences_path);
         if state.music.tick() {
             state.music_changed();

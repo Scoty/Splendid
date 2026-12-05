@@ -7,16 +7,17 @@ that does only that.
 
 ## Built-in add-ons
 
-| Id                | Name             | What it brings                        | What it costs                 | Default |
-| ----------------- | ---------------- | ------------------------------------- | ----------------------------- | ------- |
-| `video-wallpaper` | Video wallpapers | Aerial videos behind Home             | The video decoder and network | on      |
-| `smart-home`      | Home Assistant   | Smart Home tab, tiles, cameras        | A live connection             | on      |
-| `jellyfin`        | Jellyfin         | Rows, libraries and playback          | Network on refresh            | on      |
-| `plex`            | Plex             | Rows, libraries and playback          | Network on refresh            | on      |
-| `weather`         | Weather          | Forecast widget and headline          | Network every 15 min          | on      |
-| `telemetry`       | TV status        | CPU, memory, temperature, panel hours | Counters every 5 s            | on      |
-| `hdmi`            | HDMI input       | Live preview tile of an HDMI input    | Checks HDMI signals           | on      |
-| `crypto`          | Crypto prices    | Price widget with charts              | Network every 30 s            | off     |
+| Id                  | Name              | What it brings                            | What it costs                                  | Default |
+| ------------------- | ----------------- | ----------------------------------------- | ---------------------------------------------- | ------- |
+| `video-wallpaper`   | Video wallpapers  | Aerial videos behind Home                 | The video decoder and network                  | on      |
+| `smart-home`        | Home Assistant    | Smart Home tab, tiles, cameras            | A live connection                              | on      |
+| `continue-watching` | Continue watching | Unfinished titles from your apps, on Home | Notes the app in front every 5 s (root helper) | on      |
+| `jellyfin`          | Jellyfin          | Rows, libraries and playback              | Network on refresh                             | on      |
+| `plex`              | Plex              | Rows, libraries and playback              | Network on refresh                             | on      |
+| `weather`           | Weather           | Forecast widget and headline              | Network every 15 min                           | on      |
+| `telemetry`         | TV status         | CPU, memory, temperature, panel hours     | Counters every 5 s                             | on      |
+| `hdmi`              | HDMI input        | Live preview tile of an HDMI input        | Checks HDMI signals                            | on      |
+| `crypto`            | Crypto prices     | Price widget with charts                  | Network every 30 s                             | off     |
 
 How it works (`src/addons.rs`):
 
@@ -25,6 +26,14 @@ How it works (`src/addons.rs`):
 - `State::addon_on(addon)` is the one question every subsystem asks. It is false for every add-on
   during a **safe start** (the safety net's answer to a crash loop; see
   [SAFETY-NET.md](SAFETY-NET.md)), so a bad add-on cannot keep Splendid from starting.
+- **Continue watching** (`src/continue_watching.rs`, `helper/src/played.rs`,
+  `helper/src/youtube.rs`): one Home row across apps, the app used most recently first, at most
+  three titles each. Jellyfin and Plex give their unfinished titles; YouTube's come from the TV's
+  own YouTube app, which the root helper follows the way a linked phone does (YouTube's "lounge",
+  found through DIAL on the TV, no Google account); Netflix, Prime Video, Disney+, Max,
+  SkyShowtime, Apple TV and other apps share nothing, so each is one card that opens the app on its
+  own continue-watching row. With the add-on off the helper records nothing (`inbox/played-off`).
+  While it is on, Jellyfin's Resume and Plex's On Deck rows are folded into it.
 - Switching one off stops its work at once: Home Assistant pauses its connection, the weather and
   price workers stop polling, rows from a switched-off media source disappear, widgets of a
   switched-off add-on cannot be placed, and video wallpapers fall back to a photo.

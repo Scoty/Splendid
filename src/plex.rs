@@ -48,6 +48,8 @@ pub enum Command {
     Views(PlexLink),
     Details(PlexLink, i64),
     Play(PlexLink, PlayRequest),
+    /// Unfinished titles for Home's Continue watching row.
+    Continue(PlexLink),
 }
 
 pub enum Response {
@@ -58,6 +60,7 @@ pub enum Response {
     Views(Vec<(String, String)>),
     Details(Box<Detail>),
     Play(Box<crate::player::OpenRequest>),
+    Continue(Vec<(StackItem, crate::continue_watching::Meta)>),
 }
 
 pub struct Service {
@@ -84,6 +87,9 @@ impl Service {
                         ATTEMPT.fetch_add(1, Ordering::SeqCst);
                     }
                     Command::Fetch(link, stacks) => fetch(&reply, &cache, &link, stacks),
+                    Command::Continue(link) => {
+                        let _ = reply.send(Response::Continue(continue_items(&cache, &link)));
+                    }
                     Command::Views(link) => {
                         let _ = reply.send(Response::Views(views(&agent(), &link)));
                     }
@@ -455,6 +461,66 @@ fn fetch(
         }
         let _ = reply.send(Response::Items(index, cards));
     }
+}
+
+/// Unfinished titles (On Deck), one per show: a wide picture (an episode's still, a film's
+/// backdrop), how far it got and when.
+fn continue_items(
+    cache: &Path,
+    link: &PlexLink,
+) -> Vec<(StackItem, crate::continue_watching::Meta)> {
+    let agent = agent();
+    let mut out = vec![];
+    let mut seen = vec![];
+    for item in collection_items(&agent, link, "ondeck", 12) {
+        let (key, title, _) = card_target(&item);
+        if key.is_empty() || seen.contains(&key) {
+            continue;
+        }
+        seen.push(key.clone());
+        let episode = text(&item, "type") == "episode";
+        let number = |k: &str| item.get(k).and_then(Value::as_i64).unwrap_or(0);
+        let detail = if episode {
+            format!("S{} E{}", number("parentIndex"), number("index"))
+        } else {
+            String::new()
+        };
+        let picture = if episode {
+            text(&item, "thumb")
+        } else {
+            Some(text(&item, "art"))
+                .filter(|a| !a.is_empty())
+                .unwrap_or_else(|| text(&item, "thumb"))
+        };
+        let id = card_id(&key);
+        let poster = (!picture.is_empty())
+            .then(|| {
+                crate::media::download_as(
+                    &agent,
+                    cache,
+                    &format!("plex-cw-{}", card_id(&text(&item, "ratingKey"))),
+                    &image_url(link, &picture, 640, 360),
+                )
+            })
+            .flatten();
+        let duration = number("duration");
+        let progress =
+            (duration > 0).then(|| (number("viewOffset") as f32 / duration as f32).clamp(0., 1.));
+        out.push((
+            StackItem { title, poster, id },
+            crate::continue_watching::Meta {
+                app: "Plex".into(),
+                progress,
+                detail,
+                at: u64::try_from(number("lastViewedAt")).unwrap_or(0),
+                ..Default::default()
+            },
+        ));
+        if out.len() >= crate::continue_watching::PER_APP {
+            break;
+        }
+    }
+    out
 }
 
 /// Cards per Library page: eight rows of six.

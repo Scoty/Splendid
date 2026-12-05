@@ -67,12 +67,28 @@ pub fn has_library(source: &str) -> bool {
 
 /// Posters the n-th visible row shows on Home (the library card not counted).
 pub fn row_shown(state: &crate::state::State, row: usize) -> usize {
-    visible_rows(state).nth(row).map_or(0, |(i, _)| {
-        state
-            .stack_items
-            .get(i)
-            .map_or(0, |v| v.len().min(HOME_ROW_MAX))
-    })
+    visible_rows(state)
+        .nth(row)
+        .map_or(0, |(i, _)| items(state, i).len().min(HOME_ROW_MAX))
+}
+
+/// Cards of a row by its stack index ([`crate::continue_watching::STACK`] for Continue
+/// watching, which is not in `preferences.stacks`).
+pub fn items(state: &crate::state::State, stack: usize) -> &[StackItem] {
+    if stack == crate::continue_watching::STACK {
+        &state.continue_items
+    } else {
+        state.stack_items.get(stack).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// A row's configuration by its stack index.
+pub fn config(state: &crate::state::State, stack: usize) -> Option<&StackConfig> {
+    if stack == crate::continue_watching::STACK {
+        Some(&crate::continue_watching::CONFIG)
+    } else {
+        state.preferences.stacks.get(stack)
+    }
 }
 
 /// Number of cards in the n-th visible stack row, with the "View Library"
@@ -96,17 +112,40 @@ pub fn row_stack(state: &crate::state::State, row: usize) -> Option<usize> {
     visible_rows(state).nth(row).map(|(i, _)| i)
 }
 
-fn visible_rows(state: &crate::state::State) -> impl Iterator<Item = (usize, &StackConfig)> + '_ {
-    state
-        .preferences
-        .stacks
-        .iter()
-        .enumerate()
-        .filter(|(i, s)| {
-            s.show
-                && source_enabled(state, &s.source)
-                && state.stack_items.get(*i).is_some_and(|v| !v.is_empty())
-        })
+/// Rows Home shows, top to bottom: Continue watching first (when on and not empty), then the
+/// configured rows. Each with its stack index.
+pub fn visible_rows(
+    state: &crate::state::State,
+) -> impl Iterator<Item = (usize, &StackConfig)> + '_ {
+    let on = state.addon_on(crate::addons::Addon::ContinueWatching);
+    let watching = (on && !state.continue_items.is_empty()).then(|| {
+        (
+            crate::continue_watching::STACK,
+            &*crate::continue_watching::CONFIG,
+        )
+    });
+    watching.into_iter().chain(
+        state
+            .preferences
+            .stacks
+            .iter()
+            .enumerate()
+            .filter(move |(i, s)| {
+                s.show
+                    && source_enabled(state, &s.source)
+                    // Continue watching already has the servers' unfinished titles.
+                    && !(on && resume_row(s))
+                    && state.stack_items.get(*i).is_some_and(|v| !v.is_empty())
+            }),
+    )
+}
+
+/// A server's own "continue watching" row (Jellyfin's Resume, Plex's On Deck).
+pub fn resume_row(stack: &StackConfig) -> bool {
+    matches!(
+        (stack.source.as_str(), stack.collection.as_str()),
+        ("jellyfin", "resume") | ("plex", "ondeck")
+    )
 }
 
 /// The add-on that provides a stack source.

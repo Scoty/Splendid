@@ -19,6 +19,7 @@ pub enum Addon {
     Crypto,
     Hdmi,
     Telemetry,
+    ContinueWatching,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,9 +52,10 @@ pub struct Info {
 
 impl Addon {
     /// Settings order.
-    pub const ALL: [Addon; 8] = [
+    pub const ALL: [Addon; 9] = [
         Addon::VideoWallpaper,
         Addon::SmartHome,
+        Addon::ContinueWatching,
         Addon::Jellyfin,
         Addon::Plex,
         Addon::Weather,
@@ -120,6 +122,14 @@ impl Addon {
                 group: Group::Widgets,
                 default_on: true,
             },
+            Addon::ContinueWatching => Info {
+                id: "continue-watching",
+                name: "Continue watching",
+                summary: "Unfinished titles from your apps, on Home",
+                cost: "Notes the app in front · every 5 s",
+                group: Group::Media,
+                default_on: true,
+            },
             Addon::Telemetry => Info {
                 id: "telemetry",
                 name: "TV status",
@@ -179,6 +189,6 @@ mod tests {
         saved.insert("crypto".into(), true);
         assert!(!Addon::Weather.enabled_in(&saved));
         assert!(Addon::Crypto.enabled_in(&saved));
-        assert_eq!(summary(&saved), "7 of 8 on");
+        assert_eq!(summary(&saved), "8 of 9 on");
     }
 }

@@ -73,6 +73,8 @@ pub enum Command {
     Album(JellyfinLink, i64),
     /// Play an album card from this song, in order or shuffled.
     PlayAlbum(JellyfinLink, i64, usize, bool),
+    /// Unfinished titles for Home's Continue watching row.
+    Continue(JellyfinLink),
 }
 
 pub enum Response {
@@ -85,6 +87,7 @@ pub enum Response {
     Details(Box<Detail>),
     Play(Box<crate::player::OpenRequest>),
     Album(Box<crate::state::album::Album>),
+    Continue(Vec<(StackItem, crate::continue_watching::Meta)>),
 }
 
 pub struct Service {
@@ -113,6 +116,9 @@ impl Service {
                         ATTEMPT.fetch_add(1, Ordering::SeqCst);
                     }
                     Command::Fetch(link, stacks) => fetch(&reply, &cache, &link, stacks),
+                    Command::Continue(link) => {
+                        let _ = reply.send(Response::Continue(continue_items(&cache, &link)));
+                    }
                     Command::Views(link) => {
                         let _ = reply.send(Response::Views(views(&agent(), &link)));
                     }
@@ -624,6 +630,83 @@ fn fetch(
         }
         let _ = reply.send(Response::Items(index, cards));
     }
+}
+
+/// Unfinished titles, newest first, one per series: a wide picture (an episode's still, a
+/// film's backdrop), how far it got and when.
+fn continue_items(
+    cache: &Path,
+    link: &JellyfinLink,
+) -> Vec<(StackItem, crate::continue_watching::Meta)> {
+    let agent = agent();
+    let items = list(get(
+        &agent,
+        link,
+        &format!(
+            "/UserItems/Resume?userId={}&MediaTypes=Video&Limit=12&EnableUserData=true&{FIELDS}",
+            link.user_id
+        ),
+    ));
+    let mut out = vec![];
+    let mut seen = vec![];
+    for item in &items {
+        let (target, title) = card_target(item);
+        let item_id = text(item, "Id");
+        if target.is_empty() || item_id.is_empty() || seen.contains(&target) {
+            continue;
+        }
+        seen.push(target.clone());
+        let episode = text(item, "Type") == "Episode";
+        let detail = if episode {
+            let (season, number) = season_number(item);
+            format!("S{season} E{number}")
+        } else {
+            String::new()
+        };
+        let has_backdrop = item
+            .get("BackdropImageTags")
+            .and_then(Value::as_array)
+            .is_some_and(|v| !v.is_empty());
+        let kind = if episode {
+            "Primary"
+        } else if has_backdrop {
+            "Backdrop/0"
+        } else {
+            "Thumb"
+        };
+        let poster = crate::media::download_as(
+            &agent,
+            cache,
+            &format!("jf-cw-{}", card_id(&item_id)),
+            &image_url(link, &item_id, kind, "fillWidth=640"),
+        );
+        let user = &item["UserData"];
+        let progress = user["PlayedPercentage"]
+            .as_f64()
+            .map(|p| (p / 100.).clamp(0., 1.) as f32);
+        let at = user["LastPlayedDate"]
+            .as_str()
+            .and_then(crate::continue_watching::iso_seconds)
+            .unwrap_or(0);
+        out.push((
+            StackItem {
+                title,
+                poster,
+                id: card_id(&target),
+            },
+            crate::continue_watching::Meta {
+                app: "Jellyfin".into(),
+                progress,
+                detail,
+                at,
+                ..Default::default()
+            },
+        ));
+        if out.len() >= crate::continue_watching::PER_APP {
+            break;
+        }
+    }
+    out
 }
 
 /// Cards per Library page: eight rows of six.

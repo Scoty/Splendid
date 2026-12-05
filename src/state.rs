@@ -339,6 +339,8 @@ pub enum Effect {
     /// Refresh apps: read the inventory and every app icon again.
     Reload,
     Launch(String),
+    /// Open an app at a title (deep link): app id and its launch parameters.
+    LaunchWith(String, serde_json::Value),
     Quit,
     Weather(weather::Command),
     HomeAssistant(crate::smart_home::Command),
@@ -433,6 +435,10 @@ pub struct State {
     pub root: Option<crate::platform::RootStatus>,
     /// Fetched cards per configured stack (same order as preferences.stacks).
     pub stack_items: Vec<Vec<crate::stacks::StackItem>>,
+    /// Home's Continue watching row (across apps) and what each card shows besides its picture.
+    pub continue_items: Vec<crate::stacks::StackItem>,
+    pub continue_meta: std::collections::HashMap<i64, crate::continue_watching::Meta>,
+    pub continue_sources: crate::continue_watching::Sources,
     /// Device code shown on the link page: (user code, site).
     /// Bookmark folders and collections of the linked account: (id, label).
     /// Last link or fetch problem, shown on the link page.
@@ -645,6 +651,9 @@ impl State {
             preferences,
             accent_transition: None,
             stack_items: vec![],
+            continue_items: vec![],
+            continue_meta: Default::default(),
+            continue_sources: Default::default(),
             jellyfin_servers: vec![],
             jellyfin_selected: None,
             jellyfin_code: None,
@@ -3537,11 +3546,28 @@ impl State {
                     return vec![];
                 };
                 if index >= crate::stacks::row_shown(self, row)
-                    && crate::stacks::has_library(&self.preferences.stacks[stack].source)
+                    && crate::stacks::config(self, stack)
+                        .is_some_and(|c| crate::stacks::has_library(&c.source))
                 {
                     return self.open_library(row, index);
                 }
-                let items = self.stack_items.get(stack).map_or(&[][..], Vec::as_slice);
+                let items = crate::stacks::items(self, stack);
+                // Continue watching: YouTube videos and other apps open in their app.
+                if let Some(action) = items
+                    .get(index)
+                    .and_then(|item| self.continue_meta.get(&item.id))
+                    .and_then(|meta| meta.action.clone())
+                {
+                    return vec![match action {
+                        crate::continue_watching::Action::App(id) => Effect::Launch(id),
+                        crate::continue_watching::Action::YouTube { video, start } => {
+                            Effect::LaunchWith(
+                                crate::continue_watching::YOUTUBE_APP.into(),
+                                crate::continue_watching::youtube_params(&video, start),
+                            )
+                        }
+                    }];
+                }
                 if let Some(item) = items.get(index).filter(|i| crate::jellyfin::is_album(i.id)) {
                     return self.open_album(item.clone(), Target::StackCard(row, index));
                 }
