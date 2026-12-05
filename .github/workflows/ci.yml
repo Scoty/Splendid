@@ -17,9 +17,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 # Checks, the rendering smoke tests and the TV package run side by side; the dev build or release
-# waits for all three. Generated assets are cached by their inputs.
-env:
-  ASSETS_KEY: assets-${{ hashFiles('assets/**', 'appinfo.json', 'tools/*.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}
+# waits for all three. Generated assets are cached by their inputs (the same key in both jobs).
 
 jobs:
   check:
@@ -80,7 +78,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .build/assets
-          key: ${{ env.ASSETS_KEY }}
+          key: assets-${{ hashFiles('assets/**', 'appinfo.json', 'tools/*.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}
       - name: Install desktop and asset dependencies
         run: |
           apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
@@ -137,7 +135,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .build/assets
-          key: ${{ env.ASSETS_KEY }}
+          key: assets-${{ hashFiles('assets/**', 'appinfo.json', 'tools/*.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}
       - name: Install packaging dependencies
         env:
           ASSETS_CACHED: ${{ steps.assets.outputs.cache-hit }}
