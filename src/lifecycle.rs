@@ -67,42 +67,144 @@ pub fn parse(reply: &serde_json::Value) -> Option<Event> {
 
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 fn spawn(app_id: String, method: &'static str) -> Option<Receiver<Event>> {
-    let (sender, events) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("splendid-lifecycle".into())
-        .spawn(move || {
-            let mut bus = match crate::luna::Bus::open() {
-                Ok(bus) => bus,
-                Err(error) => {
-                    eprintln!("Splendid lifecycle: {error}");
-                    return;
-                }
-            };
-            let uri = format!("luna://com.webos.applicationManager/{method}");
-            if let Err(error) = bus.subscribe(&uri, &serde_json::json!({ "id": app_id })) {
-                eprintln!("Splendid lifecycle: {method}: {error}");
-                return;
+    match helpers::register(&app_id, method) {
+        Ok(events) => Some(events),
+        Err(error) => {
+            eprintln!("Splendid lifecycle: {error}");
+            None
+        }
+    }
+}
+
+/// The call goes through LG's libhelpers, as SDL's would: it registers its bus connection under
+/// the app id it derives from the executable's path, which is how SAM knows the caller (an
+/// anonymous connection is refused with "cannot find caller id"). Replies arrive on libhelpers'
+/// own thread.
+#[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+mod helpers {
+    use super::Event;
+    use libc::{c_char, c_int, c_ulong, c_void};
+    use std::{
+        ffi::{CStr, CString},
+        ptr,
+        sync::{
+            Mutex, OnceLock,
+            mpsc::{Receiver, Sender, channel},
+        },
+    };
+
+    /// libhelpers' call context (layout from SDL-webOS's `SDL_webos_helpers_sym.h`).
+    #[repr(C)]
+    struct HContext {
+        callback: extern "C" fn(*mut c_void, *mut c_void, *mut HContext) -> c_int,
+        userdata: *mut c_void,
+        unknown: *mut c_void,
+        multiple: c_int,
+        public: c_int,
+        token: c_ulong,
+    }
+
+    type Call = unsafe extern "C" fn(*const c_char, *const c_char, *mut HContext) -> c_int;
+    type Message = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+
+    struct Shared {
+        message: Message,
+        events: Mutex<Sender<Event>>,
+        method: &'static str,
+    }
+
+    static SHARED: OnceLock<Shared> = OnceLock::new();
+
+    extern "C" fn reply(
+        _handle: *mut c_void,
+        message: *mut c_void,
+        _context: *mut HContext,
+    ) -> c_int {
+        let Some(shared) = SHARED.get() else {
+            return 1;
+        };
+        if message.is_null() {
+            return 1;
+        }
+        // SAFETY: libhelpers passes a live message; its text is copied before returning.
+        let text = unsafe { (shared.message)(message) };
+        if text.is_null() {
+            return 1;
+        }
+        // SAFETY: a NUL-terminated string owned by the message.
+        let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return 1;
+        };
+        if value["returnValue"] == false {
+            eprintln!("Splendid lifecycle: {} refused: {value}", shared.method);
+        } else if let Some(event) = super::parse(&value) {
+            if let Ok(sender) = shared.events.lock() {
+                let _ = sender.send(event);
             }
-            loop {
-                for reply in bus.pump() {
-                    if reply["returnValue"] == false {
-                        eprintln!("Splendid lifecycle: {method} refused: {reply}");
-                        return;
-                    }
-                    if reply["event"] == "registered" || reply["subscribed"] == true {
-                        eprintln!("Splendid lifecycle: registered with {method}");
-                    }
-                    if let Some(event) = parse(&reply)
-                        && sender.send(event).is_err()
-                    {
-                        return;
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        })
-        .ok()?;
-    Some(events)
+        } else {
+            eprintln!("Splendid lifecycle: {}: {value}", shared.method);
+        }
+        1
+    }
+
+    fn symbol(library: *mut c_void, name: &str) -> *mut c_void {
+        let Ok(name) = CString::new(name) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: a valid library handle and NUL-terminated name.
+        unsafe { libc::dlsym(library, name.as_ptr()) }
+    }
+
+    pub fn register(app_id: &str, method: &'static str) -> Result<Receiver<Event>, String> {
+        let name = CString::new("libhelpers.so.2").map_err(|e| e.to_string())?;
+        // SAFETY: plain dlopen of a system library SDL has already loaded; never closed.
+        let library = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW) };
+        if library.is_null() {
+            return Err("libhelpers.so.2 is not available".into());
+        }
+        let call = symbol(library, "HLunaServiceCall");
+        let message = symbol(library, "HLunaServiceMessage");
+        if call.is_null() || message.is_null() {
+            return Err("libhelpers has no HLunaServiceCall".into());
+        }
+        // SAFETY: both symbols have these C signatures (SDL-webOS declares them the same way).
+        let (call, message) = unsafe {
+            (
+                std::mem::transmute::<*mut c_void, Call>(call),
+                std::mem::transmute::<*mut c_void, Message>(message),
+            )
+        };
+        let (sender, events) = channel();
+        SHARED
+            .set(Shared {
+                message,
+                events: Mutex::new(sender),
+                method,
+            })
+            .map_err(|_| "Already registered")?;
+        let uri = CString::new(format!("luna://com.webos.applicationManager/{method}"))
+            .map_err(|e| e.to_string())?;
+        let payload = CString::new(serde_json::json!({ "id": app_id }).to_string())
+            .map_err(|e| e.to_string())?;
+        // A subscription on the public bus, as SDL makes it. libhelpers keeps the context for the
+        // subscription's lifetime, so it is never freed.
+        let context = Box::leak(Box::new(HContext {
+            callback: reply,
+            userdata: ptr::null_mut(),
+            unknown: ptr::null_mut(),
+            multiple: 1,
+            public: 1,
+            token: 0,
+        }));
+        // SAFETY: valid strings and a context that lives for the rest of the process.
+        let status = unsafe { call(uri.as_ptr(), payload.as_ptr(), context) };
+        if status != 0 {
+            return Err(format!("{method} could not be sent ({status})"));
+        }
+        eprintln!("Splendid lifecycle: {method} sent for {app_id}");
+        Ok(events)
+    }
 }
 
 #[cfg(not(all(feature = "webos", target_os = "linux", target_arch = "arm")))]
