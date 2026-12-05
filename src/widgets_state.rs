@@ -520,6 +520,14 @@ impl State {
                 self.widget_detail = Some(Detail::Crypto { coin: 0 });
                 self.change_focus(Target::WidgetCoin(0));
             }
+            Kind::Climate => {
+                // The rooms on the Smart Home tab.
+                self.open(2);
+                if let Some(room) = self.ha_panels.rooms.first() {
+                    self.change_focus(Target::SmartEntity(room.id.clone()));
+                }
+                return vec![];
+            }
             Kind::Telemetry => {
                 // The TV status opens the TV controls (Settings › System).
                 self.open_settings();
@@ -811,7 +819,7 @@ impl State {
                 rows.push(row("Add to Home", None, false, false));
                 rows
             }
-            P::Text => [Kind::Weather, Kind::Crypto, Kind::Smart]
+            P::Text => [Kind::Weather, Kind::Crypto, Kind::Smart, Kind::Climate]
                 .iter()
                 .map(|k| {
                     let mut r = check(k.title(), prefs.text.contains(k));
@@ -1120,7 +1128,7 @@ impl State {
                 self.widget_save()
             }
             P::Text => {
-                let kind = [Kind::Weather, Kind::Crypto, Kind::Smart][i.min(2)];
+                let kind = [Kind::Weather, Kind::Crypto, Kind::Smart, Kind::Climate][i.min(3)];
                 if let Some(at) = prefs.text.iter().position(|k| *k == kind) {
                     prefs.text.remove(at);
                 } else if prefs.text.len() < TEXT_MAX {

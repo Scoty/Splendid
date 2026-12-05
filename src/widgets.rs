@@ -34,14 +34,17 @@ pub enum Kind {
     Smart,
     /// TV status: CPU, memory, temperature, OLED panel hours.
     Telemetry,
+    /// Home Assistant rooms and their heating, and the air (Smart Home add-on).
+    Climate,
 }
 impl Kind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Weather,
         Self::Telemetry,
         Self::Crypto,
         Self::Hdmi,
         Self::Smart,
+        Self::Climate,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -50,6 +53,7 @@ impl Kind {
             Self::Hdmi => "HDMI input",
             Self::Smart => "Smart Home",
             Self::Telemetry => "TV status",
+            Self::Climate => "Home climate",
         }
     }
     /// The add-on that owns this widget.
@@ -59,7 +63,7 @@ impl Kind {
             Self::Weather => Addon::Weather,
             Self::Crypto => Addon::Crypto,
             Self::Hdmi => Addon::Hdmi,
-            Self::Smart => Addon::SmartHome,
+            Self::Smart | Self::Climate => Addon::SmartHome,
             Self::Telemetry => Addon::Telemetry,
         }
     }

@@ -21,7 +21,13 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
 - Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
 - One accent colour or gradient across the launcher and both players; fonts and UI resolution.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
-  temperature, OLED panel hours, uptime, storage wear), Home Assistant, HDMI preview, crypto.
+  temperature, OLED panel hours, uptime, storage wear), Home Assistant, **Home climate** (rooms,
+  heating and air), HDMI preview, crypto.
+- **Smart Home tab** (Home Assistant): scenes, cameras and devices, plus **Heating** (each room's
+  temperature, target, humidity, heating demand and open windows; set the target, back to the
+  schedule; Tado-style Boost / Resume buttons; the boiler), **Air** (purifiers and air sensors:
+  PM2.5, humidity, mode) and **Around the house** (vacuum, washer and dryer, the internet
+  connection).
 
 **Movies and series**
 

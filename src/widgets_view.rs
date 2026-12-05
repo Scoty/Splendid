@@ -55,6 +55,10 @@ pub(super) fn available(state: &State, kind: Kind) -> bool {
             Kind::Crypto | Kind::Telemetry => true,
             Kind::Hdmi => !state.inventory.inputs.is_empty(),
             Kind::Smart => !state.preferences.smart_home.server_url.is_empty(),
+            Kind::Climate => {
+                !state.preferences.smart_home.server_url.is_empty()
+                    && (!state.ha_panels.rooms.is_empty() || !state.ha_panels.air.is_empty())
+            }
         }
 }
 pub(super) struct Zone {
@@ -185,6 +189,10 @@ pub(super) fn block(
         Kind::Smart => smart_block(out, state, assets, index, b.size, r),
         Kind::Telemetry => {
             telemetry_block(out, state, assets, b.size, r);
+            true
+        }
+        Kind::Climate => {
+            climate_block(out, state, assets, b.size, r);
             true
         }
     };
@@ -1242,6 +1250,244 @@ fn telemetry_block(out: &mut Scene, state: &State, assets: &Assets, size: Size, 
     }
 }
 
+// ------------------------------------------------------------ Home climate
+
+/// The average measured temperature of the rooms.
+fn inside(state: &State) -> Option<f32> {
+    let temps: Vec<f32> = state
+        .ha_panels
+        .rooms
+        .iter()
+        .filter_map(|r| r.current)
+        .collect();
+    (!temps.is_empty()).then(|| temps.iter().sum::<f32>() / temps.len() as f32)
+}
+fn heating_line(state: &State) -> String {
+    let p = &state.ha_panels;
+    match p.heating_rooms() {
+        _ if p.rooms.is_empty() => String::new(),
+        0 => "All rooms warm".into(),
+        1 => "1 room heating".into(),
+        n => format!("{n} rooms heating"),
+    }
+}
+fn air_line(state: &State) -> Option<String> {
+    let a = state.ha_panels.air.iter().find(|a| a.pm25.is_some())?;
+    let v = a.pm25?;
+    Some(format!(
+        "Air {} · {v:.0} µg/m³",
+        crate::smart_panels::pm25_word(v).to_lowercase()
+    ))
+}
+fn climate_block(out: &mut Scene, state: &State, assets: &Assets, size: Size, r: Rect) {
+    use crate::smart_panels::degrees;
+    out.glass(r, RADIUS);
+    let p = &state.ha_panels;
+    if p.rooms.is_empty() && p.air.is_empty() {
+        out.text(
+            "Waiting for Home Assistant",
+            Rect::new(r.x + 22., r.y + r.h / 2. - 14., r.w - 44., 28.),
+            ts(assets, 20., 500),
+            c(0xffffff, 0.7),
+            false,
+        );
+        return;
+    }
+    let heating = p.heating_rooms() > 0;
+    let disc = Rect::new(r.x + 22., r.y + 22., 64., 64.);
+    out.shape(disc, 32., c(0xffffff, 0.14));
+    choice(out, state, disc, 32., heating, 0.);
+    out.icon(
+        assets,
+        if heating {
+            "smart-flame"
+        } else {
+            "thermometer"
+        },
+        Rect::new(disc.x + 16., disc.y + 16., 32., 32.),
+        WHITE,
+    );
+    if matches!(size, Size::S | Size::Text) {
+        let x = r.x + 22.;
+        let inner = r.w - 44.;
+        out.text(
+            inside(state).map_or_else(|| "–".into(), degrees),
+            Rect::new(x, r.y + r.h - 22. - 28. - 28. - 64., inner, 64.),
+            ts(assets, 54., 600),
+            WHITE,
+            false,
+        );
+        out.text(
+            heating_line(state),
+            Rect::new(x, r.y + r.h - 22. - 28. - 30., inner, 28.),
+            ts(assets, 20., 600),
+            WHITE,
+            false,
+        );
+        if let Some(air) = air_line(state) {
+            out.text(
+                clip_weather_line(&air, inner, ts(assets, 18., 500), assets),
+                Rect::new(x, r.y + r.h - 22. - 26., inner, 26.),
+                ts(assets, 18., 500),
+                c(0xffffff, 0.72),
+                false,
+            );
+        }
+        return;
+    }
+    // M and L: the inside temperature beside the disc, then one line per room.
+    out.text(
+        inside(state).map_or_else(|| "–".into(), degrees),
+        Rect::new(disc.x + 80., r.y + 22., 200., 40.),
+        ts(assets, 30., 600),
+        WHITE,
+        false,
+    );
+    out.text(
+        heating_line(state),
+        Rect::new(disc.x + 80., r.y + 58., 300., 26.),
+        ts(assets, 18., 500),
+        c(0xffffff, 0.72),
+        false,
+    );
+    let wide = size == Size::L;
+    let list_w = if wide { r.w * 0.6 } else { r.w - 44. };
+    let x = r.x + 22.;
+    let rows: Vec<_> = p.rooms.iter().take(4).collect();
+    let row_h = 48.;
+    let top = r.y + 106.;
+    for (k, room) in rows.iter().enumerate() {
+        let y = top + k as f32 * row_h;
+        if room.heating {
+            out.icon(
+                assets,
+                "smart-flame",
+                Rect::new(x, y + 11., 22., 22.),
+                WHITE,
+            );
+        }
+        let name_x = x + 32.;
+        let temp = room.current.map_or_else(|| "–".into(), degrees);
+        let vs = ts(assets, 22., 600);
+        let tw = width(assets, &temp, vs);
+        out.text(
+            temp,
+            Rect::new(x + list_w - tw, y + 8., tw + 4., 30.),
+            vs,
+            WHITE,
+            false,
+        );
+        let mut name = room.title.clone();
+        if room.window_open {
+            name.push_str(" · window open");
+        } else if let (Some(t), true) = (room.target, room.mode != "off") {
+            name.push_str(&format!(" · {}", degrees(t)));
+        }
+        let ns = ts(assets, 20., 500);
+        out.text(
+            clip_weather_line(&name, list_w - 32. - tw - 16., ns, assets),
+            Rect::new(name_x, y + 10., list_w - 32. - tw - 16., 28.),
+            ns,
+            c(0xffffff, if room.heating { 1. } else { 0.8 }),
+            false,
+        );
+    }
+    if !wide {
+        if rows.len() < 4
+            && let Some(air) = air_line(state)
+        {
+            let y = top + 3. * row_h;
+            out.icon(assets, "smart-air", Rect::new(x, y + 11., 22., 22.), WHITE);
+            out.text(
+                air,
+                Rect::new(x + 32., y + 10., list_w - 32., 28.),
+                ts(assets, 20., 500),
+                c(0xffffff, 0.8),
+                false,
+            );
+        }
+        return;
+    }
+    // L: the air and the boiler on the right.
+    let col = Rect::new(
+        r.x + 22. + list_w + 32.,
+        r.y + 22.,
+        r.w - list_w - 32. - 44.,
+        r.h - 44.,
+    );
+    out.shape(
+        Rect::new(col.x - 16., col.y, 1., col.h),
+        0.,
+        c(0xffffff, 0.12),
+    );
+    let mut y = col.y + 6.;
+    if let Some(a) = p.air.iter().find(|a| a.pm25.is_some() || a.co2.is_some()) {
+        out.text(
+            "Air",
+            Rect::new(col.x, y, col.w, 26.),
+            ts(assets, 18., 500),
+            c(0xffffff, 0.72),
+            false,
+        );
+        y += 30.;
+        let (value, unit) = a
+            .pm25
+            .map(|v| (format!("{v:.0}"), "µg/m³ PM2.5"))
+            .or_else(|| a.co2.map(|v| (format!("{v:.0}"), "ppm CO₂")))
+            .unwrap_or_default();
+        out.text(
+            value,
+            Rect::new(col.x, y, col.w, 60.),
+            ts(assets, 48., 600),
+            WHITE,
+            false,
+        );
+        y += 62.;
+        out.text(
+            unit,
+            Rect::new(col.x, y, col.w, 24.),
+            ts(assets, 18., 500),
+            c(0xffffff, 0.72),
+            false,
+        );
+        y += 30.;
+        let mut words = vec![];
+        if let Some(v) = a.pm25 {
+            words.push(crate::smart_panels::pm25_word(v).to_owned());
+        }
+        if let Some(h) = a.humidity {
+            words.push(format!("{h:.0} %"));
+        }
+        out.text(
+            clip_weather_line(&words.join(" · "), col.w, ts(assets, 20., 600), assets),
+            Rect::new(col.x, y, col.w, 28.),
+            ts(assets, 20., 600),
+            WHITE,
+            false,
+        );
+        y += 44.;
+    }
+    if let Some(b) = &p.boiler {
+        let line = format!(
+            "{} {} · {}",
+            b.title,
+            b.flow.map_or_else(|| "–".into(), degrees),
+            if b.burner == Some(true) {
+                "burner on"
+            } else {
+                "burner off"
+            }
+        );
+        out.text(
+            clip_weather_line(&line, col.w, ts(assets, 18., 500), assets),
+            Rect::new(col.x, (col.y + col.h - 26.).max(y), col.w, 26.),
+            ts(assets, 18., 500),
+            c(0xffffff, 0.72),
+            false,
+        );
+    }
+}
+
 // -------------------------------------------------------------------- HDMI
 
 fn device_colors(icon: &str) -> (u32, u32) {
@@ -1663,6 +1909,28 @@ fn text_item(state: &State, kind: Kind) -> (Option<String>, Option<String>, Vec<
             (Some("thermometer".into()), None, vec![(line, WHITE)])
         }
         Kind::Hdmi => (None, None, vec![]),
+        Kind::Climate => {
+            let mut parts = vec![];
+            if let Some(t) = inside(state) {
+                parts.push(format!("{} inside", crate::smart_panels::degrees(t)));
+            }
+            let heating = heating_line(state);
+            if !heating.is_empty() {
+                parts.push(heating);
+            }
+            if let Some(v) = state.ha_panels.air.iter().find_map(|a| a.pm25) {
+                parts.push(format!(
+                    "Air {}",
+                    crate::smart_panels::pm25_word(v).to_lowercase()
+                ));
+            }
+            let icon = if state.ha_panels.heating_rooms() > 0 {
+                "smart-flame"
+            } else {
+                "thermometer"
+            };
+            (Some(icon.into()), None, vec![(parts.join(" · "), WHITE)])
+        }
         Kind::Telemetry => {
             let line = match &state.telemetry {
                 Some(t) => {
