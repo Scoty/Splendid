@@ -32,6 +32,7 @@ mod scroll_preview;
 mod smart_home;
 mod smart_home_pairing;
 mod smart_home_ws;
+mod smart_panels;
 mod stacks;
 mod state;
 mod storage;
@@ -516,6 +517,38 @@ fn script(
     controls: &[state::Control],
 ) -> Result<Vec<Effect>, String> {
     Ok(match action {
+        // The Diorama-style house: heating, a purifier, a vacuum, laundry and the router.
+        "smart-house" | "smart-heating" => {
+            state.preferences.smart_home.server_url = "http://demo.homeassistant.local:8123".into();
+            state.preferences.smart_home.show_tab = true;
+            let mut house = smart_panels::demo_house();
+            for (id, name, status) in [
+                ("scene.movie_night", "Movie Night", "scening"),
+                ("scene.good_night", "Good Night", "scening"),
+                ("light.ceiling", "Ceiling", "on"),
+                ("light.desk", "Desk Lamp", "off"),
+                ("light.kids_ceiling", "Kids Ceiling", "on"),
+                ("switch.coffee", "Coffee Machine", "off"),
+            ] {
+                house.push(smart_home::Entity {
+                    id: id.into(),
+                    name: name.into(),
+                    state: status.into(),
+                    domain: id.split_once('.').unwrap().0.into(),
+                    area: "Living Room".into(),
+                    brightness: (status == "on" && id.starts_with("light.")).then_some(70),
+                    ..Default::default()
+                });
+            }
+            state.accept_ha(smart_home::Update::States(house));
+            state.ha_online = true;
+            state.open(2);
+            if action == "smart-heating" {
+                state.ha_detail = Some("climate.livingroom".into());
+                state.focus = Target::SmartBrightness(0);
+            }
+            vec![]
+        }
         "smart-demo" | "smart-detail" | "smart-camera" | "smart-settings" | "smart-connect"
         | "smart-devices" | "smart-signin" | "smart-hide" => {
             state.preferences.smart_home.server_url = "http://demo.homeassistant.local:8123".into();
@@ -573,8 +606,7 @@ fn script(
                     }
                     .into(),
                     brightness,
-                    hidden: false,
-                    device_class: String::new(),
+                    ..Default::default()
                 })
                 .collect();
             state.ha_online = true;

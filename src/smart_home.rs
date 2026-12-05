@@ -21,6 +21,85 @@ pub struct Entity {
     pub hidden: bool,
     #[serde(default)]
     pub device_class: String,
+    /// The attributes Splendid reads (climate, fan, humidifier, vacuum).
+    #[serde(default)]
+    pub attrs: Attrs,
+    /// Device registry id and name, the integration, and the entity's translation key, when
+    /// the registry is available (WebSocket); empty over REST.
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub key: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct Attrs {
+    /// climate: measured and wanted temperature, its range and step.
+    pub current_temperature: Option<f32>,
+    pub target: Option<f32>,
+    pub min: Option<f32>,
+    pub max: Option<f32>,
+    pub step: Option<f32>,
+    /// climate, humidifier: measured humidity; humidifier: wanted humidity.
+    pub current_humidity: Option<f32>,
+    pub target_humidity: Option<f32>,
+    /// climate `hvac_action` (heating, idle, off), humidifier `action`.
+    pub action: Option<String>,
+    /// climate `hvac_modes`, humidifier `available_modes`.
+    pub modes: Vec<String>,
+    /// fan `preset_mode`, humidifier `mode`, and the choices.
+    pub preset: Option<String>,
+    pub presets: Vec<String>,
+    /// vacuum `battery_level`.
+    pub battery: Option<u8>,
+}
+
+impl Attrs {
+    fn parse(a: Option<&Value>) -> Self {
+        let get = |k: &str| a.and_then(|a| a.get(k));
+        let f = |k: &str| get(k).and_then(Value::as_f64).map(|v| v as f32);
+        let s = |k: &str| {
+            get(k)
+                .and_then(Value::as_str)
+                .map(|v| v.chars().take(48).collect::<String>())
+        };
+        let list = |k: &str| {
+            get(k)
+                .and_then(Value::as_array)
+                .map(|v| {
+                    v.iter()
+                        .filter_map(Value::as_str)
+                        .take(16)
+                        .map(|m| m.chars().take(32).collect())
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default()
+        };
+        let modes = list("hvac_modes");
+        let presets = list("preset_modes");
+        Self {
+            current_temperature: f("current_temperature"),
+            target: f("temperature"),
+            min: f("min_temp"),
+            max: f("max_temp"),
+            step: f("target_temp_step"),
+            current_humidity: f("current_humidity"),
+            target_humidity: f("humidity"),
+            action: s("hvac_action").or_else(|| s("action")),
+            modes: if modes.is_empty() {
+                list("available_modes")
+            } else {
+                modes
+            },
+            preset: s("preset_mode").or_else(|| s("mode")),
+            presets,
+            battery: f("battery_level").map(|b| b.clamp(0., 100.) as u8),
+        }
+    }
 }
 /// The main stream id when `id` is a camera's secondary (low quality) stream,
 /// e.g. `camera.garden_sd_stream` -> `camera.garden_hd_stream`.
@@ -350,20 +429,7 @@ impl Service {
                         if let Some(secret) = &secrets
                             && let Some((domain, _)) = entity_id.split_once('.')
                         {
-                            if !matches!(
-                                domain,
-                                "light" | "switch" | "fan" | "cover" | "scene" | "script"
-                            ) {
-                                continue;
-                            }
-                            let allowed = match domain {
-                                "scene" | "script" => service == "turn_on",
-                                "cover" => {
-                                    matches!(service.as_str(), "open_cover" | "close_cover")
-                                }
-                                _ => matches!(service.as_str(), "turn_on" | "turn_off"),
-                            };
-                            if !allowed {
+                            if !callable(domain, &service) {
                                 continue;
                             }
                             let body = if data.is_object() {
@@ -511,6 +577,21 @@ impl Service {
         self.receiver.try_recv().ok()
     }
 }
+/// The only service calls Splendid makes: switching things, scenes and scripts, covers, the
+/// heating's target and mode, purifier and humidifier modes, the vacuum, and buttons.
+pub fn callable(domain: &str, service: &str) -> bool {
+    match domain {
+        "light" | "switch" => matches!(service, "turn_on" | "turn_off"),
+        "fan" => matches!(service, "turn_on" | "turn_off" | "set_preset_mode"),
+        "humidifier" => matches!(service, "turn_on" | "turn_off" | "set_mode"),
+        "scene" | "script" => service == "turn_on",
+        "cover" => matches!(service, "open_cover" | "close_cover"),
+        "climate" => matches!(service, "set_temperature" | "set_hvac_mode"),
+        "vacuum" => matches!(service, "start" | "pause" | "return_to_base"),
+        "button" => service == "press",
+        _ => false,
+    }
+}
 pub fn normalize_url(value: &str) -> Option<String> {
     let value = value.trim().trim_end_matches('/');
     if value.starts_with("http://") || value.starts_with("https://") {
@@ -556,6 +637,9 @@ pub fn parse_states(source: &str) -> Result<Vec<Entity>, serde_json::Error> {
                     | "scene"
                     | "script"
                     | "alarm_control_panel"
+                    | "humidifier"
+                    | "vacuum"
+                    | "button"
             ) {
                 return None;
             }
@@ -593,6 +677,8 @@ pub fn parse_states(source: &str) -> Result<Vec<Entity>, serde_json::Error> {
                 unit,
                 hidden: false,
                 device_class,
+                attrs: Attrs::parse(attrs),
+                ..Default::default()
             })
         })
         .take(2000)

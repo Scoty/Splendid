@@ -1800,6 +1800,7 @@ fn smart_home_tvos_push_pop_and_selection() {
             unit: String::new(),
             hidden: false,
             device_class: String::new(),
+            ..Default::default()
         },
         crate::smart_home::Entity {
             id: "light.living".into(),
@@ -1811,6 +1812,7 @@ fn smart_home_tvos_push_pop_and_selection() {
             unit: String::new(),
             hidden: false,
             device_class: String::new(),
+            ..Default::default()
         },
     ];
     state.open_settings();
@@ -1845,6 +1847,7 @@ fn smart_home_selection_explicitly_none_is_not_default_all() {
         unit: String::new(),
         hidden: false,
         device_class: String::new(),
+        ..Default::default()
     }];
     state.focus = Target::SmartPick(1, "camera.front".into());
     state.activate();
@@ -3598,4 +3601,136 @@ fn a_missing_player_is_offered_in_add_ons_and_ok_installs_it() {
     // The list ends at the last player.
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::AddonRow(row + 1));
+}
+
+fn ha_calls(effects: &[Effect]) -> Vec<(String, String, serde_json::Value)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::HomeAssistant(crate::smart_home::Command::Call {
+                entity_id,
+                service,
+                data,
+            }) => Some((entity_id.clone(), service.clone(), data.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn house() -> State {
+    let mut state = ready();
+    state.preferences.smart_home.server_url = "http://homeassistant.local:8123".into();
+    state.preferences.smart_home.show_tab = true;
+    state.accept_ha(crate::smart_home::Update::States(
+        crate::smart_panels::demo_house(),
+    ));
+    state.ha_online = true;
+    state.open(2);
+    state
+}
+
+#[test]
+fn heating_rooms_open_their_detail_and_set_the_target_in_steps() {
+    let mut state = house();
+    // The tab starts on the heating actions, then the rooms.
+    let targets = state.ha_panel_targets();
+    assert_eq!(
+        targets[0],
+        Target::SmartScene("button.tado_home_boost_all".into())
+    );
+    assert!(targets.contains(&Target::SmartEntity("climate.livingroom".into())));
+    state.focus = Target::SmartEntity("climate.livingroom".into());
+    assert!(state.activate().is_empty());
+    assert_eq!(state.ha_detail.as_deref(), Some("climate.livingroom"));
+    let up = ha_calls(&state.direction(Direction::Up, &controls(&state)));
+    assert_eq!(up.len(), 1);
+    assert_eq!(up[0].1, "set_temperature");
+    assert_eq!(up[0].2["temperature"], 22.0);
+    // Set by hand now: OK goes back to the schedule.
+    let ok = ha_calls(&state.activate());
+    assert_eq!(ok[0].1, "set_hvac_mode");
+    assert_eq!(ok[0].2["hvac_mode"], "auto");
+    // On the schedule, OK turns the room off; it never goes past the room's limits.
+    let off = ha_calls(&state.activate());
+    assert_eq!(off[0].2["hvac_mode"], "off");
+    assert!(
+        ha_calls(&state.direction(Direction::Up, &controls(&state))).is_empty(),
+        "an off room has no target to change"
+    );
+    let room = state
+        .ha_entities
+        .iter_mut()
+        .find(|e| e.id == "climate.livingroom")
+        .unwrap();
+    room.state = "heat".into();
+    room.attrs.target = Some(29.8);
+    let top = ha_calls(&state.direction(Direction::Up, &controls(&state)));
+    assert_eq!(top[0].2["temperature"], 30.0);
+}
+
+#[test]
+fn heating_buttons_are_pressed_and_vacuums_and_purifiers_answer_ok() {
+    let mut state = house();
+    state.focus = Target::SmartScene("button.tado_home_boost_all".into());
+    let press = ha_calls(&state.activate());
+    assert_eq!(press[0].1, "press");
+    state.focus = Target::SmartEntity("vacuum.roborock_s5_max".into());
+    assert_eq!(ha_calls(&state.activate())[0].1, "start");
+    assert_eq!(ha_calls(&state.activate())[0].1, "return_to_base");
+    state.focus = Target::SmartEntity("fan.air_2in1".into());
+    assert_eq!(ha_calls(&state.activate())[0].1, "turn_off");
+    // Hold opens the purifier; Up and Down change its mode.
+    state.ha_detail = Some("fan.air_2in1".into());
+    state.focus = Target::SmartBrightness(0);
+    let mode = ha_calls(&state.direction(Direction::Up, &controls(&state)));
+    assert_eq!(mode[0].1, "set_preset_mode");
+    assert_eq!(mode[0].2["preset_mode"], "sleep");
+    // What the panels show is not repeated in the Devices grid.
+    let devices: Vec<_> = state.ha_tab(0).iter().map(|e| e.id.clone()).collect();
+    assert!(!devices.iter().any(|id| id.starts_with("climate.")
+        || id.starts_with("sensor.air_2in1")
+        || id.starts_with("vacuum.")));
+}
+
+#[test]
+fn only_known_home_assistant_services_are_called() {
+    use crate::smart_home::callable;
+    assert!(callable("climate", "set_temperature"));
+    assert!(callable("button", "press"));
+    assert!(callable("vacuum", "return_to_base"));
+    assert!(!callable("climate", "turn_off"));
+    assert!(!callable("lock", "unlock"));
+    assert!(!callable("alarm_control_panel", "alarm_disarm"));
+    assert!(!callable("vacuum", "send_command"));
+    assert!(!callable("button", "turn_on"));
+}
+
+#[test]
+fn home_assistant_states_keep_the_attributes_the_panels_need() {
+    let parsed = crate::smart_home::parse_states(
+        r#"[
+        {"entity_id":"climate.living","state":"auto","attributes":{"hvac_modes":["heat","off","auto"],
+         "min_temp":5,"max_temp":30,"target_temp_step":0.5,"current_temperature":23.9,"temperature":24,
+         "current_humidity":50,"hvac_action":"heating","friendly_name":"Living"}},
+        {"entity_id":"fan.air","state":"on","attributes":{"preset_modes":["auto","sleep"],"preset_mode":"auto"}},
+        {"entity_id":"humidifier.air","state":"on","attributes":{"current_humidity":57,"humidity":70,"action":"idle"}},
+        {"entity_id":"vacuum.robot","state":"docked","attributes":{"battery_level":88}},
+        {"entity_id":"button.tado_boost","state":"unknown","attributes":{}},
+        {"entity_id":"weather.home","state":"sunny","attributes":{"temperature":3}}
+    ]"#,
+    )
+    .unwrap();
+    let get = |id: &str| parsed.iter().find(|e| e.id == id).unwrap();
+    let c = &get("climate.living").attrs;
+    assert_eq!(
+        (c.current_temperature, c.target, c.step, c.current_humidity),
+        (Some(23.9), Some(24.), Some(0.5), Some(50.))
+    );
+    assert_eq!(c.action.as_deref(), Some("heating"));
+    assert_eq!(c.modes, ["heat", "off", "auto"]);
+    assert_eq!(get("fan.air").attrs.presets, ["auto", "sleep"]);
+    assert_eq!(get("humidifier.air").attrs.current_humidity, Some(57.));
+    assert_eq!(get("vacuum.robot").attrs.battery, Some(88));
+    assert!(parsed.iter().any(|e| e.id == "button.tado_boost"));
+    assert!(!parsed.iter().any(|e| e.id == "weather.home"));
 }

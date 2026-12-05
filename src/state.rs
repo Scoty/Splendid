@@ -597,6 +597,8 @@ pub struct State {
     pub input_name: String,
     pub ha_online: bool,
     pub ha_entities: Vec<crate::smart_home::Entity>,
+    /// Heating, air, appliances and internet, built from `ha_entities` when they change.
+    pub ha_panels: crate::smart_panels::Panels,
     pub ha_servers: Vec<crate::smart_home::DiscoveredServer>,
     pub ha_snapshots: HashMap<String, String>,
     /// Cameras whose last snapshot request failed.
@@ -783,6 +785,7 @@ impl State {
             input_name: String::new(),
             ha_online: false,
             ha_entities: Vec::new(),
+            ha_panels: Default::default(),
             ha_servers: Vec::new(),
             ha_snapshots: HashMap::new(),
             ha_snapshot_failed: HashSet::new(),
@@ -891,10 +894,13 @@ impl State {
             .any(|camera| camera == id)
     }
     pub fn ha_tab(&self, section: usize) -> Vec<&crate::smart_home::Entity> {
+        let default = self.ha_selection_is_default(section);
         let shown: Vec<_> = self
             .ha_listed(section)
             .into_iter()
             .filter(|e| self.ha_selected(section, e))
+            // What the heating, air and house panels show is not repeated as a tile.
+            .filter(|e| !default || !self.ha_panels.consumed.contains(&e.id))
             .collect();
         // A camera's second stream is the same picture: show the main one only.
         let ids: std::collections::HashSet<&str> = shown.iter().map(|e| e.id.as_str()).collect();
@@ -907,6 +913,143 @@ impl State {
             })
             .collect()
     }
+    /// The Smart Home tab's heating, air and house panels, in reading order.
+    pub fn ha_panel_targets(&self) -> Vec<Target> {
+        let p = &self.ha_panels;
+        let mut out: Vec<Target> = p
+            .actions
+            .iter()
+            .map(|(id, _)| Target::SmartScene(id.clone()))
+            .collect();
+        out.extend(p.rooms.iter().map(|r| Target::SmartEntity(r.id.clone())));
+        out.extend(p.boiler.iter().map(|b| Target::SmartEntity(b.id.clone())));
+        out.extend(p.air.iter().map(|a| Target::SmartEntity(a.id.clone())));
+        out.extend(
+            p.appliances
+                .iter()
+                .map(|a| Target::SmartEntity(a.id.clone())),
+        );
+        out.extend(p.network.iter().map(|n| Target::SmartEntity(n.id.clone())));
+        out
+    }
+    /// A Home Assistant call for one entity, if Splendid makes such calls.
+    fn ha_call(&self, id: &str, service: &str, data: serde_json::Value) -> Vec<Effect> {
+        let domain = id.split_once('.').map_or("", |(d, _)| d);
+        if !self.ha_online || !crate::smart_home::callable(domain, service) {
+            return vec![];
+        }
+        vec![Effect::HomeAssistant(crate::smart_home::Command::Call {
+            entity_id: id.to_owned(),
+            service: service.to_owned(),
+            data,
+        })]
+    }
+    /// OK on a climate, purifier, humidifier or vacuum (tile or detail): the one obvious action.
+    fn ha_primary(&mut self, id: &str) -> Vec<Effect> {
+        let Some(e) = self.ha_entities.iter_mut().find(|e| e.id == id) else {
+            return vec![];
+        };
+        let (service, data, state) = match e.domain.as_str() {
+            "climate" => {
+                // Off or set by hand: back to the schedule; on the schedule: off.
+                let schedule = e.attrs.modes.iter().any(|m| m == "auto");
+                let mode = if e.state != "auto" && schedule {
+                    "auto"
+                } else if e.state == "off" {
+                    "heat"
+                } else {
+                    "off"
+                };
+                (
+                    "set_hvac_mode",
+                    serde_json::json!({"entity_id": id, "hvac_mode": mode}),
+                    mode,
+                )
+            }
+            "fan" | "humidifier" => {
+                let on = e.state == "on";
+                (
+                    if on { "turn_off" } else { "turn_on" },
+                    serde_json::json!({"entity_id": id}),
+                    if on { "off" } else { "on" },
+                )
+            }
+            "vacuum" => {
+                let busy = matches!(e.state.as_str(), "cleaning" | "returning");
+                (
+                    if busy { "return_to_base" } else { "start" },
+                    serde_json::json!({"entity_id": id}),
+                    if busy { "returning" } else { "cleaning" },
+                )
+            }
+            _ => return vec![],
+        };
+        if !self.ha_online {
+            return vec![];
+        }
+        e.state = state.into();
+        self.ha_panels = crate::smart_panels::build(&self.ha_entities);
+        self.dirty = true;
+        self.ha_call(id, service, data)
+    }
+    /// Up/Down in a detail: the target temperature of a climate, the mode of a purifier.
+    fn ha_adjust(&mut self, id: &str, up: bool) -> Vec<Effect> {
+        let Some(e) = self.ha_entities.iter_mut().find(|e| e.id == id) else {
+            return vec![];
+        };
+        let call = match e.domain.as_str() {
+            "climate" if e.state != "off" => {
+                let step = e.attrs.step.filter(|s| *s > 0.).unwrap_or(0.5);
+                let (min, max) = (e.attrs.min.unwrap_or(5.), e.attrs.max.unwrap_or(30.));
+                let now = e
+                    .attrs
+                    .target
+                    .or(e.attrs.current_temperature)
+                    .unwrap_or(20.);
+                let next = ((now + if up { step } else { -step }) / step).round() * step;
+                let next = next.clamp(min, max);
+                e.attrs.target = Some(next);
+                // Setting a temperature overrides the schedule until it is resumed.
+                if e.state == "auto" {
+                    e.state = "heat".into();
+                }
+                Some((
+                    "set_temperature",
+                    serde_json::json!({"entity_id": id, "temperature": next}),
+                ))
+            }
+            "fan" if !e.attrs.presets.is_empty() => {
+                let presets = &e.attrs.presets;
+                let at = e
+                    .attrs
+                    .preset
+                    .as_ref()
+                    .and_then(|p| presets.iter().position(|x| x == p))
+                    .unwrap_or(0);
+                let next = if up {
+                    (at + 1) % presets.len()
+                } else {
+                    (at + presets.len() - 1) % presets.len()
+                };
+                let preset = presets[next].clone();
+                e.attrs.preset = Some(preset.clone());
+                Some((
+                    "set_preset_mode",
+                    serde_json::json!({"entity_id": id, "preset_mode": preset}),
+                ))
+            }
+            _ => None,
+        };
+        let Some((service, data)) = call else {
+            return vec![];
+        };
+        if !self.ha_online {
+            return vec![];
+        }
+        self.ha_panels = crate::smart_panels::build(&self.ha_entities);
+        self.dirty = true;
+        self.ha_call(id, service, data)
+    }
     pub fn ha_selection_entries(&self, section: usize) -> Vec<String> {
         self.ha_listed(section)
             .into_iter()
@@ -915,7 +1058,10 @@ impl State {
     }
     pub fn accept_ha(&mut self, update: crate::smart_home::Update) {
         match update {
-            crate::smart_home::Update::States(entities) => self.ha_entities = entities,
+            crate::smart_home::Update::States(entities) => {
+                self.ha_panels = crate::smart_panels::build(&entities);
+                self.ha_entities = entities;
+            }
             crate::smart_home::Update::Connected => self.ha_online = true,
             crate::smart_home::Update::QrReady {
                 authorize,
@@ -1820,6 +1966,7 @@ impl State {
                 .ha_tab(2)
                 .first()
                 .map(|e| Target::SmartScene(e.id.clone()))
+                .or_else(|| self.ha_panel_targets().into_iter().next())
                 .or_else(|| {
                     self.ha_tab(1)
                         .first()
@@ -3057,6 +3204,9 @@ impl State {
                         -10i8
                     };
                     let id = self.ha_detail.as_deref().unwrap_or("").to_owned();
+                    if !id.starts_with("light.") {
+                        return self.ha_adjust(&id, matches!(direction, Direction::Up));
+                    }
                     if let Some(entity) = self.ha_entities.iter_mut().find(|e| e.id == id)
                         && entity.domain == "light"
                         && self.ha_online
@@ -4282,6 +4432,17 @@ impl State {
                 self.ha_camera_opened = Instant::now();
                 self.focus = Target::SmartClose;
             }
+            // A room opens its heating; a vacuum starts or goes home; a purifier switches.
+            Target::SmartEntity(id) if id.starts_with("climate.") => {
+                self.ha_detail = Some(id);
+                self.focus = Target::SmartBrightness(0);
+                self.dirty = true;
+            }
+            Target::SmartEntity(id)
+                if id.starts_with("vacuum.") || id.starts_with("humidifier.") =>
+            {
+                return self.ha_primary(&id);
+            }
             Target::SmartEntity(id) => {
                 if let Some(entity) = self.ha_entities.iter_mut().find(|e| e.id == id)
                     && entity.actionable()
@@ -4307,12 +4468,22 @@ impl State {
                 if self.ha_online {
                     self.ha_scene_fired = Some((id.clone(), Instant::now()));
                     self.dirty = true;
-                    return vec![Effect::HomeAssistant(crate::smart_home::Command::Call {
-                        entity_id: id.clone(),
-                        service: "turn_on".into(),
-                        data: serde_json::json!({ "entity_id": id }),
-                    })];
+                    let service = if id.starts_with("button.") {
+                        "press"
+                    } else {
+                        "turn_on"
+                    };
+                    return self.ha_call(&id, service, serde_json::json!({ "entity_id": id }));
                 }
+            }
+            Target::SmartBrightness(_)
+                if self
+                    .ha_detail
+                    .as_ref()
+                    .is_some_and(|id| !id.starts_with("light.")) =>
+            {
+                let id = self.ha_detail.clone().unwrap_or_default();
+                return self.ha_primary(&id);
             }
             Target::SmartBrightness(_) => {
                 if let Some(id) = &self.ha_detail

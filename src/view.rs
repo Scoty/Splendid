@@ -4319,12 +4319,366 @@ fn smart_value(e: &crate::smart_home::Entity) -> String {
     }
 }
 
+/// One card of the heating, air and house panels.
+struct PanelCard {
+    target: Target,
+    icon: &'static str,
+    title: String,
+    caption: String,
+    value: String,
+    detail: String,
+    /// Heating, running, on: outlined in the accent.
+    lit: bool,
+}
+
+fn mode_label(mode: &str) -> String {
+    match mode {
+        "auto" => "Schedule".into(),
+        "heat" => "Set by hand".into(),
+        "off" => "Off".into(),
+        "cool" => "Cooling".into(),
+        "heat_cool" => "Heat and cool".into(),
+        "dry" => "Drying".into(),
+        "fan_only" => "Fan".into(),
+        other => {
+            let mut c = other.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        }
+    }
+}
+
+fn title_word(word: &str) -> String {
+    let mut c = word.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// The panels as cards, by section: Heating, Air, Around the house.
+fn panel_cards(state: &State) -> Vec<(&'static str, Vec<PanelCard>)> {
+    use crate::smart_panels::{self as sp, ApplianceKind};
+    let p = &state.ha_panels;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let mut heating: Vec<PanelCard> = p
+        .rooms
+        .iter()
+        .map(|r| {
+            let mut detail = vec![];
+            if r.mode != "off"
+                && let Some(t) = r.target
+            {
+                detail.push(format!("Target {}", sp::degrees(t)));
+            }
+            if let Some(h) = r.humidity {
+                detail.push(format!("{h:.0} %"));
+            }
+            if let Some(w) = r.power.filter(|w| *w > 0.) {
+                detail.push(format!("Heating {w:.0} %"));
+            }
+            PanelCard {
+                target: Target::SmartEntity(r.id.clone()),
+                icon: if r.heating {
+                    "smart-flame"
+                } else {
+                    "thermometer"
+                },
+                title: r.title.clone(),
+                caption: if !r.available {
+                    "Unavailable".into()
+                } else if r.window_open {
+                    "Window open".into()
+                } else {
+                    mode_label(&r.mode)
+                },
+                value: r.current.map_or_else(|| "–".into(), sp::degrees),
+                detail: detail.join(" · "),
+                lit: r.heating,
+            }
+        })
+        .collect();
+    if let Some(b) = &p.boiler {
+        let burner = b.burner == Some(true);
+        heating.push(PanelCard {
+            target: Target::SmartEntity(b.id.clone()),
+            icon: "smart-flame",
+            title: b.title.clone(),
+            caption: if burner {
+                b.burner_power
+                    .map_or("Burner on".into(), |w| format!("Burner on · {w:.0} %"))
+            } else {
+                "Burner off".into()
+            },
+            value: b.flow.map_or_else(|| "–".into(), sp::degrees),
+            detail: [
+                b.flow.map(|_| "Heating flow".to_owned()),
+                b.hot_water.map(|w| format!("Hot water {}", sp::degrees(w))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · "),
+            lit: burner,
+        });
+    }
+    let air: Vec<PanelCard> = p
+        .air
+        .iter()
+        .map(|a| {
+            let mut detail = vec![];
+            if let Some(v) = a.pm25 {
+                detail.push(sp::pm25_word(v).to_owned());
+            }
+            if let Some(h) = a.humidity {
+                detail.push(format!("{h:.0} %"));
+            }
+            if let Some(t) = a.temperature {
+                detail.push(sp::degrees(t));
+            }
+            if let Some(x) = a.allergen {
+                detail.push(format!("Allergens {x:.0}"));
+            }
+            PanelCard {
+                target: Target::SmartEntity(a.id.clone()),
+                icon: "smart-air",
+                title: a.title.clone(),
+                caption: match (a.on, &a.preset) {
+                    (Some(true), Some(p)) => format!("On · {}", title_word(p)),
+                    (Some(true), None) => "On".into(),
+                    (Some(false), _) => "Off".into(),
+                    (None, _) => a.area.clone(),
+                },
+                value: a
+                    .pm25
+                    .map(|v| format!("{v:.0} µg/m³"))
+                    .or_else(|| a.co2.map(|v| format!("{v:.0} ppm")))
+                    .unwrap_or_else(|| "–".into()),
+                detail: detail.join(" · "),
+                lit: a.on == Some(true),
+            }
+        })
+        .collect();
+    let mut house: Vec<PanelCard> = p
+        .appliances
+        .iter()
+        .map(|a| match a.kind {
+            ApplianceKind::Vacuum => PanelCard {
+                target: Target::SmartEntity(a.id.clone()),
+                icon: "smart-vacuum",
+                title: a.title.clone(),
+                caption: a.status.clone(),
+                value: a
+                    .battery
+                    .map_or_else(|| a.status.clone(), |b| format!("{b} %")),
+                detail: a.error.clone().unwrap_or_else(|| {
+                    if a.busy {
+                        "Battery · OK sends it home".into()
+                    } else {
+                        "Battery · OK starts cleaning".into()
+                    }
+                }),
+                lit: a.busy,
+            },
+            ApplianceKind::Laundry => PanelCard {
+                target: Target::SmartEntity(a.id.clone()),
+                icon: "smart-washer",
+                title: a.title.clone(),
+                caption: if a.busy {
+                    a.status.clone()
+                } else {
+                    String::new()
+                },
+                value: a
+                    .progress
+                    .map_or_else(|| a.status.clone(), |v| format!("{v} %")),
+                detail: a.finish.and_then(|f| sp::left(f, now)).unwrap_or_default(),
+                lit: a.busy,
+            },
+        })
+        .collect();
+    if let Some(n) = &p.network {
+        house.push(PanelCard {
+            target: Target::SmartEntity(n.id.clone()),
+            icon: "smart-wifi",
+            title: n.title.clone(),
+            caption: match n.online {
+                Some(true) => "Online".into(),
+                Some(false) => "Offline".into(),
+                None => String::new(),
+            },
+            value: n
+                .down_mbit
+                .map_or_else(|| "–".into(), |v| format!("↓ {v:.0} Mbit/s")),
+            detail: n
+                .up_mbit
+                .map(|v| format!("↑ {v:.0} Mbit/s"))
+                .unwrap_or_default(),
+            lit: false,
+        });
+    }
+    [
+        ("Heating", heating),
+        ("Air", air),
+        ("Around the house", house),
+    ]
+    .into_iter()
+    .filter(|(_, cards)| !cards.is_empty())
+    .collect()
+}
+
+/// A row of pill buttons (scenes, heating actions); returns the height used.
+fn smart_pills(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    pills: &[(String, String)],
+    icon: &str,
+    y: f32,
+) -> f32 {
+    let mut x = SMART_X;
+    let style = text(25., 600, -0.01);
+    for (id, name) in pills {
+        let target = Target::SmartScene(id.clone());
+        let label_w = assets.width(name, style).ceil().min(360.);
+        let w = label_w + 104.;
+        if x + w > SMART_X + SMART_W {
+            break;
+        }
+        let r = Rect::new(x, y, w, 76.);
+        out.control(target.clone(), r, true);
+        if smart_onscreen(r) {
+            let start = out.draw.len();
+            let fired = state.ha_scene_fired.as_ref().is_some_and(|(fid, at)| {
+                fid == id && at.elapsed().as_secs_f32() < crate::state::SCENE_FIRED
+            });
+            let level = state.focus_level(&target);
+            let ink = smart_button(out, state, r, level);
+            if fired && level < 0.5 {
+                out.accent_ring(r, r.h / 2., state);
+            }
+            let lower = name.to_lowercase();
+            let icon = if fired {
+                "check"
+            } else if lower.contains("boost") {
+                "smart-boost"
+            } else if lower.contains("resume") || lower.contains("schedule") {
+                "refresh"
+            } else if lower.contains("off") {
+                "power"
+            } else {
+                icon
+            };
+            out.icon(assets, icon, Rect::new(r.x + 30., r.y + 26., 24., 24.), ink);
+            smart_label(
+                out,
+                assets,
+                name,
+                Rect::new(r.x + 72., r.y + 20., label_w + 4., 36.),
+                style,
+                ink,
+            );
+            smart_enter(out, state, start, r);
+        }
+        x += w + 16.;
+    }
+    76.
+}
+
+/// Three columns of panel cards; returns the height used.
+fn smart_panel_grid(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    cards: &[PanelCard],
+    y: f32,
+) -> f32 {
+    let w = (SMART_W - 2. * SMART_GAP) / 3.;
+    let h = 196.;
+    for (i, card) in cards.iter().enumerate() {
+        let base = Rect::new(
+            SMART_X + (i % 3) as f32 * (w + SMART_GAP),
+            y + (i / 3) as f32 * (h + SMART_GAP),
+            w,
+            h,
+        );
+        out.control(card.target.clone(), base, true);
+        if !smart_onscreen(base) {
+            continue;
+        }
+        let start = out.draw.len();
+        let (r, level) = smart_focus(out, state, &card.target, base);
+        out.glass(r, SMART_RADIUS);
+        if level > 0. {
+            let at = out.draw.len();
+            accent_fill(out, r, SMART_RADIUS, state);
+            motion::transform_group(&mut out.draw[at..], 0., 0., level);
+        }
+        let ink = movie_view::mix(WHITE, accent_ink(state), level);
+        out.shape(
+            Rect::new(r.x + 24., r.y + 24., 56., 56.),
+            28.,
+            [ink[0], ink[1], ink[2], 0.14],
+        );
+        out.icon(
+            assets,
+            card.icon,
+            Rect::new(r.x + 39., r.y + 39., 26., 26.),
+            ink,
+        );
+        let tx = r.x + 98.;
+        let tw = r.x + r.w - 24. - tx;
+        smart_label(
+            out,
+            assets,
+            &card.title,
+            Rect::new(tx, r.y + 22., tw, 34.),
+            text(25., 600, -0.01),
+            ink,
+        );
+        if !card.caption.is_empty() {
+            smart_label(
+                out,
+                assets,
+                &card.caption,
+                Rect::new(tx, r.y + 54., tw, 28.),
+                text(20., 500, 0.),
+                [ink[0], ink[1], ink[2], 0.66],
+            );
+        }
+        smart_label(
+            out,
+            assets,
+            &card.value,
+            Rect::new(r.x + 24., r.y + r.h - 24. - 30. - 58., r.w - 48., 58.),
+            text(46., 600, -0.02),
+            ink,
+        );
+        if !card.detail.is_empty() {
+            smart_label(
+                out,
+                assets,
+                &card.detail,
+                Rect::new(r.x + 24., r.y + r.h - 24. - 30., r.w - 48., 30.),
+                text(21., 500, 0.),
+                [ink[0], ink[1], ink[2], 0.72],
+            );
+        }
+        if card.lit && level < 0.5 {
+            out.accent_ring(r, SMART_RADIUS, state);
+        }
+        smart_enter(out, state, start, base);
+    }
+    cards.len().div_ceil(3) as f32 * (h + SMART_GAP)
+}
+
 fn smart_home_view(out: &mut Scene, state: &State, assets: &Assets) {
     let s = state.scroll;
     let devices = state.ha_tab(0);
     let cameras = state.ha_tab(1);
     let scenes = state.ha_tab(2);
-    if devices.is_empty() && cameras.is_empty() && scenes.is_empty() {
+    let panels = panel_cards(state);
+    if devices.is_empty() && cameras.is_empty() && scenes.is_empty() && panels.is_empty() {
         let card = Rect::new(560., 330., 800., 380.);
         let start = out.draw.len();
         out.glass(card, 36.);
@@ -4395,8 +4749,27 @@ fn smart_home_view(out: &mut Scene, state: &State, assets: &Assets) {
     if !state.ha_online {
         chips.push(("Home Assistant", "Reconnecting…".into(), "refresh"));
     }
-    if let Some(e) = climate {
+    let p = &state.ha_panels;
+    if !p.rooms.is_empty() {
+        let heating = p.heating_rooms();
+        chips.push((
+            "Heating",
+            match heating {
+                0 => "All rooms warm".into(),
+                1 => "1 room heating".into(),
+                n => format!("{n} rooms heating"),
+            },
+            "smart-flame",
+        ));
+    } else if let Some(e) = climate {
         chips.push(("Climate", format!("{}{}", e.state, e.unit), "thermometer"));
+    }
+    if let Some(v) = p.air.iter().find_map(|a| a.pm25) {
+        chips.push((
+            "Air",
+            format!("{} · {v:.0} µg/m³", crate::smart_panels::pm25_word(v)),
+            "smart-air",
+        ));
     }
     if let Some(alarm) = state
         .ha_entities
@@ -4534,6 +4907,25 @@ fn smart_home_view(out: &mut Scene, state: &State, assets: &Assets) {
         y += 76. + 48.;
     }
 
+    // Heating, Air, Around the house: the panels from the Diorama dashboard.
+    for (heading, cards) in &panels {
+        let at = out.draw.len();
+        smart_heading(out, heading, y);
+        smart_enter(out, state, at, Rect::new(SMART_X, y, 0., 0.));
+        y += 56.;
+        if *heading == "Heating" && !state.ha_panels.actions.is_empty() {
+            y += smart_pills(
+                out,
+                state,
+                assets,
+                &state.ha_panels.actions,
+                "smart-boost",
+                y,
+            ) + 24.;
+        }
+        y += smart_panel_grid(out, state, assets, cards, y) + 24.;
+    }
+
     // Cameras: two columns across the page, picture only.
     if !cameras.is_empty() {
         let at = out.draw.len();
@@ -4639,6 +5031,9 @@ fn smart_home_view(out: &mut Scene, state: &State, assets: &Assets) {
                 "cover" => "smart-door",
                 "sensor" | "climate" => "thermometer",
                 "binary_sensor" => "eye",
+                "humidifier" => "smart-humidity",
+                "vacuum" => "smart-vacuum",
+                "button" => "smart-boost",
                 _ => "power",
             };
             out.shape(
@@ -4680,6 +5075,83 @@ fn smart_home_view(out: &mut Scene, state: &State, assets: &Assets) {
     out.page_bottom = y + s;
 }
 
+/// The detail's big line, a smaller line under it, and what the keys do.
+fn smart_detail_text(
+    state: &State,
+    e: &crate::smart_home::Entity,
+) -> (String, Option<String>, &'static str) {
+    use crate::smart_panels::degrees;
+    match e.domain.as_str() {
+        "climate" => {
+            let now = e.attrs.current_temperature.map(degrees);
+            let sub = [now.map(|n| format!("Now {n}")), Some(mode_label(&e.state))]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if e.state == "off" {
+                (
+                    "Off".into(),
+                    Some(sub),
+                    "OK Back to the schedule · Back Close",
+                )
+            } else {
+                (
+                    e.attrs
+                        .target
+                        .map_or_else(|| "–".into(), |t| format!("Target {}", degrees(t))),
+                    Some(sub),
+                    if e.state == "auto" {
+                        "▲▼ Target · OK Turn off · Back Close"
+                    } else {
+                        "▲▼ Target · OK Back to the schedule · Back Close"
+                    },
+                )
+            }
+        }
+        "fan" => {
+            let air = state.ha_panels.air.iter().find(|a| a.id == e.id);
+            let value = match (e.state.as_str(), &e.attrs.preset) {
+                ("on", Some(p)) => format!("On · {}", title_word(p)),
+                ("on", None) => "On".into(),
+                _ => "Off".into(),
+            };
+            let sub = air
+                .and_then(|a| a.pm25)
+                .map(|v| format!("PM2.5 {v:.0} µg/m³ · {}", crate::smart_panels::pm25_word(v)));
+            let hint = if e.attrs.presets.is_empty() {
+                "OK On/Off · Back Close"
+            } else {
+                "▲▼ Mode · OK On/Off · Back Close"
+            };
+            (value, sub, hint)
+        }
+        "humidifier" => (
+            if e.on() { "On" } else { "Off" }.into(),
+            e.attrs
+                .current_humidity
+                .map(|h| format!("Humidity {h:.0} %")),
+            "OK On/Off · Back Close",
+        ),
+        "vacuum" => {
+            let busy = matches!(e.state.as_str(), "cleaning" | "returning");
+            let app = state.ha_panels.appliances.iter().find(|a| a.id == e.id);
+            (
+                app.map_or_else(|| smart_value(e), |a| a.status.clone()),
+                app.and_then(|a| a.battery)
+                    .map(|b| format!("Battery {b} %")),
+                if busy {
+                    "OK Send it home · Back Close"
+                } else {
+                    "OK Start cleaning · Back Close"
+                },
+            )
+        }
+        "light" => (smart_value(e), None, "OK On/Off · Back Close"),
+        _ => (smart_value(e), None, "Back Close"),
+    }
+}
+
 fn smart_home_detail(out: &mut Scene, state: &State, assets: &Assets) {
     let Some(id) = state.ha_detail.as_ref() else {
         return;
@@ -4691,12 +5163,24 @@ fn smart_home_detail(out: &mut Scene, state: &State, assets: &Assets) {
     out.draw.push(Draw::Clip(None));
     out.shape(Rect::new(0., 0., 1920., 1080.), 0., c(0x000000, 0.6));
     let slider = e.domain == "light" && e.brightness.is_some();
-    let lit = e.actionable() && e.on() && state.ha_online;
-    let area_h = if e.area.is_empty() { 0. } else { 38. };
+    let lit = (e.actionable() || matches!(e.domain.as_str(), "humidifier" | "vacuum"))
+        && (e.on() || e.state == "cleaning")
+        && state.ha_online
+        || (e.domain == "climate" && e.attrs.action.as_deref() == Some("heating"));
+    // A room's heating is titled like its card.
+    let title = state
+        .ha_panels
+        .rooms
+        .iter()
+        .find(|r| r.id == e.id)
+        .map_or(e.name.as_str(), |r| r.title.as_str());
+    let area = if e.area == title { "" } else { e.area.as_str() };
+    let area_h = if area.is_empty() { 0. } else { 38. };
+    let (value, sub, adjust_hint) = smart_detail_text(state, e);
     let body_h = if slider {
         40. + 320. + 20. + 68.
     } else {
-        32. + 56.
+        32. + 56. + if sub.is_some() { 40. } else { 0. }
     };
     let (pw, ph): (f32, f32) = (
         720.,
@@ -4722,22 +5206,25 @@ fn smart_home_detail(out: &mut Scene, state: &State, assets: &Assets) {
         "cover" => "smart-door",
         "sensor" | "climate" => "thermometer",
         "binary_sensor" => "eye",
+        "humidifier" => "smart-humidity",
+        "vacuum" => "smart-vacuum",
+        "button" => "smart-boost",
         _ => "power",
     };
     out.icon(assets, icon, Rect::new(cx - 28., y + 28., 56., 56.), ink);
     y += 112. + 28.;
     let name_style = text(40., 600, -0.02);
     out.text(
-        tvos_settings_view::ellipsis_for_smart(assets, &e.name, name_style, pw - 160.),
+        tvos_settings_view::ellipsis_for_smart(assets, title, name_style, pw - 160.),
         Rect::new(panel.x + 80., y, pw - 160., 52.),
         name_style,
         WHITE,
         true,
     );
     y += 52.;
-    if !e.area.is_empty() {
+    if !area.is_empty() {
         out.text(
-            &e.area,
+            area,
             Rect::new(panel.x + 80., y + 6., pw - 160., 32.),
             text(24., 500, 0.),
             c(0xffffff, 0.7),
@@ -4786,7 +5273,7 @@ fn smart_home_detail(out: &mut Scene, state: &State, assets: &Assets) {
     } else {
         y += 32.;
         out.text(
-            smart_value(e),
+            value,
             Rect::new(panel.x + 80., y, pw - 160., 56.),
             text(44., 600, -0.02),
             WHITE,
@@ -4794,11 +5281,17 @@ fn smart_home_detail(out: &mut Scene, state: &State, assets: &Assets) {
         );
         out.control(Target::SmartBrightness(0), badge, false);
         y += 56.;
-        if e.domain == "light" {
-            "OK On/Off · Back Close"
-        } else {
-            "Back Close"
+        if let Some(sub) = &sub {
+            out.text(
+                sub,
+                Rect::new(panel.x + 80., y + 8., pw - 160., 32.),
+                text(24., 500, 0.),
+                c(0xffffff, 0.7),
+                true,
+            );
+            y += 40.;
         }
+        adjust_hint
     };
     out.text(
         hint,

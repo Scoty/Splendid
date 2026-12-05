@@ -10,7 +10,7 @@ that does only that.
 | Id                  | Name              | What it brings                            | What it costs                                  | Default |
 | ------------------- | ----------------- | ----------------------------------------- | ---------------------------------------------- | ------- |
 | `video-wallpaper`   | Video wallpapers  | Aerial videos behind Home                 | The video decoder and network                  | on      |
-| `smart-home`        | Home Assistant    | Smart Home tab, tiles, cameras            | A live connection                              | on      |
+| `smart-home`        | Home Assistant    | Smart Home tab, heating, air, widgets     | A live connection                              | on      |
 | `continue-watching` | Continue watching | Unfinished titles from your apps, on Home | Notes the app in front every 5 s (root helper) | on      |
 | `jellyfin`          | Jellyfin          | Rows, libraries and playback              | Network on refresh                             | on      |
 | `plex`              | Plex              | Rows, libraries and playback              | Network on refresh                             | on      |
@@ -44,6 +44,24 @@ How it works (`src/addons.rs`):
 
 Playback options for the Jellyfin add-on (player, skipping, ratings) are in
 Settings › System › Playback.
+
+The Home Assistant add-on's tab groups what it finds into panels (`src/smart_panels.rs`), built
+once per state update from the entities and the device registry:
+
+- **Heating**: one card per `climate` entity (named after its area when the area has one), with
+  the device's humidity, heating power and window sensors; the heating integration's buttons
+  (Boost, Resume schedules, Turn off all) as a row; an EMS-ESP boiler (`boiler_*`: flow, burner,
+  hot water). OK opens a room: Up/Down set the target, OK goes back to the schedule (or off).
+- **Air**: a device with a PM2.5, PM10, CO₂ or VOC sensor, with its purifier fan and humidifier.
+  OK switches the purifier; hold, then Up/Down, changes its mode.
+- **Around the house**: vacuums (OK starts cleaning or sends it home), Home Connect washers and
+  dryers (`*_operation_state`: progress and time left), the internet connection (a router's
+  speed sensors).
+
+What a panel shows leaves the Devices grid of the recommended set. The only service calls are
+`smart_home::callable`: switches and lights on/off, covers, scenes and scripts, climate target and
+mode, fan and humidifier modes, vacuum start/pause/home and button press. The **Home climate**
+widget shows the rooms, the air and the boiler on Home.
 
 ## Players (downloaded add-ons)
 

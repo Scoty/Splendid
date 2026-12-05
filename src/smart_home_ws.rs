@@ -21,6 +21,9 @@ struct Registry {
     entity_devices: HashMap<String, String>,
     /// entity_category diagnostic/config, hidden_by or disabled_by.
     hidden: std::collections::HashSet<String>,
+    device_names: HashMap<String, String>,
+    /// Integration and translation key per entity.
+    entity_meta: HashMap<String, (String, String)>,
 }
 impl Registry {
     fn new() -> Self {
@@ -30,6 +33,8 @@ impl Registry {
             entity_areas: HashMap::new(),
             entity_devices: HashMap::new(),
             hidden: std::collections::HashSet::new(),
+            device_names: HashMap::new(),
+            entity_meta: HashMap::new(),
         }
     }
     fn update(&mut self, id: u64, list: &Value) {
@@ -49,10 +54,20 @@ impl Registry {
             }
             4 => {
                 self.device_areas.clear();
+                self.device_names.clear();
                 for item in items {
-                    if let (Some(id), Some(area)) = (item["id"].as_str(), item["area_id"].as_str())
-                    {
+                    let Some(id) = item["id"].as_str() else {
+                        continue;
+                    };
+                    if let Some(area) = item["area_id"].as_str() {
                         self.device_areas.insert(id.into(), area.into());
+                    }
+                    if let Some(name) = item["name_by_user"]
+                        .as_str()
+                        .or_else(|| item["name"].as_str())
+                    {
+                        self.device_names
+                            .insert(id.into(), name.chars().take(64).collect());
                     }
                 }
             }
@@ -60,8 +75,19 @@ impl Registry {
                 self.entity_areas.clear();
                 self.entity_devices.clear();
                 self.hidden.clear();
+                self.entity_meta.clear();
                 for item in items {
                     if let Some(id) = item["entity_id"].as_str() {
+                        let text = |k: &str| {
+                            item[k]
+                                .as_str()
+                                .unwrap_or("")
+                                .chars()
+                                .take(48)
+                                .collect::<String>()
+                        };
+                        self.entity_meta
+                            .insert(id.into(), (text("platform"), text("translation_key")));
                         if !item["entity_category"].is_null()
                             || !item["hidden_by"].is_null()
                             || !item["disabled_by"].is_null()
@@ -83,6 +109,14 @@ impl Registry {
     fn attach_rooms(&self, entities: &mut [Entity]) {
         for entity in entities {
             entity.hidden = self.hidden.contains(&entity.id);
+            if let Some(device) = self.entity_devices.get(&entity.id) {
+                entity.device = device.clone();
+                entity.device_name = self.device_names.get(device).cloned().unwrap_or_default();
+            }
+            if let Some((platform, key)) = self.entity_meta.get(&entity.id) {
+                entity.platform = platform.clone();
+                entity.key = key.clone();
+            }
             let area = self.entity_areas.get(&entity.id).or_else(|| {
                 self.entity_devices
                     .get(&entity.id)
@@ -407,6 +441,37 @@ mod tests {
         r.attach_rooms(&mut entities);
         assert_eq!(entities[0].area, "Living Room");
         assert!(!entities[0].hidden);
+    }
+    #[test]
+    fn devices_and_integrations_from_registries() {
+        let mut r = Registry::new();
+        r.update(
+            4,
+            &json!([{"id":"d1","name":"Air 2in1","name_by_user":null},
+                            {"id":"d2","name":"Tado X Room","name_by_user":"Kids"}]),
+        );
+        r.update(
+            5,
+            &json!([
+            {"entity_id":"fan.air","device_id":"d1","platform":"philips_airpurifier_coap"},
+            {"entity_id":"sensor.kids_heating_power","device_id":"d2","platform":"tado_x",
+             "translation_key":"heating_power"}]),
+        );
+        let mut entities = parse_states(
+            &json!([{"entity_id":"fan.air","state":"on","attributes":{}},
+                    {"entity_id":"sensor.kids_heating_power","state":"40","attributes":{}}])
+            .to_string(),
+        )
+        .unwrap();
+        r.attach_rooms(&mut entities);
+        assert_eq!(entities[0].device, "d1");
+        assert_eq!(entities[0].device_name, "Air 2in1");
+        assert_eq!(entities[0].platform, "philips_airpurifier_coap");
+        assert_eq!(
+            entities[1].device_name, "Kids",
+            "the name the user gave wins"
+        );
+        assert_eq!(entities[1].key, "heating_power");
     }
     #[test]
     fn registry_marks_diagnostic_hidden_and_disabled() {
