@@ -394,7 +394,6 @@ impl Service {
                         fullscreen = camera;
                         shown_cameras = cameras;
                         hidden_cameras = hidden;
-                        log_view(visible, &shown_cameras);
                         next_snapshot = Instant::now();
                     }
                     Ok(Command::Disconnect) => {
@@ -740,17 +739,6 @@ pub(crate) fn blur_snapshot(data: &[u8]) -> Option<Vec<u8>> {
         )
         .ok()?;
     Some(out)
-}
-/// One line per tab view change, so a missing camera can be traced on the TV.
-fn log_view(visible: bool, cameras: &[String]) {
-    use std::io::Write;
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/tmp/splendid-ha-view.log")
-    {
-        let _ = writeln!(file, "visible={visible} cameras={}", cameras.join(","));
-    }
 }
 pub fn auth_path(preferences: &std::path::Path) -> PathBuf {
     preferences.with_file_name("ha-auth.json")
