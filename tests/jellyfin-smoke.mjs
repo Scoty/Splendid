@@ -7,12 +7,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { launcher } from './launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build');
 await fs.mkdir(out, { recursive: true });
 const temporary = await fs.mkdtemp(path.join(out, 'jellyfin-smoke-'));
-const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug/splendid');
+const binary = launcher(root);
 
 const movie = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const item = {

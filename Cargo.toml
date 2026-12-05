@@ -44,5 +44,16 @@ strip = true
 codegen-units = 1
 
 # Keep on-demand glyph geometry responsive in desktop debug previews.
+# The desktop smoke tests (CI) render many frames on software GL: optimised code, but with debug
+# assertions, as their preview switches need.
+[profile.smoke]
+inherits = "dev"
+opt-level = 2
+debug = "line-tables-only"
+incremental = false
+
+[profile.smoke.package."*"]
+opt-level = 2
+
 [profile.dev.package.lyon_tessellation]
 opt-level = 3

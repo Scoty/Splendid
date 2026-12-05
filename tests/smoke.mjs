@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import sharp from 'sharp';
+import { buildArgs, launcher } from './launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build');
@@ -12,8 +13,8 @@ const run = (command, args) => {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${command} failed`);
 };
-run('cargo', ['build', '--locked', '--package', 'splendid']);
-const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug/splendid');
+run('cargo', buildArgs());
+const binary = launcher(root);
 const temporary = await fs.mkdtemp(path.join(out, 'smoke-'));
 try {
   const preferences = path.join(temporary, 'preferences.json');
