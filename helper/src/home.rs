@@ -281,10 +281,12 @@ impl<'a, S: System> Home<'a, S> {
         manifest["title"] = json!("Home");
         manifest["visible"] = json!(false);
         manifest["appCategory"] = json!(["home"]);
-        // SDL reads the lifecycle version from getAppInfo and registers with SAM accordingly
-        // (registerApp for v2, as LG's own Home declares). Without it SDL cannot register, and
-        // SAM kills and restarts an unregistered Home on every relaunch (the Home key, waking).
-        manifest["nativeLifeCycleInterfaceVersion"] = json!(2);
+        // The staged Home is a lifecycle v1 app: the launcher registers with registerNativeApp
+        // itself (src/lifecycle.rs). A v2 key makes SAM expect registerApp, refuse
+        // registerNativeApp and close an unregistered app with SIGKILL instead of SIGTERM.
+        if let Some(fields) = manifest.as_object_mut() {
+            fields.remove("nativeLifeCycleInterfaceVersion");
+        }
         system::write_json(self.system, format!("{STAGE}/appinfo.json"), &manifest)?;
         system::write(
             self.system,

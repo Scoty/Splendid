@@ -299,7 +299,7 @@ fn takeover_stages_our_manifest_under_home_and_restore_brings_lg_back() {
     assert_eq!(staged["id"], HOME);
     assert_eq!(staged["main"], EXE);
     assert_eq!(staged["appCategory"], json!(["home"]));
-    assert_eq!(staged["nativeLifeCycleInterfaceVersion"], 2);
+    assert!(staged.get("nativeLifeCycleInterfaceVersion").is_none());
     assert!(system::exists(&f, format!("{}/splash.png", home::STAGE)));
     assert!(
         !f.alive(lg),

@@ -40,11 +40,12 @@ on) by `<version>+b<number>` from its `build.json`, in the heartbeat and in the 
 every new dev build is put on trial, confirmed after 90 s and kept as the last known good build,
 and the confirmed build's helper becomes the recovery copy in `bin/`.
 
-The staged Home manifest declares `nativeLifeCycleInterfaceVersion: 2`, as LG's own Home does:
-SDL reads it to register with SAM, and SAM kills and restarts a Home that never registered on
-every relaunch. SDL reads it with `getAppInfo`, which webOS 11 allows only to the
-`application.query.partner` group (Splendid's trust level is partner), so `appinfo.json` asks for
-it.
+The staged Home is a lifecycle v1 app, and the launcher registers with SAM itself
+(`registerNativeApp`, `src/lifecycle.rs`): SDL-webOS would first read the lifecycle version with
+`getAppInfo`, which webOS 11 allows only to partner and internal permission groups that a Homebrew
+install cannot get. An unregistered Home is killed and started again by SAM on every relaunch (the
+Home key, waking). A v2 key would make SAM expect `registerApp` and close an unregistered app with
+`SIGKILL`, which leaves no `bye`.
 
 ## What the supervisor watches
 

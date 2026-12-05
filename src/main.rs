@@ -10,6 +10,7 @@ mod hw_wallpaper;
 mod i18n;
 mod jellyfin;
 mod library;
+mod lifecycle;
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 mod luna;
 mod media;
@@ -76,6 +77,8 @@ use time::OffsetDateTime;
 #[derive(Default)]
 struct Options {
     webos_home: bool,
+    /// The registration SAM names in the launch data (`interfaceMethod`), if any.
+    webos_lifecycle: Option<String>,
     assets: Option<PathBuf>,
     preferences: Option<PathBuf>,
     screenshot: Option<PathBuf>,
@@ -110,6 +113,10 @@ impl Options {
                     serde_json::from_str(&argument).map_err(|error| error.to_string())?;
                 result.webos_home = metadata.get("nid").and_then(serde_json::Value::as_str)
                     == Some(platform::HOME_ID);
+                result.webos_lifecycle = metadata
+                    .get("interfaceMethod")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
             }
             eprintln!("Splendid webOS launch parameters accepted");
         }
@@ -1859,6 +1866,9 @@ fn run() -> Result<(), String> {
         }
         eprintln!("Splendid webOS surface: {surface_id}");
         sdl2::hint::set("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true");
+        // Splendid registers with SAM itself (lifecycle.rs): SDL's own registration needs
+        // getAppInfo, which webOS 11 refuses to Homebrew-installed apps.
+        sdl2::hint::set("SDL_WEBOS_REGISTER_APP", "false");
     }
     // Resolve the local offset before artwork, HTTP or platform workers start.
     let local_offset = OffsetDateTime::now_local()
@@ -2360,6 +2370,16 @@ fn run() -> Result<(), String> {
         }
     }
     let (mut window, _context) = opened.ok_or_else(|| failures.join("; "))?;
+    let lifecycle = if webos {
+        let app_id = if options.webos_home {
+            platform::HOME_ID
+        } else {
+            platform::APP_ID
+        };
+        lifecycle::Lifecycle::start(app_id, options.webos_lifecycle.as_deref())
+    } else {
+        lifecycle::Lifecycle::none()
+    };
     gl::load_with(|name| video.gl_get_proc_address(name) as *const _);
     if !webos {
         unsafe { gl::Enable(gl::MULTISAMPLE) };
@@ -2479,6 +2499,15 @@ fn run() -> Result<(), String> {
         options.time.unwrap_or_else(OffsetDateTime::now_utc),
     );
     while running {
+        while let Some(event) = lifecycle.poll() {
+            match event {
+                lifecycle::Event::Relaunch => {
+                    window.raise();
+                    state.dirty = true;
+                }
+                lifecycle::Event::Close => running = false,
+            }
+        }
         let on_ha_connect = state.page == state::Page::Settings
             && state.subpage == Some(state::Subpage::SmartConnect);
         if last_ha_connect && !on_ha_connect {
