@@ -399,7 +399,8 @@ folder, the app user's. Root takes it whenever it exists, writes there as that u
 file of its own, never through a link, chowned to the folder's owner), and moves in once any
 newer settings it kept in a folder of its own (`preferences.json`, the weather cache,
 `ha-auth.json`; its old copies become `*.moved`).
-Startup prints `Splendid persistent storage:` with the chosen path. Desktop preview uses
+Startup prints `Splendid persistent storage:` with the chosen path (on a TV, into
+`/var/run/splendid/inbox/launcher.log`, which the launcher writes from its first lines). Desktop preview uses
 `$XDG_CONFIG_HOME/splendid-native/preferences.json`, or `~/.config/splendid-native/preferences.json`. `--preferences PATH` isolates a manual run.
 Invalid preference files report an error rather than being overwritten. Writes use atomic
 temporary-file renames; use one instance per preferences file. Browser local storage is not
