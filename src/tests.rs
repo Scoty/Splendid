@@ -3910,3 +3910,32 @@ fn tv_keyboard_deletes_edit_the_home_assistant_address_and_the_youtube_code() {
     assert!(state.finish_text_input().is_empty());
     assert_eq!(state.ha_address_draft, "http://192.0.2.5:8123");
 }
+
+#[test]
+fn home_redraws_for_the_weather_sky_only_while_one_is_shown() {
+    use crate::widgets::{Block, Kind, Size};
+    let mut state = ready();
+    let weather = crate::addons::Addon::Weather;
+    state.preferences.addons.insert(weather.id().into(), true);
+    state.preferences.show_weather = true;
+    state
+        .preferences
+        .widgets
+        .blocks
+        .retain(|b| b.kind != Kind::Weather);
+    assert!(
+        !state.weather_sky_shown(),
+        "no weather block: an idle Home sleeps"
+    );
+    state.preferences.widgets.blocks.push(Block {
+        kind: Kind::Weather,
+        size: Size::M,
+    });
+    assert!(state.weather_sky_shown());
+    // Splendid's own screen saver moves the blocks off screen.
+    state.ambient = Some((true, std::time::Instant::now()));
+    assert!(!state.weather_sky_shown());
+    state.ambient = None;
+    state.preferences.addons.insert(weather.id().into(), false);
+    assert!(!state.weather_sky_shown(), "Weather add-on off");
+}

@@ -5406,6 +5406,29 @@ pub const AMBIENT_STAGGER: f32 = 0.02;
 pub const AMBIENT_ORDERS: f32 = 12.;
 
 impl State {
+    /// Whether an animated weather sky is on screen (a Weather block on Home, or the weather
+    /// panel), so Home redraws for it. Without one, an idle Home sleeps.
+    pub fn weather_sky_shown(&self) -> bool {
+        use crate::widgets::{Detail, Kind};
+        if self.preferences.reduced_motion
+            || !self.preferences.show_weather
+            || !self.addon_on(Kind::Weather.addon())
+        {
+            return false;
+        }
+        if matches!(self.widget_detail, Some(Detail::Weather { .. })) {
+            return true;
+        }
+        // With the interface away (Splendid's own screen saver) the blocks are off screen.
+        !self.ambient_on()
+            && self
+                .preferences
+                .widgets
+                .blocks
+                .iter()
+                .any(|b| b.kind == Kind::Weather)
+    }
+
     /// The interface is away or on its way out.
     pub fn ambient_on(&self) -> bool {
         self.ambient.is_some_and(|(on, _)| on)
