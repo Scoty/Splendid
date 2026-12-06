@@ -454,6 +454,10 @@ pub struct Data {
     pub quotes_for: Option<(Exchange, String, Period)>,
     pub quotes_at: Option<Instant>,
     pub quotes_failed: bool,
+    /// What the last finished fetch asked for (exchange, quote, period, coins),
+    /// answered or not, so a coin the exchange doesn't list isn't asked for
+    /// again every frame.
+    quotes_asked: Option<(Exchange, String, Period, Vec<String>)>,
     pub forecast: Option<Forecast>,
     pub forecast_at: Option<Instant>,
     pending_quotes: bool,
@@ -462,6 +466,21 @@ pub struct Data {
 impl Data {
     pub fn quote(&self, symbol: &str) -> Option<&Quote> {
         self.quotes.iter().find(|q| q.symbol == symbol)
+    }
+
+    /// True when the prices on hand don't answer the current settings: the
+    /// exchange, quote or period changed, a coin was added since the last
+    /// fetch, or the refresh time passed. A coin the exchange doesn't list, or
+    /// a fetch that failed, waits for the refresh time like everything else.
+    pub fn quotes_stale(&self, prefs: &WidgetPrefs) -> bool {
+        let Some((exchange, quote, period, coins)) = &self.quotes_asked else {
+            return true;
+        };
+        (*exchange, quote.as_str(), *period) != (prefs.exchange, prefs.quote.as_str(), prefs.period)
+            || prefs.ordered_coins().iter().any(|c| !coins.contains(c))
+            || self
+                .quotes_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(prefs.refresh_seconds as u64))
     }
 }
 
@@ -479,7 +498,7 @@ pub enum Job {
     },
 }
 pub enum Result {
-    Quotes(Exchange, String, Period, Option<Vec<Quote>>),
+    Quotes(Exchange, String, Period, Vec<String>, Option<Vec<Quote>>),
     Forecast(Option<Forecast>),
 }
 
@@ -513,7 +532,8 @@ pub fn service() -> &'static Service {
                                 list.push(q);
                             }
                         }
-                        Result::Quotes(exchange, quote, period, (!list.is_empty()).then_some(list))
+                        let list = (!list.is_empty()).then_some(list);
+                        Result::Quotes(exchange, quote, period, coins, list)
                     }
                     Job::Forecast {
                         key,
@@ -549,8 +569,9 @@ pub fn tick(
         while let Ok(result) = results.try_recv() {
             changed = true;
             match result {
-                Result::Quotes(exchange, quote, period, list) => {
+                Result::Quotes(exchange, quote, period, coins, list) => {
                     data.pending_quotes = false;
+                    data.quotes_asked = Some((exchange, quote.clone(), period, coins));
                     match list {
                         Some(list) => {
                             data.quotes = list;
@@ -575,16 +596,7 @@ pub fn tick(
         return changed;
     }
     let crypto = crypto_on && (prefs.uses(Kind::Crypto) || detail_open);
-    let wanted = (prefs.exchange, prefs.quote.clone(), prefs.period);
-    let stale_quotes = data.quotes_for.as_ref() != Some(&wanted)
-        || data
-            .quotes_at
-            .is_none_or(|at| at.elapsed() >= Duration::from_secs(prefs.refresh_seconds as u64))
-        || prefs
-            .ordered_coins()
-            .iter()
-            .any(|c| data.quote(c).is_none() && !data.quotes_failed);
-    if crypto && stale_quotes && !data.pending_quotes {
+    if crypto && !data.pending_quotes && data.quotes_stale(prefs) {
         data.pending_quotes = true;
         let _ = service().jobs.send(Job::Quotes {
             exchange: prefs.exchange,
@@ -978,6 +990,51 @@ mod tests {
     const PITCH: f32 = 296.4;
     const TILE: f32 = 270.;
     const RIGHT: f32 = 1836.;
+
+    #[test]
+    fn a_coin_the_exchange_does_not_list_waits_for_the_refresh_time() {
+        let prefs = WidgetPrefs {
+            coins: vec!["BTC".into(), "NOTLISTED".into()],
+            main_coin: "BTC".into(),
+            ..Default::default()
+        };
+        let mut data = Data::default();
+        assert!(data.quotes_stale(&prefs), "nothing fetched yet");
+        // The exchange answered for BTC only.
+        data.quotes_asked = Some((
+            prefs.exchange,
+            prefs.quote.clone(),
+            prefs.period,
+            prefs.ordered_coins(),
+        ));
+        data.quotes = vec![Quote {
+            symbol: "BTC".into(),
+            ..Default::default()
+        }];
+        data.quotes_at = Some(Instant::now());
+        assert!(
+            !data.quotes_stale(&prefs),
+            "the missing coin is not asked for again at once"
+        );
+        // A failed fetch waits too.
+        data.quotes.clear();
+        data.quotes_failed = true;
+        assert!(!data.quotes_stale(&prefs));
+        // A newly added coin, another quote currency, or the refresh time: fetch.
+        let added = WidgetPrefs {
+            coins: vec!["BTC".into(), "NOTLISTED".into(), "ETH".into()],
+            ..prefs.clone()
+        };
+        assert!(data.quotes_stale(&added));
+        let other_quote = WidgetPrefs {
+            quote: "EUR".into(),
+            ..prefs.clone()
+        };
+        assert!(data.quotes_stale(&other_quote));
+        data.quotes_at =
+            Instant::now().checked_sub(Duration::from_secs(prefs.refresh_seconds as u64));
+        assert!(data.quotes_stale(&prefs));
+    }
     #[test]
     fn widths_match_grid_columns_and_end_at_the_strip_edge() {
         let prefs = WidgetPrefs::default();
