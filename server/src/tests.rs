@@ -108,7 +108,7 @@ async fn post(addr: SocketAddr, path: &str, body: Value) -> Http {
 type Agent =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn agent(addr: SocketAddr, token: &str) -> Result<Agent, tungstenite::Error> {
+async fn agent(addr: SocketAddr, token: &str) -> Result<Agent, Box<tungstenite::Error>> {
     let mut request = format!("ws://{addr}/api/agent")
         .into_client_request()
         .unwrap();
@@ -118,6 +118,7 @@ async fn agent(addr: SocketAddr, token: &str) -> Result<Agent, tungstenite::Erro
     tokio_tungstenite::connect_async(request)
         .await
         .map(|(s, _)| s)
+        .map_err(Box::new)
 }
 
 async fn send(agent: &mut Agent, message: &AgentMessage) {

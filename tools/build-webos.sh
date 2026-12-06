@@ -20,9 +20,13 @@ WEBOS_NDK="$WEBOS_NDK" sh "$ROOT/native/smp/build-hardware.sh"
 WEBOS_NDK="$WEBOS_NDK" sh "$ROOT/native/cinema/build.sh"
 export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER="$CC"
 # The target's soft-float *calling convention* is required by webOS, but its
-# default software FP codegen is not. Match the NDK's ARMv7/VFP baseline while
-# retaining the gnueabi ABI; keep NEON off for portable Rust scalar code.
-export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS="${CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS:-} -C target-cpu=cortex-a9 -C target-feature=-neon,-soft-float -C link-arg=--sysroot=$SYSROOT -C link-arg=-Wl,-rpath,\$ORIGIN/lib"
+# default software FP codegen is not: use the hardware FPU while retaining the
+# gnueabi ABI. NEON is on, as in the C code built with the NDK (its gcc
+# defaults to neon-fp16). Every supported TV (webOS 6 and newer) has
+# ARMv8 cores, so cortex-a7 (ARMv7VE) adds hardware divide and fused
+# multiply-add, and nothing the oldest of them lacks; no ARMv8 crypto, which
+# some SoCs leave out.
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS="${CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS:-} -C target-cpu=cortex-a7 -C target-feature=+neon,-soft-float -C link-arg=--sysroot=$SYSROOT -C link-arg=-Wl,-rpath,\$ORIGIN/lib"
 export CC_armv7_unknown_linux_gnueabi="$CC"
 export AR_armv7_unknown_linux_gnueabi="$WEBOS_NDK/bin/arm-webos-linux-gnueabi-ar"
 export CFLAGS_armv7_unknown_linux_gnueabi="${CFLAGS_armv7_unknown_linux_gnueabi:-} --sysroot=$SYSROOT"

@@ -4,7 +4,7 @@
 # Run it with server/compose.yaml. Published as ghcr.io/scoty/splendid-server by
 # .github/workflows/release-server.yml (amd64 and arm64).
 
-ARG RUST_VERSION=1.93
+ARG RUST_VERSION=1.100
 ARG XX_VERSION=1.6.1
 
 # ---- Build: one static (musl) binary, cross-compiled on the build machine's own platform with

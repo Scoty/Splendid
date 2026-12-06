@@ -86,11 +86,11 @@ pub fn tessellate(path: &Path, tolerance: f32, rule: FillRule) -> Result<Vec<Ver
         .collect();
     let mut triangles = Vec::new();
     let mut edges: BTreeMap<(usize, usize), (usize, usize, usize)> = BTreeMap::new();
-    for triangle in geometry.indices.chunks_exact(3) {
+    for &[i, j, k] in geometry.indices.as_chunks::<3>().0 {
         let [a, mut b, mut c] = [
-            mapping[triangle[0] as usize],
-            mapping[triangle[1] as usize],
-            mapping[triangle[2] as usize],
+            mapping[i as usize],
+            mapping[j as usize],
+            mapping[k as usize],
         ];
         if triangles.len() > 300_000 {
             return Err("Path exceeds its geometry budget".into());

@@ -77,7 +77,7 @@ chapter names, per-type off / ask / automatic.
 
 webOS 10/25 and 11/26 get everything; webOS 6–9 run Splendid as an app (no Home takeover, which
 needs SAM's `releaseBlockSystemApp`); webOS 5 and older are not supported. The launcher targets
-`armv7-unknown-linux-gnueabi` (soft-float ABI, cortex-a9, no NEON); see
+`armv7-unknown-linux-gnueabi` (soft-float ABI, tuned for cortex-a7 with NEON); see
 [development.md](../development.md).
 
 ## Research
