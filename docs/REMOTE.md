@@ -143,3 +143,9 @@ Browser API (all with `Authorization: Bearer <admin token>`): `GET/POST /api/dev
 `.github/workflows/release-server.yml` runs on a `server-vX.Y.Z` tag that matches
 `server/Cargo.toml`: it builds the image, runs `server/scripts/docker-smoke.sh` against it, then
 pushes `ghcr.io/scoty/splendid-server` for amd64 and arm64 with provenance and an SBOM.
+
+A pull request from this repository also gets a test image, for trying the server on a real home
+server or NAS before a release: CI pushes the smoke-tested amd64 image as
+`ghcr.io/scoty/splendid-server:pr-<number>` on every push to it, and
+`.github/workflows/remove-pr-image.yml` removes it when the pull request is closed. To try one, use
+that tag as `image:` in `server/compose.yaml`.
