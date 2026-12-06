@@ -692,6 +692,18 @@ pub fn navigation_for(assets: &Assets, language: Language, show_smart: bool) -> 
     }
 }
 
+/// The full-screen picture the first frame draws and frosts: the wallpaper, or the video
+/// wallpaper's still (the clip itself starts later). Decoded while the window opens. `None` where
+/// a 4K copy of the wallpaper exists, as a 4K interface draws that one instead.
+pub fn first_background(state: &State, assets: &Assets) -> Option<String> {
+    let background = state.effective_background();
+    if background == "video" {
+        return Some(video_still_path(assets, state.preferences.video_index));
+    }
+    let large = assets.root.join(format!("wallpapers/{background}@2x.jpg"));
+    (!large.is_file()).then(|| assets.path(format!("wallpapers/{background}.jpg")))
+}
+
 /// Full-resolution first frame of a wallpaper clip, shown while it loads.
 pub fn video_still_path(assets: &Assets, index: usize) -> String {
     assets.path(format!(

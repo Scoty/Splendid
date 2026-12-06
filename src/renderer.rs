@@ -24,7 +24,7 @@ type DecodedStill = Option<(image::RgbaImage, Option<image::RgbaImage>)>;
 /// Decodes wallpaper-clip stills and camera snapshots off the GL thread, so a
 /// clip swap or a fresh snapshot never stalls a frame on a large JPEG; the GL
 /// thread only uploads the pixels.
-struct StillLoader {
+pub struct StillLoader {
     /// Path, and whether a frost copy is wanted too.
     requests: mpsc::Sender<(String, bool)>,
     replies: mpsc::Receiver<(String, DecodedStill)>,
@@ -33,7 +33,7 @@ struct StillLoader {
     pinned: HashSet<String>,
 }
 impl StillLoader {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let (requests, jobs) = mpsc::channel::<(String, bool)>();
         let (done, replies) = mpsc::channel();
         // If the thread cannot start, sends fail and stills decode inline.
@@ -61,6 +61,15 @@ impl StillLoader {
             replies,
             pending: HashSet::new(),
             pinned: HashSet::new(),
+        }
+    }
+
+    /// Starts decoding a full-screen picture and its frost now, before the renderer exists:
+    /// the first frame's wallpaper decodes while the window and GL context open, and the
+    /// first frame only uploads it.
+    pub fn prefetch(&mut self, path: String) {
+        if !self.pending.contains(&path) && self.requests.send((path.clone(), true)).is_ok() {
+            self.pending.insert(path);
         }
     }
 }
@@ -445,7 +454,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(font: &Path, gles: bool) -> Result<Self, String> {
+    pub fn new(font: &Path, gles: bool, stills: StillLoader) -> Result<Self, String> {
         let directory = font.parent().ok_or("Invalid font path")?;
         let mut fonts = HashMap::new();
         // Open only the common face. Metrics and outlines stay lazy even when
@@ -554,7 +563,7 @@ impl Renderer {
             glyphs: HashMap::new(),
             text_runs: HashMap::new(),
             textures: HashMap::new(),
-            stills: StillLoader::new(),
+            stills,
             posters: PosterLoader::new(),
             vectors: HashMap::new(),
             artwork_variants: HashMap::new(),

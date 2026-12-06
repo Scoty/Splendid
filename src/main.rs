@@ -2356,6 +2356,13 @@ fn run() -> Result<(), String> {
     );
     continue_flag(&state);
     ready_flag(&state);
+    // The first frame's wallpaper and its frost decode from now on, on a thread of their own,
+    // while SDL opens the window and the GL context: the first frame only uploads them. Drawn
+    // inline, the picture was decoded twice there (once for itself, once for the frost).
+    let mut stills = renderer::StillLoader::new();
+    if let Some(path) = view::first_background(&state, &assets) {
+        stills.prefetch(path);
+    }
     startup_stage("preferences and workers");
 
     if webos {
@@ -2472,7 +2479,7 @@ fn run() -> Result<(), String> {
     if let Err(error) = video.gl_set_swap_interval(1) {
         eprintln!("VSync: {error}");
     }
-    let mut renderer = renderer::Renderer::new(&assets.root.join("font.ttf"), webos)?;
+    let mut renderer = renderer::Renderer::new(&assets.root.join("font.ttf"), webos, stills)?;
     renderer.set_fonts(
         state.preferences.heading_font,
         state.preferences.text_font,
