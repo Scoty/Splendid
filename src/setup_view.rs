@@ -1,8 +1,10 @@
-//! Setup (see setup.rs): one step at a time over a frosted Home. The step's question at the
-//! top, its choices in the middle, Back and Continue at the bottom. The choices are big cards
-//! that show what Home will look like (the greeting, the clock), so nothing needs explaining.
+//! Setup (see setup.rs): one step at a time over a frosted Home, laid out like Settings. The
+//! step's question at the top; under it the left glass shows a preview of only this step's
+//! setting as Home will show it (the option in focus, else the one chosen), the right glass
+//! holds its choices as Settings rows; Back and Continue at the bottom. The favorite apps step
+//! needs the width for its grid: its preview is a tray with the Home row above the grid.
 use super::movie_view::{BUTTON_H, Button, button, button_width, two_state};
-use super::tvos_settings_view::{self, CellContent};
+use super::tvos_settings_view::{self, CellContent, LEFT, LEFT_W, PANEL_RADIUS, RIGHT, WIDTH};
 use super::*;
 use crate::setup::{
     CARD_H, CARD_W, CLOSE_TIME, COLUMNS, GRID_BOTTOM, GRID_LEFT, GRID_TOP, HOME_ROW, PITCH_X,
@@ -12,19 +14,27 @@ use crate::weather_phrases::GreetingStyle;
 
 const TITLE_Y: f32 = 150.;
 const HINT_Y: f32 = 240.;
-/// Two choice cards side by side, centred.
-const CHOICE_W: f32 = 560.;
-const CHOICE_H: f32 = 300.;
-const CHOICE_GAP: f32 = 48.;
-const CHOICE_Y: f32 = 352.;
-const CHOICE_RADIUS: f32 = 32.;
-/// The column of rows under the cards (name, place search, places found).
-const COLUMN_X: f32 = (1920. - 2. * CHOICE_W - CHOICE_GAP) / 2.;
-const COLUMN_W: f32 = 2. * CHOICE_W + CHOICE_GAP;
+/// The two glass panels, at Settings' columns.
+const PANEL_TOP: f32 = 312.;
+const PANEL_H: f32 = 592.;
+/// Rows in the right panel, as in Settings.
+const ROW_X: f32 = RIGHT + 32.;
+const ROW_W: f32 = WIDTH - 64.;
+const ROW_TOP: f32 = PANEL_TOP + 32.;
 const ROW_H: f32 = 80.;
-const ROW_STEP: f32 = 88.;
+const ROW_STEP: f32 = 92.;
+/// The preview's stage in the left panel, and its caption under it.
+const STAGE: Rect = Rect::new(LEFT + 32., PANEL_TOP + 32., LEFT_W - 64., 382.);
+const CAPTION_Y: f32 = PANEL_TOP + PANEL_H - 154.;
 const BUTTONS_Y: f32 = 944.;
 const PILL_H: f32 = 64.;
+/// Favorite apps: the Home row at two thirds of its size, in a tray above the grid.
+const TRAY: Rect = Rect::new(LEFT, 296., 1920. - 2. * LEFT, 136.);
+const SLOT_X: f32 = 376.;
+const SLOT_W: f32 = CARD_W * 2. / 3.;
+const SLOT_H: f32 = CARD_H * 2. / 3.;
+const SLOT_PITCH: f32 = PITCH_X * 2. / 3.;
+const SLOT_RADIUS: f32 = 14.;
 
 pub(super) fn setup_page(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     let reduced = state.preferences.reduced_motion;
@@ -66,6 +76,7 @@ fn draw(
     if live {
         out.modal = Some(screen);
     }
+    let reduced = state.preferences.reduced_motion;
     let language = state.preferences.language;
     if setup.step != Step::Welcome {
         let total = Step::ALL.len() - 1;
@@ -85,21 +96,47 @@ fn draw(
         );
         progress_dots(out, state, setup.step.index(), total);
     }
+    // The glass stays put from step to step; it only fades between the panels and the
+    // favorites tray.
+    let t = setup.step_progress();
+    let frames = out.draw.len();
+    if setup.step == Step::Favorites {
+        frame(out, TRAY);
+    } else {
+        frame(out, Rect::new(LEFT, PANEL_TOP, LEFT_W, PANEL_H));
+        frame(out, Rect::new(RIGHT, PANEL_TOP, WIDTH, PANEL_H));
+    }
+    let switched = setup.step == Step::Favorites || (setup.step == Step::Weather && !setup.forward);
+    if switched && !reduced && t < 1. {
+        out.fade(frames, t, 1.);
+    }
     let start = out.draw.len();
     match setup.step {
         Step::Welcome => welcome(out, state, assets),
-        Step::Greeting => greeting(out, state, assets, now),
+        Step::Greeting => greeting(out, state, assets),
         Step::Clock => clock(out, state, assets, now),
         Step::Weather => weather(out, state, assets),
         Step::Favorites => favorites(out, state, assets, setup),
     }
+    let preview_start = out.draw.len();
+    preview(out, state, assets, setup.step, now);
+    let p = setup.preview_progress();
+    if p < 1. {
+        out.fade(preview_start, 0.35 + 0.65 * p, 1.);
+    }
     // A new step glides in from the side it was asked from; the buttons stay put.
-    let t = setup.step_progress();
-    if !state.preferences.reduced_motion && t < 1. {
+    if !reduced && t < 1. {
         let side = if setup.forward { 1. } else { -1. };
         motion::transform_group(&mut out.draw[start..], side * 40. * (1. - t), 0., t);
     }
     buttons(out, state, assets, setup.step);
+}
+
+/// A glass panel as in Settings, on the setup's own frost: a light fill, no second blur.
+fn frame(out: &mut Scene, r: Rect) {
+    out.shadow(r, PANEL_RADIUS, 24., 8., 0.18);
+    out.shape(r, PANEL_RADIUS, c(0xffffff, 0.06));
+    out.border(r, PANEL_RADIUS, 1., c(0xffffff, 0.08));
 }
 
 /// Where the step is: a dot per step, the current one long and in the accent.
@@ -141,36 +178,53 @@ fn title(out: &mut Scene, assets: &Assets, title: &str, hint: &str) {
     );
 }
 
+/// A row of the right panel, as in Settings.
+fn row(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    target: Target,
+    y: f32,
+    h: f32,
+    content: CellContent,
+) {
+    tvos_settings_view::cell(
+        out,
+        state,
+        assets,
+        target,
+        Rect::new(ROW_X, y, ROW_W, h),
+        content,
+    );
+}
+
 fn welcome(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
-    out.text(
+    title(
+        out,
+        assets,
         language.t("setupWelcome"),
-        Rect::new(0., 300., 1920., 110.),
-        heading_fixed(assets, 84., 700).tracking(-0.03),
-        WHITE,
-        true,
-    );
-    out.text(
         language.t("setupWelcomeHint"),
-        Rect::new(160., 424., 1600., 44.),
-        text(30., 500, 0.),
-        c(0xffffff, 0.72),
-        true,
     );
-    out.text(
-        language.t("language").to_uppercase(),
-        Rect::new(0., 560., 1920., 32.),
-        text(22., 600, 0.04),
-        c(0xffffff, 0.55),
-        true,
-    );
-    let style = text(28., 600, 0.);
-    let options: Vec<(Target, &str, bool)> = Language::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, option)| (Target::SetupChoice(i), option.name(), *option == language))
-        .collect();
-    pills(out, state, assets, 608., &options, style);
+    // Each language in its own words.
+    for (index, option) in Language::ALL.iter().enumerate() {
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupChoice(index),
+            ROW_TOP + index as f32 * ROW_STEP,
+            ROW_H,
+            CellContent {
+                name: option.name(),
+                value: None,
+                desc: None,
+                chevron: false,
+                checked: *option == language,
+                partial: false,
+            },
+        );
+    }
 }
 
 /// A centred row of pills; the chosen one has the accent edge and a check.
@@ -178,6 +232,7 @@ fn pills(
     out: &mut Scene,
     state: &State,
     assets: &Assets,
+    center: f32,
     y: f32,
     options: &[(Target, &str, bool)],
     style: TextStyle,
@@ -191,7 +246,7 @@ fn pills(
         })
         .collect();
     let total = widths.iter().sum::<f32>() + gap * (widths.len() as f32 - 1.);
-    let mut x = (1920. - total) / 2.;
+    let mut x = center - total / 2.;
     for ((target, label, selected), w) in options.iter().zip(widths) {
         let rect = Rect::new(x, y, w, PILL_H);
         let level = state.focus_level(target);
@@ -231,54 +286,6 @@ fn label_width(assets: &Assets, label: &str, style: TextStyle) -> f32 {
     assets.width(label, style) + wide * 0.47 * style.size
 }
 
-/// A big choice card: its name in the corner, a check when chosen, and a preview drawn by
-/// `content` inside the card in the given ink.
-fn choice_card(
-    out: &mut Scene,
-    state: &State,
-    assets: &Assets,
-    index: usize,
-    label: &str,
-    selected: bool,
-    content: impl FnOnce(&mut Scene, Rect, Color),
-) {
-    let target = Target::SetupChoice(index);
-    let rect = Rect::new(
-        COLUMN_X + index as f32 * (CHOICE_W + CHOICE_GAP),
-        CHOICE_Y,
-        CHOICE_W,
-        CHOICE_H,
-    );
-    let level = state.focus_level(&target);
-    let ink = two_state(out, state, rect, CHOICE_RADIUS, level);
-    if selected && level < 0.5 {
-        accent_outline(out, state, rect, CHOICE_RADIUS);
-    }
-    let faint = [ink[0], ink[1], ink[2], ink[3] * 0.62];
-    out.text(
-        label,
-        Rect::new(rect.x + 32., rect.y + 24., rect.w - 120., 36.),
-        text(26., 600, 0.02),
-        faint,
-        false,
-    );
-    if selected {
-        let badge = Rect::new(rect.x + rect.w - 32. - 40., rect.y + 22., 40., 40.);
-        if level < 0.5 {
-            accent_fill(out, badge, 20., state);
-            out.icon(assets, "check", badge.inset(8.), accent_ink(state));
-        } else {
-            out.icon(assets, "check", badge.inset(6.), ink);
-        }
-    }
-    content(
-        out,
-        Rect::new(rect.x + 32., rect.y + 76., rect.w - 64., rect.h - 100.),
-        ink,
-    );
-    out.control(target, rect, false);
-}
-
 /// Words of `value` in at most `lines` lines of `width`; the last one cut with an ellipsis.
 fn wrap(assets: &Assets, value: &str, style: TextStyle, width: f32, lines: usize) -> Vec<String> {
     let mut out: Vec<String> = vec![String::new()];
@@ -305,7 +312,7 @@ fn wrap(assets: &Assets, value: &str, style: TextStyle, width: f32, lines: usize
     out
 }
 
-fn greeting(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
+fn greeting(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
     title(
         out,
@@ -314,54 +321,30 @@ fn greeting(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime
         language.t("setupGreetingHint"),
     );
     let rude = state.preferences.greeting_style == GreetingStyle::Rude;
-    let classic = language.greeting(now.hour(), &state.preferences.greeting_name);
-    choice_card(out, state, assets, 0, "Classic", !rude, |out, r, ink| {
-        let style = heading_fixed(assets, 52., 700).tracking(-0.02);
-        let lines = wrap(assets, &classic, style, r.w, 2);
-        let line_h = 64.;
-        let top = r.y + (r.h - lines.len() as f32 * line_h) / 2.;
-        for (n, line) in lines.iter().enumerate() {
-            out.text(
-                line.as_str(),
-                Rect::new(r.x, top + n as f32 * line_h, r.w, line_h),
-                style,
-                ink,
-                false,
-            );
-        }
-    });
-    // Rude follows the weather; until there is some, one of its lines shows what it is like.
-    let (rude_title, rude_subtitle) = match &state.rude_weather.current {
-        Some(phrase) => (phrase.title.clone(), phrase.subtitle.clone()),
-        None => crate::weather_phrases::templates()
-            .first()
-            .map(|t| (t.title.clone(), t.subtitle.clone()))
-            .unwrap_or_default(),
-    };
-    choice_card(out, state, assets, 1, "Rude", rude, |out, r, ink| {
-        let style = heading_fixed(assets, 44., 700).tracking(-0.02);
-        let lines = wrap(assets, &rude_title, style, r.w, 2);
-        let line_h = 54.;
-        let sub = text(25., 500, 0.);
-        let block = lines.len() as f32 * line_h + 40.;
-        let top = r.y + (r.h - block) / 2.;
-        for (n, line) in lines.iter().enumerate() {
-            out.text(
-                line.as_str(),
-                Rect::new(r.x, top + n as f32 * line_h, r.w, line_h),
-                style,
-                ink,
-                false,
-            );
-        }
-        out.text(
-            tvos_settings_view::ellipsis_for_smart(assets, &rude_subtitle, sub, r.w),
-            Rect::new(r.x, top + lines.len() as f32 * line_h + 6., r.w, 34.),
-            sub,
-            [ink[0], ink[1], ink[2], ink[3] * 0.72],
-            false,
+    for (index, (name, desc, chosen)) in [
+        ("Classic", language.t("setupClassicDesc"), !rude),
+        ("Rude", language.t("setupRudeDesc"), rude),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupChoice(index),
+            ROW_TOP + index as f32 * 116.,
+            104.,
+            CellContent {
+                name,
+                value: None,
+                desc: Some(desc),
+                chevron: false,
+                checked: chosen,
+                partial: false,
+            },
         );
-    });
+    }
     // The name the greeting adds ("Good evening, Ana.").
     let typing = state.text_input_active() && state.keyboard_field == TextField::Name;
     let value = if typing {
@@ -371,12 +354,13 @@ fn greeting(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime
     } else {
         state.preferences.greeting_name.clone()
     };
-    tvos_settings_view::cell(
+    row(
         out,
         state,
         assets,
         Target::SetupName,
-        Rect::new(COLUMN_X, CHOICE_Y + CHOICE_H + 48., COLUMN_W, ROW_H),
+        ROW_TOP + 232.,
+        ROW_H,
         CellContent {
             name: language.t("setupName"),
             value: Some(&value),
@@ -397,19 +381,23 @@ fn clock(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
         language.t("setupClockHint"),
     );
     for (index, hour_24) in [false, true].into_iter().enumerate() {
-        let label = language.t(if hour_24 { "hour24" } else { "hour12" });
         let sample = language.clock(now, hour_24, false);
-        let selected = state.preferences.hour_24 == hour_24;
-        choice_card(out, state, assets, index, label, selected, |out, r, ink| {
-            let style = heading_fixed(assets, 84., 700).tracking(-0.03);
-            out.text(
-                sample.as_str(),
-                Rect::new(r.x, r.y + (r.h - 104.) / 2., r.w, 104.),
-                style,
-                ink,
-                true,
-            );
-        });
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupChoice(index),
+            ROW_TOP + index as f32 * ROW_STEP,
+            ROW_H,
+            CellContent {
+                name: language.t(if hour_24 { "hour24" } else { "hour12" }),
+                value: Some(&sample),
+                desc: None,
+                chevron: false,
+                checked: state.preferences.hour_24 == hour_24,
+                partial: false,
+            },
+        );
     }
 }
 
@@ -422,7 +410,7 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
         language.t("setupWeatherHint"),
     );
     // The search field and its button.
-    let field = Rect::new(COLUMN_X, CHOICE_Y, COLUMN_W - ROW_H - 16., ROW_H);
+    let field = Rect::new(ROW_X, ROW_TOP, ROW_W - ROW_H - 16., ROW_H);
     let typing = state.text_input_active() && state.keyboard_field == TextField::Location;
     let query = if typing {
         format!("{}|", state.weather.query)
@@ -472,7 +460,7 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
     );
     out.control(Target::SetupSearch, search, false);
     // What the search found, or the place already chosen.
-    let mut y = CHOICE_Y + ROW_H + 24.;
+    let mut y = ROW_TOP + ROW_H + 16.;
     if state.weather.searching || state.weather.message.is_some() {
         let message = if state.weather.searching {
             language.t("searching")
@@ -481,7 +469,7 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
         };
         out.text(
             message,
-            Rect::new(COLUMN_X, y + 12., COLUMN_W, 44.),
+            Rect::new(ROW_X, y + 12., ROW_W, 44.),
             text(28., 500, 0.),
             c(0xffffff, 0.7),
             true,
@@ -489,12 +477,13 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
     } else if !state.weather.results.is_empty() {
         for (index, place) in state.weather.results.iter().take(PLACES).enumerate() {
             let detail = place.detail();
-            tvos_settings_view::cell(
+            row(
                 out,
                 state,
                 assets,
                 Target::SetupPlace(index),
-                Rect::new(COLUMN_X, y, COLUMN_W, ROW_H),
+                y,
+                ROW_H,
                 CellContent {
                     name: &place.name,
                     value: None,
@@ -504,10 +493,10 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
                     partial: false,
                 },
             );
-            y += ROW_STEP;
+            y += 88.;
         }
     } else if let Some(place) = &state.preferences.weather_location {
-        let rect = Rect::new(COLUMN_X, y, COLUMN_W, ROW_H + 16.);
+        let rect = Rect::new(ROW_X, y, ROW_W, ROW_H + 16.);
         out.shape(rect, 20., c(0xffffff, 0.07));
         accent_outline(out, state, rect, 20.);
         let badge = Rect::new(rect.x + 28., rect.y + (rect.h - 40.) / 2., 40., 40.);
@@ -532,13 +521,13 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
     } else {
         out.text(
             language.t("setupNoPlace"),
-            Rect::new(COLUMN_X, y + 12., COLUMN_W, 44.),
+            Rect::new(ROW_X, y + 12., ROW_W, 72.),
             text(28., 500, 0.),
             c(0xffffff, 0.55),
             true,
         );
     }
-    // Celsius or Fahrenheit.
+    // Celsius or Fahrenheit, at the foot of the panel.
     let unit = state.preferences.temperature_unit;
     let options = [
         (
@@ -552,7 +541,15 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
             unit == crate::weather::Unit::Fahrenheit,
         ),
     ];
-    pills(out, state, assets, 820., &options, text(28., 600, 0.));
+    pills(
+        out,
+        state,
+        assets,
+        RIGHT + WIDTH / 2.,
+        PANEL_TOP + PANEL_H - 32. - PILL_H,
+        &options,
+        text(28., 600, 0.),
+    );
 }
 
 fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
@@ -563,19 +560,6 @@ fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
         language.t("setupFavoritesTitle"),
         language.t("setupFavoritesHint"),
     );
-    let chosen = state.setup_chosen();
-    let count = chosen.len().to_string();
-    out.text(
-        language.format("setupChosen", &[("n", &count)]),
-        Rect::new(0., 290., 1920., 36.),
-        text(25., 600, 0.02),
-        if chosen.len() >= HOME_ROW {
-            WHITE
-        } else {
-            c(0xffffff, 0.7)
-        },
-        true,
-    );
     let apps = state.setup_apps();
     if apps.is_empty() {
         out.text(
@@ -584,13 +568,14 @@ fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
             } else {
                 "setupNoApps"
             }),
-            Rect::new(0., 560., 1920., 44.),
+            Rect::new(0., 600., 1920., 44.),
             text(30., 500, 0.),
             c(0xffffff, 0.72),
             true,
         );
         return;
     }
+    let chosen = state.setup_chosen();
     // Cards dissolve at the grid's edges instead of being cut.
     out.draw.push(Draw::EdgeFade(Some([
         GRID_TOP - 28.,
@@ -615,6 +600,281 @@ fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
         app_card(out, state, assets, app, index, rect, order);
     }
     out.draw.push(Draw::EdgeFade(None));
+}
+
+/// The step's preview: only its own setting, as Home shows it, with a caption that says
+/// whether that is what Home shows now or what OK would choose.
+fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: OffsetDateTime) {
+    let language = state.preferences.language;
+    let name = match step {
+        Step::Welcome => "language",
+        Step::Greeting => "greeting",
+        Step::Clock => "clock",
+        Step::Weather => "weather",
+        Step::Favorites => return home_row(out, state, assets),
+    };
+    match step {
+        Step::Welcome => language_preview(out, state, assets, now),
+        Step::Greeting => greeting_preview(out, state, assets, now),
+        Step::Clock => clock_preview(out, state, assets, now),
+        _ => {
+            let card = Rect::new(
+                LEFT + (LEFT_W - 322.) / 2.,
+                STAGE.y + (STAGE.h - 322.) / 2.,
+                322.,
+                322.,
+            );
+            super::widgets_view::setup_weather(
+                out,
+                state,
+                assets,
+                card,
+                state.setup_shown_place(),
+                state.setup_shown_unit(),
+            );
+        }
+    }
+    let detail = if state.setup_preview_pending() {
+        language.t("setupPressOk")
+    } else {
+        language.t("setupOnHome")
+    };
+    out.text(
+        language.t(name),
+        Rect::new(LEFT + 24., CAPTION_Y, LEFT_W - 48., 44.),
+        text(31., 600, 0.),
+        WHITE,
+        true,
+    );
+    out.text(
+        detail,
+        Rect::new(LEFT + 24., CAPTION_Y + 52., LEFT_W - 48., 40.),
+        text(25., 500, 0.),
+        c(0xffffff, 0.68),
+        true,
+    );
+}
+
+/// The language in focus: the date and greeting in it, and Home's tabs.
+fn language_preview(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
+    let language = state.setup_shown_language();
+    let date = text(28., 600, 0.04);
+    out.text(
+        language.date(now).to_uppercase(),
+        Rect::new(STAGE.x, STAGE.y + 40., STAGE.w, 40.),
+        date,
+        c(0xffffff, 0.68),
+        true,
+    );
+    let style = heading_fixed(assets, 64., 700).tracking(-0.02);
+    let greeting = language.greeting(now.hour(), &state.preferences.greeting_name);
+    let lines = wrap(assets, &greeting, style, STAGE.w - 32., 2);
+    let line_h = 78.;
+    let top = STAGE.y + 100. + (2. - lines.len() as f32) * line_h / 2.;
+    for (n, line) in lines.iter().enumerate() {
+        out.text(
+            line.as_str(),
+            Rect::new(STAGE.x, top + n as f32 * line_h, STAGE.w, line_h),
+            style,
+            WHITE,
+            true,
+        );
+    }
+    // Home's tabs, the first one chosen.
+    let tab = text(25., 600, 0.);
+    let labels = ["home", "apps", "settings"].map(|key| language.t(key));
+    let widths = labels.map(|label| label_width(assets, label, tab).ceil() + 56.);
+    let pad = 8.;
+    let total = widths.iter().sum::<f32>() + 2. * pad;
+    let pill = Rect::new(LEFT + (LEFT_W - total) / 2., STAGE.y + 290., total, 72.);
+    out.shape(pill, 36., c(0xffffff, 0.10));
+    let mut x = pill.x + pad;
+    for (n, (label, w)) in labels.iter().zip(widths).enumerate() {
+        let r = Rect::new(x, pill.y + pad, w, pill.h - 2. * pad);
+        let ink = if n == 0 {
+            accent_fill(out, r, r.h / 2., state);
+            accent_ink(state)
+        } else {
+            c(0xffffff, 0.75)
+        };
+        out.text(*label, line_box(r, tab), tab, ink, true);
+        x += w;
+    }
+}
+
+/// Home's headline in the greeting in focus, with the name as it is typed.
+fn greeting_preview(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
+    let language = state.preferences.language;
+    let typing = state.text_input_active() && state.keyboard_field == TextField::Name;
+    let name = if typing {
+        state.greeting_name_draft.as_str()
+    } else {
+        state.preferences.greeting_name.as_str()
+    };
+    let x = STAGE.x + 32.;
+    let w = STAGE.w - 64.;
+    if !state.setup_shown_rude() {
+        let style = heading_fixed(assets, 64., 700).tracking(-0.02);
+        let lines = wrap(assets, &language.greeting(now.hour(), name), style, w, 2);
+        let line_h = 78.;
+        let top = STAGE.y + (STAGE.h - lines.len() as f32 * line_h) / 2.;
+        for (n, line) in lines.iter().enumerate() {
+            out.text(
+                line.as_str(),
+                Rect::new(x, top + n as f32 * line_h, w, line_h),
+                style,
+                WHITE,
+                false,
+            );
+        }
+        return;
+    }
+    // Rude follows the weather; until there is some, one of its lines shows what it is like.
+    let (title, subtitle) = match &state.rude_weather.current {
+        Some(phrase) => (phrase.title.clone(), phrase.subtitle.clone()),
+        None => crate::weather_phrases::templates()
+            .first()
+            .map(|t| (t.title.clone(), t.subtitle.clone()))
+            .unwrap_or_default(),
+    };
+    let style = heading_fixed(assets, 56., 700).tracking(-0.02);
+    let lines = wrap(assets, &title, style, w, 2);
+    let sub = text(28., 500, 0.);
+    let sub_lines = wrap(assets, &subtitle, sub, w, 2);
+    let (line_h, sub_h) = (68., 38.);
+    let block = lines.len() as f32 * line_h + 12. + sub_lines.len() as f32 * sub_h;
+    let mut y = STAGE.y + (STAGE.h - block) / 2.;
+    for line in &lines {
+        out.text(
+            line.as_str(),
+            Rect::new(x, y, w, line_h),
+            style,
+            WHITE,
+            false,
+        );
+        y += line_h;
+    }
+    y += 12.;
+    for line in &sub_lines {
+        out.text(
+            line.as_str(),
+            Rect::new(x, y, w, sub_h),
+            sub,
+            c(0xffffff, 0.72),
+            false,
+        );
+        y += sub_h;
+    }
+}
+
+/// The time in the format in focus, and the date under it.
+fn clock_preview(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
+    let language = state.preferences.language;
+    let time = language.clock(now, state.setup_shown_hour_24(), false);
+    let style = heading_fixed(assets, 112., 700).tracking(-0.03);
+    out.text(
+        time,
+        Rect::new(STAGE.x, STAGE.y + 100., STAGE.w, 136.),
+        style,
+        WHITE,
+        true,
+    );
+    out.text(
+        language.date(now).to_uppercase(),
+        Rect::new(STAGE.x, STAGE.y + 250., STAGE.w, 40.),
+        text(28., 600, 0.04),
+        c(0xffffff, 0.68),
+        true,
+    );
+}
+
+/// The favorites as Home's row shows them, at two thirds of the size: six slots, numbered
+/// while empty; more carry on to the right, faint and cut by the tray, as the row scrolls.
+/// The app in focus below has a ring here, or a faint card where OK would add it.
+fn home_row(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let chosen = state.setup_chosen();
+    let apps = state.setup_apps();
+    let caption_x = TRAY.x + 32.;
+    out.text(
+        language.t("setupOnHome"),
+        Rect::new(caption_x, TRAY.y + 30., 236., 34.),
+        text(25., 600, 0.02),
+        c(0xffffff, 0.68),
+        false,
+    );
+    let count = chosen.len().to_string();
+    out.text(
+        language.format("setupChosen", &[("n", &count)]),
+        Rect::new(caption_x, TRAY.y + 68., 236., 42.),
+        text(31., 600, 0.),
+        if chosen.len() >= HOME_ROW {
+            WHITE
+        } else {
+            c(0xffffff, 0.8)
+        },
+        false,
+    );
+    let focused = match state.focus {
+        Target::SetupApp(index) => apps.get(index),
+        _ => None,
+    };
+    let focused_at = focused.and_then(|app| chosen.iter().position(|id| id == &app.id));
+    let ghost = focused.filter(|_| focused_at.is_none());
+    // The row scrolls by whole cards so the one in focus is among the six; the faint new one
+    // waits in the space after the six, behind the last one chosen.
+    let last = focused_at.unwrap_or(if ghost.is_some() {
+        chosen.len().saturating_sub(1)
+    } else {
+        0
+    });
+    let first = last.saturating_sub(HOME_ROW - 1);
+    let offset = first as f32 * SLOT_PITCH;
+    let slots = chosen.len().max(HOME_ROW) + usize::from(ghost.is_some());
+    let clip = Rect::new(
+        SLOT_X - 12.,
+        TRAY.y,
+        TRAY.x + TRAY.w - (SLOT_X - 12.),
+        TRAY.h,
+    );
+    out.draw.push(Draw::Clip(Some(clip)));
+    let y = TRAY.y + (TRAY.h - SLOT_H) / 2.;
+    for slot in 0..slots {
+        let x = SLOT_X + slot as f32 * SLOT_PITCH - offset;
+        if x > clip.x + clip.w || x + SLOT_W < clip.x {
+            continue;
+        }
+        let r = Rect::new(x, y, SLOT_W, SLOT_H);
+        let app = chosen
+            .get(slot)
+            .and_then(|id| apps.iter().find(|app| &app.id == id))
+            .or(ghost.filter(|_| slot == chosen.len()));
+        let Some(app) = app else {
+            out.shape(r, SLOT_RADIUS, c(0xffffff, 0.04));
+            out.border(r, SLOT_RADIUS, 1.5, c(0xffffff, 0.14));
+            let style = text(25., 600, 0.);
+            out.text(
+                (slot + 1).to_string(),
+                line_box(r, style),
+                style,
+                c(0xffffff, 0.35),
+                true,
+            );
+            continue;
+        };
+        let start = out.draw.len();
+        app_surface(out, assets, app, r);
+        out.border(r, SLOT_RADIUS, 1., c(0xffffff, 0.063));
+        app_logo(out, assets, app, r, language);
+        if focused_at == Some(slot) {
+            out.focus_ring(r, SLOT_RADIUS, 1., state);
+        }
+        // Faint: the card OK would add, and those past the six in view.
+        if slot >= chosen.len() || slot >= first + HOME_ROW {
+            out.fade(start, 0.45, 1.);
+        }
+    }
+    out.draw.push(Draw::Clip(None));
 }
 
 /// An app as on Home, with its place among the favorites in the corner (or an empty ring
