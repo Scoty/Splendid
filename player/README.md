@@ -44,7 +44,8 @@ longer applies, and refresh the series as above.
    name and artwork. `SPLENDID.md` in the tree states the modifications (GPLv3 section 5a).
 2. **Accent.** The violet brand family is replaced, where colours are uploaded to the GPU, by
    shades derived from Splendid's accent (Litefin's rules); a gradient accent runs the progress bar
-   from one colour to the other.
+   from one colour to the other. Opened on its own, the player uses Splendid's default accent
+   (Citrus, yellow to cyan).
 3. **Launch parameters, skip segments, deep link.**
    - Splendid passes the accent, the skip choices and the title to open (`argv[1]`, parsed by
      `nj_platform::tv::launch`; the token it sends is not kept).
