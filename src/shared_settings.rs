@@ -187,7 +187,12 @@ fn read_request(path: &Path) -> Option<Request> {
     #[cfg(feature = "webos")]
     {
         use std::os::unix::fs::MetadataExt;
-        if std::fs::symlink_metadata(path).ok()?.uid() != 0 {
+        // Tests write the request as whoever runs them.
+        #[cfg(test)]
+        let root = unsafe { libc::geteuid() };
+        #[cfg(not(test))]
+        let root = 0;
+        if std::fs::symlink_metadata(path).ok()?.uid() != root {
             return None;
         }
     }
