@@ -1714,8 +1714,8 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
             content: CellContent {
                 name: "Splendid server",
                 value: Some(remote),
-                desc: Some("Logs, status and recovery from your server · see the README"),
-                chevron: false,
+                desc: Some("Logs, status and recovery from a server at home"),
+                chevron: true,
                 checked: false,
                 partial: false,
             },
@@ -2198,6 +2198,126 @@ fn jellyfin_link(out: &mut Scene, state: &State, assets: &Assets) {
     );
 }
 
+/// Splendid as Home › Splendid server: the server this TV is connected to (with Disconnect), or
+/// the servers found and the code to approve on the server's page.
+fn server_link(out: &mut Scene, state: &State, assets: &Assets) {
+    panels(out, MAX_HEIGHT);
+    let start = out.draw.len();
+    let link = &state.server_link;
+    let connected = state.server_connected();
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::System,
+        "Splendid server",
+        if connected.is_some() {
+            "Logs, status and recovery from your server"
+        } else {
+            "Approve this TV on your server's page"
+        },
+        MAX_HEIGHT,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+
+    if let Some(url) = connected {
+        let desc = format!(
+            "Connected to {} · also remove the TV on the server's page",
+            crate::server_link::host(&url)
+        );
+        described_list(
+            out,
+            state,
+            assets,
+            vec![Entry {
+                heading: None,
+                target: Target::ServerRow(0),
+                content: CellContent {
+                    name: "Disconnect",
+                    value: None,
+                    desc: Some(&desc),
+                    chevron: false,
+                    checked: false,
+                    partial: false,
+                },
+            }],
+        );
+        return;
+    }
+
+    let x = RIGHT + S32;
+    let w = WIDTH - 2. * S32;
+    let shown = link.servers.len().min(3);
+    for (k, server) in link.servers.iter().take(shown).enumerate() {
+        cell(
+            out,
+            state,
+            assets,
+            Target::ServerRow(k),
+            list_cell(k),
+            CellContent {
+                name: "Splendid server",
+                value: Some(server.host()),
+                desc: None,
+                chevron: false,
+                checked: link.selected.as_deref() == Some(server.url.as_str()),
+                partial: false,
+            },
+        );
+    }
+
+    // Code, hint and status: one centred group under the rows (as on the Jellyfin page).
+    let center = RIGHT + WIDTH / 2.;
+    let top = list_cell(shown).y + S16;
+    let actions_y = TOP + MAX_HEIGHT - S32 - 84.;
+    let tile_w = 96.;
+    let tile_h = 124.;
+    let gap = S16;
+    let group_h = tile_h + S24 + 76. + S24 + 44.;
+    let group_y = top + ((actions_y - S24 - top) - group_h).max(0.) / 2.;
+    let code = link.code();
+    if let Some(code) = code {
+        let digits = code.chars().collect::<Vec<_>>();
+        let n = digits.len().max(1) as f32;
+        let x0 = center - (n * tile_w + (n - 1.) * gap) / 2.;
+        for (k, digit) in digits.iter().enumerate() {
+            let r = Rect::new(x0 + k as f32 * (tile_w + gap), group_y, tile_w, tile_h);
+            out.shape(r, 22., c(0xffffff, 0.085));
+            out.border(r, 22., 1., c(0xffffff, 0.15));
+            out.text(
+                digit.to_string(),
+                Rect::new(r.x, r.y + 18., r.w, 90.),
+                TextStyle::new(76.).display(true).weight(600).tabular(),
+                WHITE,
+                true,
+            );
+        }
+        out.text(
+            "On your server's page, approve the TV that shows\nthis code. Splendid connects by itself.",
+            Rect::new(x, group_y + tile_h + S24, w, 76.),
+            text(25., 500, 0.).leading(1.5),
+            c(0xffffff, 0.78),
+            true,
+        );
+    }
+    if let Some(status) = link.status.as_deref() {
+        let status_y = if code.is_some() {
+            group_y + tile_h + S24 + 76. + S24
+        } else {
+            group_y + group_h / 2. - 22.
+        };
+        sign_in_status(out, state, assets, status, link.error, status_y);
+    }
+    sign_in_buttons(
+        out,
+        state,
+        [
+            (Target::ServerSearch, "Look again"),
+            (Target::ServerCancel, "Cancel"),
+        ],
+    );
+}
+
 /// Large QR (left column) and a two-button row shared by the media-server
 /// sign-in pages.
 fn sign_in_qr(out: &mut Scene, assets: &Assets, modules: &[Vec<bool>], title: &str, detail: &str) {
@@ -2661,6 +2781,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::Watching => watching_page(out, state, assets),
         SettingsLevel::YouTubeLink => youtube_link(out, state, assets),
         SettingsLevel::JellyfinLink => jellyfin_link(out, state, assets),
+        SettingsLevel::ServerLink => server_link(out, state, assets),
         SettingsLevel::PlexLink => plex_link(out, state, assets),
         SettingsLevel::StackConfig(i) => stack_config(out, state, assets, i),
         SettingsLevel::StackCollection(i) => stack_choices(out, state, assets, i, 0),

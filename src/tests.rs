@@ -4420,3 +4420,165 @@ fn the_picture_decoded_while_the_window_opens_is_the_one_the_first_frame_draws_a
         );
     }
 }
+
+/// Settings › Splendid as Home › Splendid server: finds a server, asks it, shows the code, and
+/// takes the request back on Back; once connected it offers Disconnect (two OKs).
+#[test]
+fn splendid_server_page_pairs_from_the_tv() {
+    use crate::server_link::{Board, Found};
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.page = Page::Settings;
+    state.settings_level = SettingsLevel::HomeTakeover;
+    state.focus = Target::HomeRow(4);
+    // Without the helper (no root) there is nothing to pair with.
+    assert!(state.activate().is_empty());
+    assert_eq!(state.settings_level, SettingsLevel::HomeTakeover);
+
+    state.safety = Some(Default::default());
+    assert_eq!(state.activate(), vec![Effect::ServerFind]);
+    assert_eq!(state.settings_level, SettingsLevel::ServerLink);
+    assert!(state.server_link.searching);
+    let url = "http://192.0.2.10:5299".to_owned();
+    let found = |url: &str| Found {
+        url: url.into(),
+        version: "0.1.0".into(),
+    };
+    // Two servers: the TV waits for a choice; one: it asks at once.
+    assert!(
+        state
+            .server_found(vec![found(&url), found("http://192.0.2.11:5299")])
+            .is_empty()
+    );
+    assert_eq!(state.activate(), vec![Effect::ServerPair(url.clone())]);
+    let board = Board {
+        state: "waiting".into(),
+        url: url.clone(),
+        code: Some("482917".into()),
+        error: None,
+        expires: 0,
+    };
+    state.server_board(board.clone());
+    assert_eq!(state.server_link.code(), Some("482917"));
+    assert!(state.server_connected().is_none());
+    let targets: Vec<Target> = controls(&state).into_iter().map(|c| c.target).collect();
+    for target in [
+        Target::ServerRow(0),
+        Target::ServerRow(1),
+        Target::ServerSearch,
+        Target::ServerCancel,
+    ] {
+        assert!(targets.contains(&target), "{target:?} is on the page");
+    }
+    // The remote moves down the servers to the buttons.
+    state.notice = None;
+    state.focus = Target::ServerRow(0);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::ServerRow(1));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::ServerSearch);
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::ServerCancel);
+    // A board from another request is not this page's.
+    state.server_board(Board {
+        url: "http://192.0.2.99:5299".into(),
+        code: Some("000000".into()),
+        ..board.clone()
+    });
+    assert_eq!(state.server_link.code(), Some("482917"));
+    // Back takes the waiting request back.
+    assert_eq!(state.back(), vec![Effect::ServerCancel]);
+    assert_eq!(state.settings_level, SettingsLevel::HomeTakeover);
+    assert_eq!(state.focus, Target::HomeRow(4));
+
+    // Again, with one server: asked at once, then approved on the server's page.
+    state.activate();
+    assert_eq!(
+        state.server_found(vec![found(&url)]),
+        vec![Effect::ServerPair(url.clone())]
+    );
+    state.server_board(board.clone());
+    state.server_board(Board {
+        state: "connected".into(),
+        code: None,
+        ..board.clone()
+    });
+    assert_eq!(state.server_connected(), Some(url.clone()));
+    assert_eq!(
+        state.safety.as_ref().unwrap().remote_server.as_deref(),
+        Some(url.as_str())
+    );
+    assert!(state.back().is_empty(), "nothing waits any more");
+
+    // Connected: the page offers Disconnect, which needs a second OK.
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::ServerLink);
+    assert_eq!(state.server_connected(), Some(url));
+    state.focus = Target::ServerRow(0);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.activate(), vec![Effect::ServerOff]);
+    // After disconnecting it looks for a server again.
+    assert_eq!(state.server_restart(), vec![Effect::ServerFind]);
+    assert!(state.server_connected().is_none());
+}
+
+#[test]
+fn splendid_server_board_and_addresses() {
+    use crate::server_link::{Board, describe, plain_url};
+    let board = |state: &str, error: Option<&str>| Board {
+        state: state.into(),
+        url: "http://192.0.2.10:5299".into(),
+        code: None,
+        error: error.map(str::to_owned),
+        expires: 0,
+    };
+    assert_eq!(
+        describe(&board("waiting", None)),
+        (
+            "Waiting for approval on 192.0.2.10:5299…".into(),
+            false,
+            false
+        )
+    );
+    assert!(
+        describe(&board(
+            "waiting",
+            Some("Cannot reach the server; still trying")
+        ))
+        .1
+    );
+    assert!(describe(&board("connected", None)).2);
+    assert!(describe(&board("denied", None)).1);
+    assert_eq!(
+        describe(&board("error", Some("Server address: invalid"))).0,
+        "Server address: invalid"
+    );
+    assert_eq!(
+        plain_url("http://192.0.2.10:5299/").as_deref(),
+        Some("http://192.0.2.10:5299")
+    );
+    assert_eq!(
+        plain_url("https://nas.example:5299").as_deref(),
+        Some("https://nas.example:5299")
+    );
+    for bad in [
+        "ftp://192.0.2.10",
+        "http://",
+        "http://a b",
+        "http://x/'; reboot",
+        "192.0.2.10",
+    ] {
+        assert_eq!(plain_url(bad), None, "{bad}");
+    }
+    // The helper's board, read from the run directory.
+    let dir = std::env::temp_dir().join(format!("splendid-board-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("pairing.json"),
+        r#"{"state":"waiting","url":"http://192.0.2.10:5299","code":"123456","expires":1,"at":1}"#,
+    )
+    .unwrap();
+    let read = crate::server_link::read_board(&dir).unwrap();
+    assert_eq!(read.code.as_deref(), Some("123456"));
+    let _ = std::fs::remove_dir_all(dir);
+}

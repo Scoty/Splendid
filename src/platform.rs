@@ -64,6 +64,10 @@ pub enum Request {
     Packages,
     /// Install (in the background) or remove a player, as root.
     Package(PackageAction, String),
+    /// Pair with a Splendid server, take the request back, or disconnect (as root).
+    Remote(RemoteCall),
+    /// How pairing stands (the helper's board).
+    PairingBoard,
     /// The apps in memory, after closing these first when given.
     Running(Option<Vec<String>>),
     /// Remove an app.
@@ -72,6 +76,13 @@ pub enum Request {
     Glance,
     /// Idle for the chosen hours: turn the TV off if Splendid or a screen saver is in front.
     IdleOff,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteCall {
+    Pair(String),
+    Cancel,
+    Off,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +102,9 @@ pub enum Response {
     Safety(&'static str, Result<String, String>),
     Packages(crate::packages::Packages),
     Package(PackageAction, String, Result<(), String>),
+    /// The helper's answer (its JSON) or why it failed.
+    Remote(RemoteCall, Result<String, String>),
+    PairingBoard(Option<crate::server_link::Board>),
     /// A title needs this player and it is not installed.
     PlayerMissing(&'static str),
     /// The apps in memory; the error of a refused close.
@@ -189,6 +203,18 @@ impl Platform {
                             &root,
                         ))
                     }
+                    Request::Remote(call) => {
+                        let result = if webos {
+                            remote_command(&call)
+                        } else {
+                            Err("Desktop preview: pairing runs on the TV".into())
+                        };
+                        Response::Remote(call, result)
+                    }
+                    Request::PairingBoard => Response::PairingBoard(
+                        crate::safety_link::run_dir(webos)
+                            .and_then(|dir| crate::server_link::read_board(&dir)),
+                    ),
                     Request::Package(action, id) => {
                         let result = if webos {
                             package_command(action, &id)
@@ -403,6 +429,55 @@ fn package_command(action: PackageAction, id: &str) -> Result<(), String> {
         && !out.contains("splendid-helper:")
     {
         Ok(())
+    } else {
+        Err(out
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("The TV refused")
+            .trim_start_matches("splendid-helper: ")
+            .chars()
+            .take(200)
+            .collect())
+    }
+}
+
+/// Pairs with a Splendid server (the helper asks it, then waits detached), takes the request
+/// back, or disconnects: as root through the Homebrew Channel, with the helper from Splendid's own
+/// package.
+fn remote_command(remote: &RemoteCall) -> Result<String, String> {
+    let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+    let app = app_dir()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let helper = quote(&format!("{app}/splendid-helper"));
+    let args = match remote {
+        RemoteCall::Pair(url) => {
+            if crate::server_link::plain_url(url).is_none() {
+                return Err("Invalid server address".into());
+            }
+            format!("remote pair {}", quote(url))
+        }
+        RemoteCall::Cancel => "remote pair-cancel".into(),
+        RemoteCall::Off => "remote off".into(),
+    };
+    let command = format!(
+        "[ \"$(id -u)\" = 0 ] || {{ echo 'splendid-helper: Connecting a server needs a rooted TV (Homebrew Channel)'; exit 1; }}; cd / && {helper} {args} 2>&1"
+    );
+    let envelope = call(
+        "luna://org.webosbrew.hbchannel.service/exec",
+        json!({ "command": command }),
+    )
+    .map_err(|_| "Connecting a server needs a rooted TV with the Homebrew Channel".to_owned())?;
+    let out = envelope
+        .get("stdoutString")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if envelope.get("returnValue").and_then(Value::as_bool) == Some(true)
+        && !out.contains("splendid-helper:")
+    {
+        Ok(out)
     } else {
         Err(out
             .lines()
