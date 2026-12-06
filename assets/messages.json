@@ -1154,6 +1154,41 @@
     "zh": "第 {n} 步，共 {total} 步",
     "pt": "Etapa {n} de {total}"
   },
+  "setupSoundsTitle": {
+    "en": "Navigation sounds",
+    "de": "Navigationstöne",
+    "es": "Sonidos de navegación",
+    "zh": "导航音效",
+    "pt": "Sons de navegação"
+  },
+  "setupSoundsHint": {
+    "en": "A soft click as you move around with the remote.",
+    "de": "Ein leiser Klick, wenn du dich mit der Fernbedienung bewegst.",
+    "es": "Un clic suave al moverte con el mando.",
+    "zh": "用遥控器移动时发出轻柔的咔嗒声。",
+    "pt": "Um clique suave ao navegar com o controle remoto."
+  },
+  "setupSoundsOnDesc": {
+    "en": "A click on each move, a deeper one on OK",
+    "de": "Ein Klick bei jedem Schritt, ein tieferer bei OK",
+    "es": "Un clic en cada movimiento y uno más grave con OK",
+    "zh": "每次移动一声轻响，按 OK 时更低沉",
+    "pt": "Um clique a cada movimento e um mais grave no OK"
+  },
+  "setupSoundsOffDesc": {
+    "en": "Splendid stays silent",
+    "de": "Splendid bleibt still",
+    "es": "Splendid se queda en silencio",
+    "zh": "Splendid 保持安静",
+    "pt": "O Splendid fica em silêncio"
+  },
+  "setupSoundsNow": {
+    "en": "Now in Splendid",
+    "de": "Jetzt in Splendid",
+    "es": "Ahora en Splendid",
+    "zh": "Splendid 当前设置",
+    "pt": "Agora no Splendid"
+  },
   "setupGreetingTitle": {
     "en": "Pick a greeting",
     "de": "Wähle eine Begrüßung",

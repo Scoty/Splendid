@@ -1,4 +1,5 @@
-//! Setup: a few questions over Home (language, greeting, clock, weather place, favorite apps).
+//! Setup: a few questions over Home (language, navigation sounds, greeting, clock, weather
+//! place, favorite apps).
 //! It opens on the first start, when there is no settings file yet, and again from Settings ›
 //! General › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
 //! setup left halfway keeps what was picked; finishing or skipping it marks it done.
@@ -36,6 +37,7 @@ pub const PREVIEW_TIME: f32 = 0.18;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Step {
     Welcome,
+    Sounds,
     Greeting,
     Clock,
     Weather,
@@ -43,8 +45,9 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Welcome,
+        Self::Sounds,
         Self::Greeting,
         Self::Clock,
         Self::Weather,
@@ -197,6 +200,7 @@ impl State {
         };
         match setup.step {
             Step::Welcome => Target::SetupNext,
+            Step::Sounds => Target::SetupChoice(usize::from(!self.preferences.ui_sounds)),
             Step::Greeting => Target::SetupChoice(usize::from(
                 self.preferences.greeting_style == GreetingStyle::Rude,
             )),
@@ -219,6 +223,31 @@ impl State {
         self.setup_focused_choice(Step::Welcome)
             .and_then(|index| Language::ALL.get(index).copied())
             .unwrap_or(self.preferences.language)
+    }
+
+    /// Navigation sounds: On is the first choice, Off the second.
+    pub fn setup_shown_sounds(&self) -> bool {
+        self.setup_focused_choice(Step::Sounds)
+            .map_or(self.preferences.ui_sounds, |index| index == 0)
+    }
+
+    /// Whether a remote press clicks now. On the sounds step the option in focus decides, so
+    /// moving onto On plays a sample click and Off is silent, before either is chosen.
+    pub fn ui_sounds_heard(&self) -> bool {
+        match self.setup.as_ref() {
+            Some(setup) if setup.step == Step::Sounds => self.setup_shown_sounds(),
+            _ => self.preferences.ui_sounds,
+        }
+    }
+
+    /// Whether the sound device is wanted open: while the sounds are on, and on the sounds step
+    /// for its sample. With the sounds off it is never opened anywhere else.
+    pub fn ui_sounds_wanted(&self) -> bool {
+        self.preferences.ui_sounds
+            || self
+                .setup
+                .as_ref()
+                .is_some_and(|setup| setup.step == Step::Sounds)
     }
 
     pub fn setup_shown_rude(&self) -> bool {
@@ -256,6 +285,7 @@ impl State {
         };
         match setup.step {
             Step::Welcome => self.setup_shown_language() != self.preferences.language,
+            Step::Sounds => self.setup_shown_sounds() != self.preferences.ui_sounds,
             Step::Greeting => {
                 self.setup_shown_rude() != (self.preferences.greeting_style == GreetingStyle::Rude)
             }
@@ -276,6 +306,7 @@ impl State {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         match step {
             Step::Welcome => self.setup_shown_language().code().hash(&mut h),
+            Step::Sounds => self.setup_shown_sounds().hash(&mut h),
             Step::Greeting => self.setup_shown_rude().hash(&mut h),
             Step::Clock => self.setup_shown_hour_24().hash(&mut h),
             Step::Weather => {
@@ -466,6 +497,7 @@ impl State {
                         self.preferences.language =
                             Language::ALL[index.min(Language::ALL.len() - 1)];
                     }
+                    Step::Sounds => self.preferences.ui_sounds = index == 0,
                     Step::Greeting => {
                         self.preferences.greeting_style = if index == 1 {
                             GreetingStyle::Rude

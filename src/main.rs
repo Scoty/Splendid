@@ -2381,9 +2381,10 @@ fn run() -> Result<(), String> {
             drivers.join(", ")
         ));
     }
-    // UI sound opens after the first frame, and only while UI sounds are on: Home needs no
-    // audio to appear, and opening PulseAudio takes its time (longest at boot). It closes while
-    // Home is hidden, as an open device streams silence (three busy threads behind every app).
+    // UI sound opens after the first frame, and only while UI sounds are on or the setup's sounds
+    // step is showing (for its sample click): Home needs no audio to appear, and opening
+    // PulseAudio takes its time (longest at boot). It closes while Home is hidden, as an open
+    // device streams silence (three busy threads behind every app).
     let mut ui_sound = ui_sound::Lazy::default();
     let video = sdl.video().map_err(|error| {
         format!(
@@ -3486,7 +3487,7 @@ fn run() -> Result<(), String> {
                         }
                         _ => {}
                     }
-                    if state.preferences.ui_sounds
+                    if state.ui_sounds_heard()
                         && (state.focus != focus_before || state.page != page_before)
                         && let Some(sound) = ui_sound.get()
                     {
@@ -3503,7 +3504,7 @@ fn run() -> Result<(), String> {
                         && held.target == state.focus
                     {
                         pending = state.activate();
-                        if state.preferences.ui_sounds
+                        if state.ui_sounds_heard()
                             && let Some(sound) = ui_sound.get()
                         {
                             sound.select();
@@ -4231,7 +4232,7 @@ fn run() -> Result<(), String> {
                 }
                 presented += 1;
                 // After a frame is up, never before: see `ui_sound` above.
-                ui_sound.open_if(&sdl, state.preferences.ui_sounds);
+                ui_sound.open_if(&sdl, state.ui_sounds_wanted());
                 if let Some(limit) = prof_slow {
                     let now = Instant::now();
                     if let Some(previous) = slow_at {

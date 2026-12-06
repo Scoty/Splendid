@@ -113,6 +113,7 @@ fn draw(
     let start = out.draw.len();
     match setup.step {
         Step::Welcome => welcome(out, state, assets),
+        Step::Sounds => sounds(out, state, assets),
         Step::Greeting => greeting(out, state, assets),
         Step::Clock => clock(out, state, assets, now),
         Step::Weather => weather(out, state, assets),
@@ -310,6 +311,44 @@ fn wrap(assets: &Assets, value: &str, style: TextStyle, width: f32, lines: usize
         }
     }
     out
+}
+
+fn sounds(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    title(
+        out,
+        assets,
+        language.t("setupSoundsTitle"),
+        language.t("setupSoundsHint"),
+    );
+    for (index, (name, desc, on)) in [
+        (language.t("stateOn"), language.t("setupSoundsOnDesc"), true),
+        (
+            language.t("stateOff"),
+            language.t("setupSoundsOffDesc"),
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupChoice(index),
+            ROW_TOP + index as f32 * 116.,
+            104.,
+            CellContent {
+                name,
+                value: None,
+                desc: Some(desc),
+                chevron: false,
+                checked: state.preferences.ui_sounds == on,
+                partial: false,
+            },
+        );
+    }
 }
 
 fn greeting(out: &mut Scene, state: &State, assets: &Assets) {
@@ -620,6 +659,7 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
     let language = state.preferences.language;
     let name = match step {
         Step::Welcome => "language",
+        Step::Sounds => "setupSoundsTitle",
         Step::Greeting => "greeting",
         Step::Clock => "clock",
         Step::Weather => "weather",
@@ -627,6 +667,7 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
     };
     match step {
         Step::Welcome => language_preview(out, state, assets, now),
+        Step::Sounds => sounds_preview(out, state, assets),
         Step::Greeting => greeting_preview(out, state, assets, now),
         Step::Clock => clock_preview(out, state, assets, now),
         _ => {
@@ -648,6 +689,9 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
     }
     let detail = if state.setup_preview_pending() {
         language.t("setupPressOk")
+    } else if step == Step::Sounds {
+        // Sounds are heard all over Splendid, not seen on Home.
+        language.t("setupSoundsNow")
     } else {
         language.t("setupOnHome")
     };
@@ -776,6 +820,35 @@ fn greeting_preview(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             false,
         );
         y += sub_h;
+    }
+}
+
+/// The click in focus: a speaker over the move click's shape, in the accent while on (moving
+/// onto On plays it); a flat, faint line under a dimmed speaker while off. Still, like the
+/// other previews: nothing moves while it shows.
+fn sounds_preview(out: &mut Scene, state: &State, assets: &Assets) {
+    let on = state.setup_shown_sounds();
+    let icon = 112.;
+    out.icon(
+        assets,
+        "volume",
+        Rect::new(LEFT + (LEFT_W - icon) / 2., STAGE.y + 48., icon, icon),
+        c(0xffffff, if on { 1. } else { 0.4 }),
+    );
+    let shape = crate::ui_sound::click_shape();
+    let (bar, gap, tallest) = (10., 8., 112.);
+    let width = shape.len() as f32 * (bar + gap) - gap;
+    let middle = STAGE.y + 270.;
+    let mut x = LEFT + (LEFT_W - width) / 2.;
+    for level in shape {
+        let h = if on { (level * tallest).max(bar) } else { bar };
+        let r = Rect::new(x, middle - h / 2., bar, h);
+        if on {
+            accent_fill(out, r, bar / 2., state);
+        } else {
+            out.shape(r, bar / 2., c(0xffffff, 0.22));
+        }
+        x += bar + gap;
     }
 }
 

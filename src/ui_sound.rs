@@ -4,6 +4,9 @@
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 
 const RATE: i32 = 48_000;
+/// The move click and the OK click: high and low partials (Hz), decay (ms) and gain.
+const TICK: (f32, f32, f32, f32) = (2100., 420., 9., 0.10);
+const SELECT: (f32, f32, f32, f32) = (1500., 300., 14., 0.13);
 
 pub struct UiSound {
     queue: AudioQueue<i16>,
@@ -39,8 +42,8 @@ impl UiSound {
         queue.resume();
         Some(Self {
             queue,
-            tick: tone(2100., 420., 9., 0.10),
-            select: tone(1500., 300., 14., 0.13),
+            tick: tone(TICK.0, TICK.1, TICK.2, TICK.3),
+            select: tone(SELECT.0, SELECT.1, SELECT.2, SELECT.3),
         })
     }
 
@@ -57,6 +60,26 @@ impl UiSound {
     pub fn select(&self) {
         self.play(&self.select);
     }
+}
+
+/// The move click's loudness over its length, in 24 steps, the loudest 1: a picture of it for
+/// the setup's sounds step. Rendered once, without opening the sound device.
+pub fn click_shape() -> &'static [f32] {
+    static SHAPE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    SHAPE.get_or_init(|| {
+        let samples = tone(TICK.0, TICK.1, TICK.2, TICK.3);
+        let peaks: Vec<f32> = samples
+            .chunks(samples.len().div_ceil(24))
+            .map(|part| {
+                part.iter()
+                    .map(|s| f32::from(s.unsigned_abs()))
+                    .fold(0., f32::max)
+            })
+            .collect();
+        let loudest = peaks.iter().copied().fold(1., f32::max);
+        // Square root: the ear hears the tail for longer than the numbers fall.
+        peaks.iter().map(|p| (p / loudest).sqrt()).collect()
+    })
 }
 
 /// The sound device, open only while it can be heard. Opening it is left until a frame is up
@@ -77,7 +100,7 @@ impl Lazy {
         self.open.as_ref().map(|(sound, _)| sound)
     }
 
-    /// Opens the device if `wanted` (UI sounds on), else closes it.
+    /// Opens the device if `wanted` (`State::ui_sounds_wanted`), else closes it.
     pub fn open_if(&mut self, sdl: &sdl2::Sdl, wanted: bool) {
         if !wanted {
             self.open = None;
