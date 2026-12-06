@@ -372,6 +372,11 @@ on the persistent developer partition, not the reboot-cleared `/tmp`. No setting
 in `/tmp` and no system/app-payload permissions are widened. Existing JSON preferences and a
 valid weather cache from beside this installation's old executable are imported once, without
 overwriting the chosen destination. Invalid existing preferences still report an error.
+As Home the launcher runs as root, opened as an app it runs as the app's own user: both use one
+folder, the app user's. Root takes it whenever it exists, writes there as that user (temporary
+file of its own, never through a link, chowned to the folder's owner), and moves in once any
+newer settings it kept in a folder of its own (`preferences.json`, the weather cache,
+`ha-auth.json`; its old copies become `*.moved`).
 Startup prints `Splendid persistent storage:` with the chosen path. Desktop preview uses
 `$XDG_CONFIG_HOME/splendid-native/preferences.json`, or `~/.config/splendid-native/preferences.json`. `--preferences PATH` isolates a manual run.
 Invalid preference files report an error rather than being overwritten. Writes use atomic

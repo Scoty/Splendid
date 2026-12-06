@@ -46,6 +46,105 @@ pub fn write_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     file.write_all(bytes.as_ref())
 }
 
+/// The owner a file root writes in `folder` should have: the folder's own, when it belongs to
+/// someone else. Home (root) and the app (its own user) share one settings folder, the app
+/// user's, and the app must still be able to read and replace what Home saved there.
+pub fn shared_owner(folder: &Path) -> Option<(u32, u32)> {
+    #[cfg(all(unix, feature = "webos"))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if unsafe { libc::geteuid() } != 0 {
+            return None;
+        }
+        let metadata = fs::symlink_metadata(folder).ok()?;
+        (metadata.is_dir() && metadata.uid() != 0).then(|| (metadata.uid(), metadata.gid()))
+    }
+    #[cfg(not(all(unix, feature = "webos")))]
+    {
+        let _ = folder;
+        None
+    }
+}
+
+/// Replaces `path` with `bytes` all at once, without following a link planted in its folder: a
+/// temporary file under a name nobody else has, synced, given the folder's owner when root
+/// writes into the app user's folder ([`shared_owner`]), then renamed over `path` (a link there
+/// is replaced, not followed). `mode` is the new file's.
+pub fn replace_file(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let folder = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("no file name"))?;
+    let temporary = folder.join(format!(
+        ".{}.{}-{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut options = fs::OpenOptions::new();
+    // create_new: never an existing file, and never through a link (O_EXCL does not follow).
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut file = options.open(&temporary)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        if let Some((uid, gid)) = shared_owner(folder) {
+            std::os::unix::fs::fchown(&file, Some(uid), Some(gid))?;
+        }
+        fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Reads a plain file of at most `limit` bytes, never through a link (as root, the settings
+/// folder belongs to the app user) and never waiting on a FIFO.
+pub fn read_file(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(all(unix, feature = "webos"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other(format!(
+            "{}: not a plain file",
+            path.display()
+        )));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::Error::other(format!(
+            "{}: too large",
+            path.display()
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Settings files are small; this is far above any real one.
+const PREFERENCES_MAX: u64 = 8 * 1024 * 1024;
+
 pub fn default_path(webos: bool) -> Result<PathBuf, String> {
     if webos {
         #[cfg(all(feature = "webos", unix))]
@@ -62,11 +161,6 @@ pub fn default_path(webos: bool) -> Result<PathBuf, String> {
 
 #[cfg(all(feature = "webos", unix))]
 fn tv_path() -> Result<PathBuf, String> {
-    use std::{
-        io::Write,
-        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    };
-
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let legacy = executable.with_file_name("preferences.json");
     let id = crate::platform::APP_ID;
@@ -82,16 +176,47 @@ fn tv_path() -> Result<PathBuf, String> {
     let internal = PathBuf::from("/media/internal")
         .join(format!(".{id}"))
         .join("preferences.json");
-    let mut candidates = if executable.starts_with("/media/cryptofs") {
+    let candidates = if executable.starts_with("/media/cryptofs") {
         [internal, developer, shared_developer]
     } else {
         [developer, shared_developer, internal]
     };
-    // Keep a previously used destination even if another candidate becomes
-    // writable after a reboot; do not accidentally restart with fresh settings.
-    candidates.sort_by_key(|path| !path.exists());
+    choose(&candidates, unsafe { libc::geteuid() }, &legacy)
+}
+
+/// The settings files kept in the settings folder, which move together.
+#[cfg(all(feature = "webos", unix))]
+const SETTINGS_FILES: [&str; 3] = [
+    "preferences.json",
+    "preferences.weather.json",
+    "ha-auth.json",
+];
+
+/// Picks the settings file among `candidates` (preferences.json in each possible folder) for a
+/// process running as `euid`.
+///
+/// As Home, Splendid runs as root; opened as an app, it runs as the app's own user, which can't
+/// use a folder root made. Each used to keep a folder of its own, so a setting changed in one was
+/// missing in the other. Now root takes the app user's folder whenever one exists (and writes
+/// there as that user, see [`replace_file`]); its own older folder's newer settings move in once
+/// and its files there are renamed `*.moved`, so nothing reads them again.
+#[cfg(all(feature = "webos", unix))]
+pub(crate) fn choose(candidates: &[PathBuf], euid: u32, legacy: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+
+    let owner = |path: &Path| {
+        let metadata = fs::symlink_metadata(path.parent()?).ok()?;
+        metadata.is_dir().then(|| metadata.uid())
+    };
+    // The app user's folder first (root shares it), then one that already has settings (do not
+    // restart with fresh ones because another folder became writable), then the given order.
+    let mut ordered: Vec<&PathBuf> = candidates.iter().collect();
+    ordered.sort_by_key(|path| {
+        let shared = euid == 0 && owner(path).is_some_and(|uid| uid != 0);
+        (!shared, !path.exists())
+    });
     let mut failures = Vec::new();
-    for path in candidates {
+    for path in ordered {
         let directory = path.parent().ok_or("Invalid TV storage directory")?;
         // Create only this app's leaf, not a missing system mount hierarchy.
         let created = fs::DirBuilder::new().mode(0o700).create(directory);
@@ -108,9 +233,9 @@ fn tv_path() -> Result<PathBuf, String> {
                 continue;
             }
         };
-        // Do not silently reuse a symlink or root-created debug directory as
-        // another process's private app storage.
-        if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+        // Never a link. Another user's folder only for root, which can't be locked out of it
+        // and writes there as that user; the app user can't use root's folder.
+        if !metadata.is_dir() || (metadata.uid() != euid && euid != 0) {
             failures.push(format!(
                 "{} is not owned by the app user",
                 directory.display()
@@ -119,6 +244,7 @@ fn tv_path() -> Result<PathBuf, String> {
         }
         let probe = directory.join(format!(".write-probe-{}", std::process::id()));
         let writable = (|| {
+            use std::io::Write;
             let mut file = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -136,46 +262,14 @@ fn tv_path() -> Result<PathBuf, String> {
             failures.push(format!("{}: {error}", directory.display()));
             continue;
         }
+        if euid == 0 && metadata.uid() != 0 {
+            move_in_roots_settings(candidates, path);
+        }
         if !path.exists() {
-            // Import JSON only from the old path in THIS installation, never
-            // browser storage or another app ID's preferences.
-            match fs::read(&legacy) {
-                Ok(bytes) => {
-                    let mut preferences: Preferences =
-                        serde_json::from_slice(&bytes).map_err(|e| {
-                            format!(
-                                "Existing preferences {} could not be read: {e}",
-                                legacy.display()
-                            )
-                        })?;
-                    migrate_selection(&bytes, &mut preferences);
-                    preferences.sanitize();
-                    save(&path, &preferences)?;
-                    eprintln!(
-                        "Splendid preferences migrated from {} to {}",
-                        legacy.display(),
-                        path.display()
-                    );
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(format!(
-                        "Existing preferences {} could not be read: {error}",
-                        legacy.display()
-                    ));
-                }
-            }
-            let old_cache = crate::weather_service::cache_path(&legacy);
-            let cache = crate::weather_service::cache_path(&path);
-            if !cache.exists()
-                && let Some(reading) = crate::weather_service::load_cache(&old_cache)
-                && let Err(error) = crate::weather_service::save_cache(&cache, &reading)
-            {
-                eprintln!("Splendid weather cache migration: {error}");
-            }
+            import_legacy(legacy, path)?;
         }
         eprintln!("Splendid persistent storage: {}", directory.display());
-        return Ok(path);
+        return Ok(path.clone());
     }
     Err(format!(
         "No writable persistent TV storage found: {}",
@@ -183,8 +277,91 @@ fn tv_path() -> Result<PathBuf, String> {
     ))
 }
 
+/// Root is about to use the app user's folder for `chosen`: settings root saved in a folder of
+/// its own move in when they are newer (or the shared folder has none), and root's copies are
+/// renamed `*.moved` either way, so root, the app and the helper all read one set.
+#[cfg(all(feature = "webos", unix))]
+fn move_in_roots_settings(candidates: &[PathBuf], chosen: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Some(shared) = chosen.parent() else {
+        return;
+    };
+    let modified = |path: &Path| fs::symlink_metadata(path).and_then(|m| m.modified()).ok();
+    for candidate in candidates {
+        let Some(folder) = candidate.parent().filter(|folder| *folder != shared) else {
+            continue;
+        };
+        let roots = fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && m.uid() == 0);
+        if !roots {
+            continue;
+        }
+        for name in SETTINGS_FILES {
+            let old = folder.join(name);
+            let Some(old_time) = modified(&old) else {
+                continue;
+            };
+            let new = shared.join(name);
+            if modified(&new).is_none_or(|time| time < old_time) {
+                let Ok(bytes) = read_file(&old, PREFERENCES_MAX) else {
+                    continue;
+                };
+                if let Err(error) = replace_file(&new, &bytes, 0o600) {
+                    eprintln!("Splendid settings move {}: {error}", old.display());
+                    continue;
+                }
+                eprintln!(
+                    "Splendid settings moved from {} to {}",
+                    old.display(),
+                    new.display()
+                );
+            }
+            let _ = fs::rename(&old, folder.join(format!("{name}.moved")));
+        }
+    }
+}
+
+/// Imports the settings an old build kept beside the executable, from THIS installation only
+/// (never browser storage or another app ID's preferences).
+#[cfg(all(feature = "webos", unix))]
+fn import_legacy(legacy: &Path, path: &Path) -> Result<(), String> {
+    match fs::read(legacy) {
+        Ok(bytes) => {
+            let mut preferences: Preferences = serde_json::from_slice(&bytes).map_err(|e| {
+                format!(
+                    "Existing preferences {} could not be read: {e}",
+                    legacy.display()
+                )
+            })?;
+            migrate_selection(&bytes, &mut preferences);
+            preferences.sanitize();
+            save(path, &preferences)?;
+            eprintln!(
+                "Splendid preferences migrated from {} to {}",
+                legacy.display(),
+                path.display()
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "Existing preferences {} could not be read: {error}",
+                legacy.display()
+            ));
+        }
+    }
+    let old_cache = crate::weather_service::cache_path(legacy);
+    let cache = crate::weather_service::cache_path(path);
+    if !cache.exists()
+        && let Some(reading) = crate::weather_service::load_cache(&old_cache)
+        && let Err(error) = crate::weather_service::save_cache(&cache, &reading)
+    {
+        eprintln!("Splendid weather cache migration: {error}");
+    }
+    Ok(())
+}
+
 pub fn load(path: &Path) -> Result<Preferences, String> {
-    match fs::read(path) {
+    match read_file(path, PREFERENCES_MAX) {
         Ok(bytes) => {
             let mut preferences: Preferences = serde_json::from_slice(&bytes)
                 .map_err(|e| format!("Preferences could not be read: {e}"))?;
@@ -207,14 +384,14 @@ pub fn load_or_recover(path: &Path) -> (Preferences, Option<String>) {
         Err(error) => error,
     };
     eprintln!("Splendid: {error}");
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(bytes) = read_file(path, PREFERENCES_MAX) else {
         return (
             Preferences::default(),
             Some("Settings could not be read: Splendid started with its defaults".into()),
         );
     };
     let backup = path.with_extension("json.broken");
-    let kept_copy = fs::write(&backup, &bytes).is_ok();
+    let kept_copy = replace_file(&backup, &bytes, 0o600).is_ok();
     let mut preferences = readable_part(&bytes).unwrap_or_default();
     migrate_selection(&bytes, &mut preferences);
     preferences.sanitize();
@@ -252,17 +429,10 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), String> {
             )
         })?;
     }
-    let temporary = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(preferences)
         .map_err(|e| format!("Could not encode preferences: {e}"))?;
-    fs::write(&temporary, bytes).map_err(|e| {
-        format!(
-            "Could not write preferences temporary file {}: {e}",
-            temporary.display()
-        )
-    })?;
-    fs::rename(&temporary, path)
-        .map_err(|e| format!("Could not replace preferences file {}: {e}", path.display()))
+    replace_file(path, &bytes, 0o600)
+        .map_err(|e| format!("Could not save preferences {}: {e}", path.display()))
 }
 
 /// A missing modern field (not an explicitly empty set) activates one-time migration.
@@ -294,5 +464,154 @@ fn migrate_selection(bytes: &[u8], preferences: &mut Preferences) {
                 preferences.video_excluded.insert(video.id.clone());
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "webos", unix))]
+mod tests {
+    use super::*;
+    use crate::weather_phrases::GreetingStyle;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    /// The app user's uid in these tests (any uid but root's).
+    const APP: u32 = 4242;
+
+    /// A fresh folder with a root-owned settings folder and an app-owned one, or None when the
+    /// tests can't give files another owner (only root can, as on the TV).
+    fn folders(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+        if unsafe { libc::geteuid() } != 0 {
+            eprintln!("skipped: needs root to give files another owner");
+            return None;
+        }
+        let base = std::env::temp_dir().join(format!("splendid-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let roots = base.join("root");
+        let apps = base.join("app");
+        fs::create_dir_all(&roots).unwrap();
+        fs::create_dir_all(&apps).unwrap();
+        fs::set_permissions(&apps, fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::chown(&apps, Some(APP), Some(APP)).unwrap();
+        Some((base, roots, apps))
+    }
+
+    fn saved(path: &Path, style: GreetingStyle) {
+        let preferences = Preferences {
+            greeting_style: style,
+            ..Preferences::default()
+        };
+        save(path, &preferences).unwrap();
+    }
+
+    fn age(path: &Path, seconds: u64) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds))
+            .unwrap();
+    }
+
+    #[test]
+    fn home_as_root_moves_its_settings_into_the_app_users_folder() {
+        let Some((base, roots, apps)) = folders("settings-move") else {
+            return;
+        };
+        // Home (root) saved Rude in a folder of its own; the app's folder has nothing yet.
+        saved(&roots.join("preferences.json"), GreetingStyle::Rude);
+        fs::write(roots.join("ha-auth.json"), r#"{"secret":1}"#).unwrap();
+        let candidates = [
+            roots.join("preferences.json"),
+            apps.join("preferences.json"),
+        ];
+        let chosen = choose(&candidates, 0, &base.join("none.json")).unwrap();
+        assert_eq!(chosen, apps.join("preferences.json"));
+        assert_eq!(load(&chosen).unwrap().greeting_style, GreetingStyle::Rude);
+        // The app can read and replace what Home saved: the files are the app user's, 0600.
+        for name in ["preferences.json", "ha-auth.json"] {
+            let metadata = fs::metadata(apps.join(name)).unwrap();
+            assert_eq!(metadata.uid(), APP, "{name}");
+            assert_eq!(metadata.mode() & 0o777, 0o600, "{name}");
+            assert!(!roots.join(name).exists(), "{name} is not read again");
+            assert!(roots.join(format!("{name}.moved")).exists());
+        }
+        // A later save as Home stays the app user's.
+        saved(&chosen, GreetingStyle::Classic);
+        assert_eq!(fs::metadata(&chosen).unwrap().uid(), APP);
+        // The next start (Home or app) reads the one file.
+        assert_eq!(
+            choose(&candidates, 0, &base.join("none.json")).unwrap(),
+            chosen
+        );
+        assert_eq!(
+            choose(&candidates, APP, &base.join("none.json")).unwrap(),
+            chosen
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn newer_settings_in_the_app_users_folder_win() {
+        let Some((base, roots, apps)) = folders("settings-newer") else {
+            return;
+        };
+        saved(&roots.join("preferences.json"), GreetingStyle::Rude);
+        age(&roots.join("preferences.json"), 3600);
+        saved(&apps.join("preferences.json"), GreetingStyle::Classic);
+        let candidates = [
+            roots.join("preferences.json"),
+            apps.join("preferences.json"),
+        ];
+        let chosen = choose(&candidates, 0, &base.join("none.json")).unwrap();
+        assert_eq!(chosen, apps.join("preferences.json"));
+        assert_eq!(
+            load(&chosen).unwrap().greeting_style,
+            GreetingStyle::Classic
+        );
+        assert!(roots.join("preferences.json.moved").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_app_user_never_takes_roots_folder() {
+        let Some((base, roots, apps)) = folders("settings-app") else {
+            return;
+        };
+        saved(&roots.join("preferences.json"), GreetingStyle::Rude);
+        let candidates = [
+            roots.join("preferences.json"),
+            apps.join("preferences.json"),
+        ];
+        assert_eq!(
+            choose(&candidates, APP, &base.join("none.json")).unwrap(),
+            apps.join("preferences.json")
+        );
+        // Only root moves settings around.
+        assert!(roots.join("preferences.json").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn links_in_the_settings_folder_are_never_followed() {
+        let Some((base, roots, apps)) = folders("settings-links") else {
+            return;
+        };
+        // A linked folder is not a settings folder.
+        let linked = base.join("linked");
+        std::os::unix::fs::symlink(&roots, &linked).unwrap();
+        let candidates = [
+            linked.join("preferences.json"),
+            apps.join("preferences.json"),
+        ];
+        assert_eq!(
+            choose(&candidates, 0, &base.join("none.json")).unwrap(),
+            apps.join("preferences.json")
+        );
+        // A link at the settings file is neither read nor written through.
+        let elsewhere = base.join("elsewhere.json");
+        fs::write(&elsewhere, "keep").unwrap();
+        let path = apps.join("preferences.json");
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(load(&path).is_err());
+        saved(&path, GreetingStyle::Rude);
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "keep");
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        fs::remove_dir_all(base).unwrap();
     }
 }
