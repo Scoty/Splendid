@@ -1,4 +1,4 @@
-From 9c79900202624f99d0a82fa10dd4e333cb81c622 Mon Sep 17 00:00:00 2001
+From fde73602df05ddcb69cbffbdaf014d26ea2bc397 Mon Sep 17 00:00:00 2001
 From: IfSugar <IfSugar@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 00:28:37 +0200
 Subject: [PATCH 3/3] Launch parameters from Splendid, Litefin-style skip
@@ -7,7 +7,8 @@ Subject: [PATCH 3/3] Launch parameters from Splendid, Litefin-style skip
 main.c passes argv[1] (webOS launch parameters) to nj_platform::tv::launch:
 the accent, per-type skip choices (None / AskToSkip / Skip for Intro, Outro,
 Recap, Preview, and where segments come from), the item to open and the app
-to return to. The token Splendid sends is not kept.
+to return to. The token Splendid sends is not kept. Opened without an accent
+(on its own, not from Splendid), the player uses Splendid's default accent.
 
 Segments: Media Segments first, then (episodes) Intro Skipper's Timestamps
 and IntroTimestamps, then chapter names, merged per type (jf::segments).
@@ -38,9 +39,9 @@ matching session the app opens as usual.
  rust-modules/src/jf/models.rs          |   3 +
  rust-modules/src/jf/segments.rs        | 157 +++++++++++++++++
  rust-modules/src/metadata.rs           |  36 +++-
- rust-modules/src/port.rs               |  15 ++
+ rust-modules/src/port.rs               |  18 ++
  src/main.c                             |   5 +-
- 21 files changed, 652 insertions(+), 7 deletions(-)
+ 21 files changed, 655 insertions(+), 7 deletions(-)
  create mode 100644 rust-modules/platform/src/tv/launch.rs
  create mode 100644 rust-modules/src/app/splendid.rs
  create mode 100644 rust-modules/src/jf/segments.rs
@@ -935,10 +936,10 @@ index 4ea34ef..ae6c57b 100644
              };
              (m.end_time_offset > m.start_time_offset && m.start_time_offset >= 0).then_some(
 diff --git a/rust-modules/src/port.rs b/rust-modules/src/port.rs
-index 3dc76a9..af6c095 100644
+index 3dc76a9..6f287a2 100644
 --- a/rust-modules/src/port.rs
 +++ b/rust-modules/src/port.rs
-@@ -41,11 +41,26 @@ static PORT: nj_platform::tv::Port = nj_platform::tv::Port {
+@@ -41,11 +41,29 @@ static PORT: nj_platform::tv::Port = nj_platform::tv::Port {
      sink: SINK,
  };
  
@@ -958,10 +959,13 @@ index 3dc76a9..af6c095 100644
  #[no_mangle]
  pub extern "C" fn nj_run(pms_host: *const c_char, pms_port: c_int) -> c_int {
      let _ = nj_platform::tv::install(&PORT);
-+    // Splendid: the brand colour follows the launcher's accent from the first frame.
-+    if let Some(a) = nj_platform::tv::launch::launch().accent {
-+        nj_gfx::gfx::palette::set(a.a, a.b, a.ink);
-+    }
++    // Splendid: the brand colour follows the launcher's accent from the first frame. Opened on its
++    // own (no accent passed), the player uses Splendid's default accent, not JellyRust's violet.
++    let (accent, second, ink) = match nj_platform::tv::launch::launch().accent {
++        Some(a) => (a.a, a.b, a.ink),
++        None => nj_gfx::gfx::palette::SPLENDID_DEFAULT,
++    };
++    nj_gfx::gfx::palette::set(accent, second, ink);
      #[cfg(target_os = "linux")]
      let _ = nj_platform::storage::client::install_activator(nj_platform::webos::activate_storage_helper);
      crate::app::run_application(pms_host, pms_port)

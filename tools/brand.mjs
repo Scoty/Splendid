@@ -7,6 +7,9 @@ import sharp from 'sharp';
 
 const root = path.resolve(import.meta.dirname, '..');
 const brand = (name) => path.join(root, 'assets/brand', `${name}.svg`);
+// The night tile's darkest colour (assets/brand/*.svg): splash background and opaque icon corners.
+// Splendid Player's appinfo.json iconColor (player/patches/0001) uses it too.
+const night = '#0a1114';
 
 async function png(svg, size, out, background) {
   await fs.mkdir(path.dirname(out), { recursive: true });
@@ -15,14 +18,15 @@ async function png(svg, size, out, background) {
   await image.png({ compressionLevel: 9 }).toFile(out);
 }
 
-// A 1920x1080 splash: the mark centred on the night tile colour, with a soft Aurora glow.
+// A 1920x1080 splash: the mark centred on the night tile colour, with a soft glow in the
+// middle of the Citrus accent (#ffe94a to #3fd3ff, the launcher's default accent).
 async function splash(svg, out) {
   const glow = Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
       <defs><radialGradient id="g" cx="960" cy="540" r="520" gradientUnits="userSpaceOnUse">
-        <stop stop-color="#7f6cff" stop-opacity=".28"/><stop offset="1" stop-color="#7f6cff" stop-opacity="0"/>
+        <stop stop-color="#9fdea4" stop-opacity=".2"/><stop offset="1" stop-color="#9fdea4" stop-opacity="0"/>
       </radialGradient></defs>
-      <rect width="1920" height="1080" fill="#0b0d16"/><rect width="1920" height="1080" fill="url(#g)"/>
+      <rect width="1920" height="1080" fill="${night}"/><rect width="1920" height="1080" fill="url(#g)"/>
     </svg>`,
   );
   const mark = await sharp(svg, { density: 432 }).resize(256, 256).png().toBuffer();
@@ -54,11 +58,11 @@ for (const [file, size] of [
   ['largeIcon.png', 130],
 ]) {
   // Upstream's icons are opaque RGB: flatten on the tile colour.
-  await png(brand('player'), size, path.join(out, file), '#0b0d16');
+  await png(brand('player'), size, path.join(out, file), night);
 }
 for (const flavour of ['dev', 'nightly']) {
-  await png(brand('player'), 80, path.join(out, flavour, 'icon.png'), '#0b0d16');
-  await png(brand('player'), 130, path.join(out, flavour, 'largeIcon.png'), '#0b0d16');
+  await png(brand('player'), 80, path.join(out, flavour, 'icon.png'), night);
+  await png(brand('player'), 130, path.join(out, flavour, 'largeIcon.png'), night);
 }
 await splash(brand('player'), path.join(out, 'splash.png'));
 console.log('brand artwork written');
