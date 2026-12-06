@@ -3159,6 +3159,31 @@ mod remote_keys {
     }
 
     #[test]
+    fn at_most_twelve_writes_a_minute() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        // A choice that changes at every step (the server page, say): each is a write.
+        for i in 0..20 {
+            choose(
+                &f,
+                json!({"netflix": if i % 2 == 0 { "youtube.leanback.v4" } else { "org.jellyfin.webos" }}),
+            );
+            webos11(&f, lg_list());
+            keeper.step(&f, f.uptime_ms(), false);
+            f.advance(1_000);
+        }
+        assert_eq!(luna_calls(&f, "setSystemSettings").len(), 12);
+        // A minute after the first, writes go on.
+        f.advance(60_000);
+        choose(&f, json!({"netflix": "com.example.app"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        assert_eq!(luna_calls(&f, "setSystemSettings").len(), 13);
+    }
+
+    #[test]
     fn choices_are_checked_before_use() {
         let f = Fixture::new();
         choose(
