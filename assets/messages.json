@@ -1162,11 +1162,39 @@
     "pt": "Escolha uma saudação"
   },
   "setupGreetingHint": {
-    "en": "The headline on Home. Rude follows the weather, and swears.",
-    "de": "Die Schlagzeile auf Start. Rude richtet sich nach dem Wetter und flucht, auf Englisch.",
-    "es": "El titular del Inicio. Rude sigue al tiempo y suelta palabrotas, en inglés.",
-    "zh": "主页上的大标题。Rude 跟着天气走，还会说英文粗话。",
-    "pt": "O título do Início. Rude acompanha o tempo e fala palavrões, em inglês."
+    "en": "The headline on Home.",
+    "de": "Die Schlagzeile auf Start.",
+    "es": "El titular del Inicio.",
+    "zh": "主页上的大标题。",
+    "pt": "O título do Início."
+  },
+  "setupClassicDesc": {
+    "en": "A hello for the time of day",
+    "de": "Ein Gruß passend zur Tageszeit",
+    "es": "Un saludo según la hora del día",
+    "zh": "按一天中的时段问候",
+    "pt": "Uma saudação conforme a hora do dia"
+  },
+  "setupRudeDesc": {
+    "en": "Follows the weather, and swears",
+    "de": "Richtet sich nach dem Wetter und flucht, auf Englisch",
+    "es": "Sigue al tiempo y suelta palabrotas, en inglés",
+    "zh": "跟着天气走，还会说英文粗话",
+    "pt": "Acompanha o tempo e fala palavrões, em inglês"
+  },
+  "setupOnHome": {
+    "en": "On Home",
+    "de": "Auf Start",
+    "es": "En el Inicio",
+    "zh": "在主页上",
+    "pt": "No Início"
+  },
+  "setupPressOk": {
+    "en": "Press OK to choose",
+    "de": "Mit OK auswählen",
+    "es": "Pulsa OK para elegir",
+    "zh": "按 OK 选择",
+    "pt": "Pressione OK para escolher"
   },
   "setupName": {
     "en": "Your name",

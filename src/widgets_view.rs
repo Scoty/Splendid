@@ -368,6 +368,80 @@ fn sky_plate(out: &mut Scene, state: &State, assets: &Assets, r: Rect, radius: f
     out.border(r, radius, 1., c(0xffffff, 0.14));
 }
 
+/// The setup's weather preview: Home's sky plate with `place` and its reading in `unit`, or
+/// "--" while there is none yet (nothing is fetched for a place only in focus). Drawn still: no
+/// sky drift and no glow pulse, so the setup does not animate while idle.
+pub(super) fn setup_weather(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    r: Rect,
+    place: Option<&weather::Location>,
+    unit: weather::Unit,
+) {
+    let reading = place.and_then(|p| state.weather.reading(p));
+    let mood = reading.map_or(Mood::Clear, Mood::from_reading);
+    let start = out.draw.len();
+    out.shadow(r, RADIUS, 24., 8., 0.16);
+    out.frost(r, RADIUS);
+    crate::weather_sky::draw(&mut out.draw, &assets.root, r, RADIUS, mood, 0., true);
+    out.border(r, RADIUS, 1., c(0xffffff, 0.14));
+    let pad = 28.;
+    let name = place.map_or_else(
+        || state.preferences.language.t("cityPostcode").to_owned(),
+        |p| p.name.clone(),
+    );
+    let style = ts(assets, 25., 600);
+    out.icon(
+        assets,
+        "location",
+        Rect::new(r.x + pad, r.y + pad + 3., 28., 28.),
+        c(0xffffff, 0.92),
+    );
+    lifted(
+        out,
+        &clip_weather_line(&name, r.w - 2. * pad - 36., style, assets),
+        Rect::new(r.x + pad + 36., r.y + pad, r.w - 2. * pad - 36., 36.),
+        style,
+        c(0xffffff, 0.92),
+        false,
+    );
+    let temperature = reading.map_or_else(
+        || format!("--{}", unit.symbol()),
+        |now| weather::format_temperature(now.temperature, unit),
+    );
+    // Home's S block, with the setup's 25 px floor for text.
+    lifted(
+        out,
+        &temperature,
+        Rect::new(r.x + pad, r.y + 64., r.w - 2. * pad, 90.),
+        td(assets, 76.),
+        WHITE,
+        false,
+    );
+    if let Some(now) = reading {
+        let d = 84.;
+        out.icon(
+            assets,
+            hero_icon(mood, now),
+            Rect::new(r.x + r.w - 66. - d / 2., r.y + 186. - d / 2., d, d),
+            c(0xfff8ef, 1.),
+        );
+        let style = ts(assets, 25., 500);
+        lifted(
+            out,
+            &clip_weather_line(&condition_text(state, now), r.w - 2. * pad, style, assets),
+            Rect::new(r.x + pad, r.y + r.h - pad - 36., r.w - 2. * pad, 36.),
+            style,
+            c(0xffffff, 0.92),
+            false,
+        );
+    }
+    if place.is_none() {
+        out.fade(start, 0.6, 1.);
+    }
+}
+
 fn weather_block(out: &mut Scene, state: &State, assets: &Assets, size: Size, r: Rect) {
     let (mood, reading) = weather_now(state);
     sky_plate(out, state, assets, r, RADIUS, mood);

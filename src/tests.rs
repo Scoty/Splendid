@@ -4142,7 +4142,7 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     // Greeting: focus starts on the current style; Down reaches Continue.
     assert_eq!(step(&state), Some(1));
     assert_eq!(state.focus, Target::SetupChoice(0));
-    state.direction(Direction::Right, &controls(&state));
+    state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::SetupChoice(1));
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(
@@ -4263,4 +4263,57 @@ fn the_tv_settings_circle_says_tv_settings() {
     let circles = view::header_circle_targets(&state);
     assert_eq!(circles[0].0, Target::TvSettings);
     assert_eq!(circles[0].2, "TV settings");
+}
+
+#[test]
+fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
+    let mut state = ready();
+    state.open_setup(false);
+    // Welcome: the language in focus, before it is chosen.
+    state.focus = Target::SetupChoice(3);
+    assert_eq!(state.setup_shown_language(), crate::i18n::Language::ALL[3]);
+    assert!(state.setup_preview_pending());
+    state.focus = Target::SetupNext;
+    assert_eq!(state.setup_shown_language(), state.preferences.language);
+    assert!(!state.setup_preview_pending());
+    state.activate();
+    // Greeting: Rude in focus shows Rude; once chosen, nothing is pending.
+    state.focus = Target::SetupChoice(1);
+    assert!(state.setup_shown_rude());
+    assert!(state.setup_preview_pending());
+    state.activate();
+    assert!(!state.setup_preview_pending());
+    // The preview fades to a new value within a step, not to a new step.
+    state.tick();
+    assert!(state.setup.as_ref().unwrap().preview_changed.is_none());
+    state.focus = Target::SetupChoice(0);
+    state.tick();
+    assert!(state.setup.as_ref().unwrap().preview_changed.is_some());
+    // Clock and weather: the format and unit in focus.
+    state.focus = Target::SetupNext;
+    state.activate();
+    state.focus = Target::SetupChoice(1);
+    assert!(state.setup_shown_hour_24());
+    state.focus = Target::SetupNext;
+    state.activate();
+    state.focus = Target::SetupUnit(1);
+    assert_eq!(state.setup_shown_unit(), crate::weather::Unit::Fahrenheit);
+    assert!(state.setup_preview_pending());
+    // Every step draws its preview without a control of its own.
+    for step in 0..5 {
+        let mut state = ready();
+        state.open_setup(false);
+        for _ in 0..step {
+            state.focus = Target::SetupNext;
+            state.activate();
+        }
+        let scene = scene(&state);
+        assert!(
+            scene
+                .controls
+                .iter()
+                .all(|c| format!("{:?}", c.target).starts_with("Setup")),
+            "step {step}"
+        );
+    }
 }

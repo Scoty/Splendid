@@ -132,6 +132,12 @@ language, the greeting (Classic or Rude, and an optional name), the 12- or 24-ho
 weather place and unit, and the favorite apps. Each choice is saved as it is made. Done or
 **Skip setup** clears `setup_pending` in `preferences.json`, so it never opens again by itself; a
 file saved before the setup existed has no such key and reads as done, so an update never asks.
+Each step is laid out like Settings: on the left a glass panel previews only that step's setting
+as Home shows it (the greeting, the clock, the weather block, the language), following the option
+in focus with "Press OK to choose" until it is chosen; the choices are Settings rows on the right.
+The favorite apps step shows Home's row, at two thirds of its size, in a tray above the grid. The
+previews are still between changes (a 0.18 s fade on a new value), so the setup does not animate
+while idle, and nothing is fetched for a place that is only in focus.
 Back steps back; on the first step it does nothing on a first start and returns to Settings when
 the setup was opened from **Settings › General › Run setup again**. Favorites start from Home's
 current six; picking more makes the Home row scroll, as before. Scripted desktop runs

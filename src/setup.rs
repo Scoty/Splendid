@@ -22,13 +22,16 @@ pub const PITCH_X: f32 = crate::state::HOME_TILE_PITCH;
 /// A card and its name under it.
 pub const PITCH_Y: f32 = CARD_H + 66.;
 pub const GRID_LEFT: f32 = crate::state::HOME_STRIP_LEFT;
-/// The grid scrolls between these lines; the title stays above and the buttons below.
-pub const GRID_TOP: f32 = 348.;
+/// The grid scrolls between these lines; the title, hint and Home-row tray stay above and
+/// the buttons below.
+pub const GRID_TOP: f32 = 456.;
 pub const GRID_BOTTOM: f32 = 900.;
 /// How many favorites Home shows side by side; more scroll along the row.
 pub const HOME_ROW: usize = 6;
 /// Places found for the weather, at most.
 pub const PLACES: usize = 4;
+/// The step's preview fades to a new value this long (a choice, or the option in focus).
+pub const PREVIEW_TIME: f32 = 0.18;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Step {
@@ -73,6 +76,10 @@ pub struct Setup {
     pub scrolled: Instant,
     /// The card Up from the buttons returns to.
     pub grid_focus: usize,
+    /// What the preview shows (see `State::setup_preview_key`), and when that last changed
+    /// within a step.
+    pub preview_key: (Step, u64),
+    pub preview_changed: Option<Instant>,
 }
 
 impl Setup {
@@ -88,6 +95,8 @@ impl Setup {
             scroll_goal: 0.,
             scrolled: now,
             grid_focus: 0,
+            preview_key: (Step::Welcome, 0),
+            preview_changed: None,
         }
     }
 
@@ -99,10 +108,18 @@ impl Setup {
         crate::motion::progress(self.step_started.elapsed().as_secs_f32(), STEP_TIME)
     }
 
+    /// How far the preview has faded to its new value: 1 once settled.
+    pub fn preview_progress(&self) -> f32 {
+        self.preview_changed.map_or(1., |at| {
+            crate::motion::progress(at.elapsed().as_secs_f32(), PREVIEW_TIME)
+        })
+    }
+
     pub fn animating(&self) -> bool {
         self.opened.elapsed().as_secs_f32() < OPEN_TIME
             || self.step_started.elapsed().as_secs_f32() < STEP_TIME
             || (self.scroll - self.scroll_goal).abs() > 0.35
+            || self.preview_progress() < 1.
     }
 
     /// Grid offset that keeps card `index` whole between the grid's lines.
@@ -188,6 +205,88 @@ impl State {
             Step::Favorites if self.setup_apps().is_empty() => Target::SetupNext,
             Step::Favorites => Target::SetupApp(setup.grid_focus.min(self.setup_apps().len() - 1)),
         }
+    }
+
+    /// The option the preview shows on a step: the one in focus, else the one chosen.
+    fn setup_focused_choice(&self, step: Step) -> Option<usize> {
+        match (&self.focus, self.setup.as_ref()) {
+            (Target::SetupChoice(index), Some(setup)) if setup.step == step => Some(*index),
+            _ => None,
+        }
+    }
+
+    pub fn setup_shown_language(&self) -> Language {
+        self.setup_focused_choice(Step::Welcome)
+            .and_then(|index| Language::ALL.get(index).copied())
+            .unwrap_or(self.preferences.language)
+    }
+
+    pub fn setup_shown_rude(&self) -> bool {
+        self.setup_focused_choice(Step::Greeting).map_or(
+            self.preferences.greeting_style == GreetingStyle::Rude,
+            |index| index == 1,
+        )
+    }
+
+    pub fn setup_shown_hour_24(&self) -> bool {
+        self.setup_focused_choice(Step::Clock)
+            .map_or(self.preferences.hour_24, |index| index == 1)
+    }
+
+    /// A place found and in focus, else the place chosen.
+    pub fn setup_shown_place(&self) -> Option<&crate::weather::Location> {
+        match self.focus {
+            Target::SetupPlace(index) => self.weather.results.get(index),
+            _ => self.preferences.weather_location.as_ref(),
+        }
+    }
+
+    pub fn setup_shown_unit(&self) -> Unit {
+        match self.focus {
+            Target::SetupUnit(1) => Unit::Fahrenheit,
+            Target::SetupUnit(_) => Unit::Celsius,
+            _ => self.preferences.temperature_unit,
+        }
+    }
+
+    /// The preview shows an option in focus that is not the chosen one: OK would choose it.
+    pub fn setup_preview_pending(&self) -> bool {
+        let Some(setup) = self.setup.as_ref() else {
+            return false;
+        };
+        match setup.step {
+            Step::Welcome => self.setup_shown_language() != self.preferences.language,
+            Step::Greeting => {
+                self.setup_shown_rude() != (self.preferences.greeting_style == GreetingStyle::Rude)
+            }
+            Step::Clock => self.setup_shown_hour_24() != self.preferences.hour_24,
+            Step::Weather => {
+                matches!(self.focus, Target::SetupPlace(_))
+                    || self.setup_shown_unit() != self.preferences.temperature_unit
+            }
+            Step::Favorites => false,
+        }
+    }
+
+    /// Identity of what the step's preview shows; a change fades it in. Typing a name is
+    /// left out, so the greeting follows each letter at once.
+    fn setup_preview_key(&self) -> Option<(Step, u64)> {
+        use std::hash::{Hash, Hasher};
+        let step = self.setup.as_ref()?.step;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        match step {
+            Step::Welcome => self.setup_shown_language().code().hash(&mut h),
+            Step::Greeting => self.setup_shown_rude().hash(&mut h),
+            Step::Clock => self.setup_shown_hour_24().hash(&mut h),
+            Step::Weather => {
+                self.setup_shown_place()
+                    .map(|place| place.key())
+                    .hash(&mut h);
+                (self.setup_shown_unit() == Unit::Fahrenheit).hash(&mut h);
+            }
+            Step::Favorites => self.setup_chosen().hash(&mut h),
+        }
+        Some((step, h.finish()))
     }
 
     fn setup_focus(&mut self, target: Target) {
@@ -497,9 +596,21 @@ impl State {
             self.dirty = true;
         }
         let reduced = self.preferences.reduced_motion;
+        let key = self.setup_preview_key();
         let Some(setup) = self.setup.as_mut() else {
             return;
         };
+        if let Some(key) = key
+            && key != setup.preview_key
+        {
+            // A new step brings its own preview in with its content; within a step, a new
+            // value fades in.
+            if key.0 == setup.preview_key.0 && setup.preview_key.1 != 0 && !reduced {
+                setup.preview_changed = Some(Instant::now());
+            }
+            setup.preview_key = key;
+            self.dirty = true;
+        }
         let dt = setup.scrolled.elapsed().as_secs_f32().min(0.05);
         setup.scrolled = Instant::now();
         let next = crate::motion::chase(setup.scroll, setup.scroll_goal, dt, reduced);
