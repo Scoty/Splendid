@@ -338,7 +338,7 @@ pub(super) fn page_head(
             744.
         }
     } else if state.section == crate::state::SYSTEM_SECTION && state.subpage.is_none() {
-        // Seven rows, the ROOT FEATURES heading and two described rows (scrolls).
+        // Its rows, the ROOT FEATURES heading and two described rows (scrolls).
         MAX_HEIGHT
     } else if state.section == crate::state::INPUTS_SECTION && state.subpage.is_none() {
         let groups = [true, false]

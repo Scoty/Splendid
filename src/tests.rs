@@ -4420,3 +4420,29 @@ fn the_picture_decoded_while_the_window_opens_is_the_one_the_first_frame_draws_a
         );
     }
 }
+
+#[test]
+fn system_rows_never_overlap_the_root_features() {
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::Setting(11);
+    state.root = Some(Default::default());
+    let rows: Vec<_> = controls(&state)
+        .into_iter()
+        .filter(|c| matches!(c.target, Target::Setting(_)))
+        .collect();
+    assert!(rows.iter().any(|c| c.target == Target::Setting(9)));
+    for (i, a) in rows.iter().enumerate() {
+        for b in &rows[i + 1..] {
+            let apart = a.rect.y + a.rect.h <= b.rect.y || b.rect.y + b.rect.h <= a.rect.y;
+            assert!(apart, "{:?} and {:?} overlap", a.target, b.target);
+        }
+    }
+    // The last row is reachable with the remote.
+    for _ in 0..12 {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.focus, Target::Setting(10));
+}

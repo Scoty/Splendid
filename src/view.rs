@@ -3140,7 +3140,7 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
             } else {
                 "On"
             };
-            for (position, (index, title, icon, value, chevron)) in [
+            let rows = [
                 (11, "Add-ons", "puzzle", Some(addons.as_str()), true),
                 (12, "Splendid as Home", "shield", Some(home), true),
                 (13, "TV controls", "tv", None, true),
@@ -3166,10 +3166,9 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 (7, "Original LG Home", "tv", None, false),
                 (8, "Video library · full screen", "tv", None, false),
                 (5, language.t("quitApp"), "power", None, false),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            ];
+            let count = rows.len();
+            for (position, (index, title, icon, value, chevron)) in rows.into_iter().enumerate() {
                 row(
                     out,
                     state,
@@ -3187,24 +3186,27 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 );
             }
             if let Some(root) = state.root {
-                root_feature_rows(out, state, assets, root);
+                root_feature_rows(out, state, assets, root, count);
             }
         }
         _ => input_settings_groups(out, state, assets),
     }
 }
 
-/// Settings › System › Root features: shown only when Homebrew has root.
+/// Settings › System › Root features: shown only when Homebrew has root, under the `above`
+/// rows of the section.
 fn root_feature_rows(
     out: &mut Scene,
     state: &State,
     assets: &Assets,
     root: crate::platform::RootStatus,
+    above: usize,
 ) {
     let language = state.preferences.language;
     let x = tvos_settings_view::RIGHT + tvos_settings_view::S32;
     let w = tvos_settings_view::WIDTH - 2. * tvos_settings_view::S32;
-    let mut y = tvos_settings_view::TOP + tvos_settings_view::S32 + 7. * 92. + 16. - state.scroll;
+    let mut y =
+        tvos_settings_view::TOP + tvos_settings_view::S32 + above as f32 * 92. + 16. - state.scroll;
     out.text(
         "ROOT FEATURES",
         Rect::new(x + 32., y + 6., w - 64., 36.),
