@@ -493,6 +493,41 @@ fn a_crash_looping_update_is_rolled_back_to_the_last_known_good_build() {
 }
 
 #[test]
+fn an_update_that_dies_before_its_first_beat_is_rolled_back_once() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let old = run_healthy(&f, &mut s, "0.1.0");
+    // The installer closes the old launcher; its last beat (0.1.0) stays behind.
+    f.put(safety::BYE, format!("{old}\n").as_bytes());
+    f.signal(old, true).unwrap();
+    s.tick(&[]);
+    f.install("0.2.0", b"launcher-0.2.0-broken");
+    // The update dies at start, before it ever writes a beat.
+    for _ in 0..4 {
+        let pid = f.launcher();
+        s.tick(&[]);
+        f.signal(pid, true).unwrap();
+        f.advance(5_000);
+    }
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.1.0");
+    assert_eq!(safety::bad_versions(&f), vec!["0.2.0".to_string()]);
+    assert!(!system::exists(&f, safety::DEGRADED));
+
+    // If the restored build crashes too, it is not "rolled back" again: the ladder goes on.
+    f.beat(999_999, "0.2.0");
+    for _ in 0..3 {
+        let pid = f.launcher();
+        s.tick(&[]);
+        f.signal(pid, true).unwrap();
+        f.advance(5_000);
+    }
+    assert!(system::exists(&f, safety::DEGRADED));
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.1.0");
+    assert!(!safety::bad_versions(&f).contains(&"0.1.0".to_string()));
+}
+
+#[test]
 fn a_tampered_snapshot_is_never_restored() {
     let f = Fixture::new();
     enabled(&f);

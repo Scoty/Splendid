@@ -279,9 +279,14 @@ impl<'a, S: System> Supervisor<'a, S> {
         self.starts.retain(|t| now.saturating_sub(*t) <= 600_000);
     }
 
+    /// The build that is crash-looping: the one a live launcher reports, else the installed one.
+    /// The beat file outlives its launcher, so a beat from a process that is gone may name the
+    /// build before an update (or the bad build before a rollback): it is never trusted then.
     fn running_version(&self) -> Option<String> {
+        let live = self.launcher_pids();
         system::text(self.system, safety::BEAT)
             .and_then(|t| Beat::parse(&t))
+            .filter(|b| live.contains(&b.pid))
             .map(|b| b.version)
             .or_else(|| safety::installed_version(self.system, &self.app_dir))
     }
