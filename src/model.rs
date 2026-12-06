@@ -241,6 +241,66 @@ impl UiResolution {
         }
     }
 }
+/// Each button's choice: `lg` (LG's own), `splendid`, `nothing`, or an app id. See
+/// `splendid_protocol::settings::BUTTON_TARGETS`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RemoteKeys {
+    pub netflix: String,
+    pub amazon: String,
+    pub disneyplus: String,
+    pub lgchannels: String,
+    pub rakutentv: String,
+    pub movies: String,
+    pub guide: String,
+    pub home_hub: String,
+    pub help: String,
+    pub help_hold: String,
+}
+
+impl Default for RemoteKeys {
+    fn default() -> Self {
+        let lg = || "lg".to_owned();
+        Self {
+            netflix: lg(),
+            amazon: lg(),
+            disneyplus: lg(),
+            lgchannels: lg(),
+            rakutentv: lg(),
+            movies: lg(),
+            guide: lg(),
+            home_hub: lg(),
+            help: lg(),
+            help_hold: lg(),
+        }
+    }
+}
+
+impl RemoteKeys {
+    /// A value from an older or hand-edited file that is no choice goes back to LG's.
+    fn sanitize(&mut self) {
+        for (id, value) in [
+            ("remote.netflix", &mut self.netflix),
+            ("remote.amazon", &mut self.amazon),
+            ("remote.disneyplus", &mut self.disneyplus),
+            ("remote.lgchannels", &mut self.lgchannels),
+            ("remote.rakutentv", &mut self.rakutentv),
+            ("remote.movies", &mut self.movies),
+            ("remote.guide", &mut self.guide),
+            ("remote.home_hub", &mut self.home_hub),
+            ("remote.help", &mut self.help),
+            ("remote.help_hold", &mut self.help_hold),
+        ] {
+            let checked = splendid_protocol::settings::find(id)
+                .and_then(|s| s.check(&serde_json::Value::from(value.as_str())).ok());
+            *value = match checked {
+                Some(serde_json::Value::String(v)) => v,
+                _ => "lg".to_owned(),
+            };
+        }
+    }
+}
+
 /// The settings in preferences.json. Every field is always written (no `skip_serializing_if`,
 /// no `alias`): `storage::save` tells a setting this build doesn't know by its key being absent
 /// from what this build writes.
@@ -332,6 +392,9 @@ pub struct Preferences {
     /// The root helper records how long each app and input is on screen (helper/src/watch.rs),
     /// for the server's Metrics › Watch time. Off deletes the record.
     pub watch_time: bool,
+    /// What the remote's app buttons, Guide, Home Hub and ? open (Settings › System › Remote
+    /// buttons); the root helper carries it out (helper/src/remote_keys.rs).
+    pub remote_keys: RemoteKeys,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
     /// in place of LG's preload list (0: LG's own list).
     pub ready_apps: u8,
@@ -400,6 +463,7 @@ impl Default for Preferences {
             tv_saver_handoff: true,
             idle_off_hours: 0,
             watch_time: false,
+            remote_keys: RemoteKeys::default(),
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
@@ -500,6 +564,7 @@ impl Preferences {
         }
     }
     pub fn sanitize(&mut self) {
+        self.remote_keys.sanitize();
         if self.auto_ui_cap == UiResolution::Auto {
             self.auto_ui_cap = UiResolution::Uhd;
         }
