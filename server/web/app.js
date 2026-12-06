@@ -683,6 +683,21 @@ async function showDevice(id) {
             ),
           ),
           builds(id),
+          h(
+            'div',
+            { class: 'card' },
+            h('h2', {}, 'This TV'),
+            h(
+              'p',
+              { class: 'lead' },
+              'Removing it from this server stops its token at once and disconnects it.',
+            ),
+            h(
+              'div',
+              { class: 'actions mt-12' },
+              h('button', { class: 'danger', onclick: () => removeDevice(id) }, 'Remove TV'),
+            ),
+          ),
         ),
       ),
     ),
@@ -691,6 +706,24 @@ async function showDevice(id) {
   refresh(id, 'all');
   if (state.devices.get(id).online) loadLog(id, state.source);
   loadBuilds(id);
+}
+
+async function removeDevice(id) {
+  const name = (state.devices.get(id) || {}).name || id;
+  const sure = await ask(
+    `Remove ${name}?`,
+    'Its token stops working at once and it disconnects. To also clear its settings on the TV, ' +
+      'run "splendidctl remote off" there; until then it keeps trying to reconnect and is refused.',
+  );
+  if (!sure) return;
+  try {
+    await api('DELETE', '/api/devices/' + encodeURIComponent(id));
+  } catch (error) {
+    return fail(error);
+  }
+  state.devices.delete(id);
+  toast('Removed ' + name);
+  location.hash = '#/';
 }
 
 function chartBox() {
