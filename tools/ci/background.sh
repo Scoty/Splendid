@@ -18,9 +18,10 @@ case "$action" in
   start)
     shift 2
     [ $# -gt 0 ] || { echo "usage: $0 start NAME COMMAND [ARG...]" >&2; exit 2; }
-    rm -f "$dir/$name.status"
+    rm -f "$dir/$name.status" "$dir/$name.took"
     # The status file is written whole (via a rename) once the command has finished.
-    nohup bash -c '"$@" >"$0.log" 2>&1; echo $? >"$0.status.new"; mv "$0.status.new" "$0.status"' \
+    nohup bash -c 'SECONDS=0; "$@" >"$0.log" 2>&1; status=$?; echo "$SECONDS" >"$0.took"
+      echo "$status" >"$0.status.new"; mv "$0.status.new" "$0.status"' \
       "$dir/$name" "$@" </dev/null >/dev/null 2>&1 &
     echo "Started in the background ($name): $*"
     ;;
@@ -36,6 +37,7 @@ case "$action" in
       waited=$((waited + 1))
     done
     cat "$dir/$name.log"
+    echo "$name took $(cat "$dir/$name.took")s in the background; this step waited ${waited}s for it."
     status=$(cat "$dir/$name.status")
     [ "$status" = 0 ] || echo "::error::$name failed with exit status $status"
     exit "$status"
