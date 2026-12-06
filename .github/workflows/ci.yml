@@ -74,11 +74,13 @@ jobs:
       - name: Key the generated assets by their inputs
         id: asset-key
         # Only what `pnpm assets` reads: its tools, their sources and lock files, and the app version
-        # (version.txt), not the rest of appinfo.json or the packaging tools. The same key in both jobs.
+        # (version.txt), not the rest of appinfo.json or the packaging tools. The translations, store
+        # descriptions, licences and mark in assets/ are read only by the app and the packaging
+        # tools, so changing them keeps the cache. The same key in both jobs.
         run: |
           version=$(jq -r .version appinfo.json)
           [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "::error::Unexpected app version: $version"; exit 1; }
-          echo "key=assets-$version-${{ hashFiles('assets/**', 'tools/assets.mjs', 'tools/vector-assets.mjs', 'tools/weather-sky-assets.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+          echo "key=assets-$version-${{ hashFiles('assets/**', '!assets/messages.json', '!assets/*-description.html', '!assets/licenses/**', '!assets/mark.svg', 'tools/assets.mjs', 'tools/vector-assets.mjs', 'tools/weather-sky-assets.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
       - name: Cache generated assets
         id: assets
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -118,11 +120,15 @@ jobs:
           key: smoke
       - name: Finish installing desktop and asset dependencies
         run: tools/ci/background.sh wait apt
-      - name: Generate native assets
+      - name: Start generating native assets
         if: steps.assets.outputs.cache-hit != 'true'
-        run: pnpm assets
+        # In the background, while the launcher builds: the build does not read them.
+        run: tools/ci/background.sh start assets pnpm assets
       - name: Build the launcher for the smoke tests
         run: cargo build --locked --package splendid --profile smoke
+      - name: Finish generating native assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: tools/ci/background.sh wait assets
       - name: Exercise desktop rendering and mocked weather
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -171,11 +177,13 @@ jobs:
       - name: Key the generated assets by their inputs
         id: asset-key
         # Only what `pnpm assets` reads: its tools, their sources and lock files, and the app version
-        # (version.txt), not the rest of appinfo.json or the packaging tools. The same key in both jobs.
+        # (version.txt), not the rest of appinfo.json or the packaging tools. The translations, store
+        # descriptions, licences and mark in assets/ are read only by the app and the packaging
+        # tools, so changing them keeps the cache. The same key in both jobs.
         run: |
           version=$(jq -r .version appinfo.json)
           [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "::error::Unexpected app version: $version"; exit 1; }
-          echo "key=assets-$version-${{ hashFiles('assets/**', 'tools/assets.mjs', 'tools/vector-assets.mjs', 'tools/weather-sky-assets.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+          echo "key=assets-$version-${{ hashFiles('assets/**', '!assets/messages.json', '!assets/*-description.html', '!assets/licenses/**', '!assets/mark.svg', 'tools/assets.mjs', 'tools/vector-assets.mjs', 'tools/weather-sky-assets.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
       - name: Cache generated assets
         id: assets
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -193,6 +201,8 @@ jobs:
           [ ${#need[@]} -eq 0 ] || tools/ci/apt-install.sh "${need[@]}"
       - name: Generate native assets
         if: steps.assets.outputs.cache-hit != 'true'
+        # Not beside the cross-build, unlike in the smoke job: together the two took over twice as long
+        # as one after the other (the release build's LTO and the font tools' process pool).
         run: pnpm assets
       - name: Finish setting up the webOS SDK
         run: tools/ci/background.sh wait sdk
