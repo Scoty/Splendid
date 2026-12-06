@@ -154,6 +154,9 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+      - name: Start setting up the webOS SDK
+        # Download, check and unpack it in the background, while Rust and the caches are set up.
+        run: tools/ci/background.sh start sdk node tools/setup-webos-sdk.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@2b28c52cef68d77e9a4de0b428559db37728c04f # 1.93.0
@@ -191,8 +194,8 @@ jobs:
       - name: Generate native assets
         if: steps.assets.outputs.cache-hit != 'true'
         run: pnpm assets
-      - name: Set up the webOS SDK
-        run: pnpm sdk
+      - name: Finish setting up the webOS SDK
+        run: tools/ci/background.sh wait sdk
       - name: Cross-build and verify the native IPK and Homebrew feed
         id: package
         run: |
