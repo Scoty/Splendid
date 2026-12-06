@@ -8,6 +8,7 @@
 //!
 //! TVs may also ask to connect from the TV itself (`/api/pair`, see `splendid_protocol::pairing`):
 //! the request waits on the page until an admin approves it there.
+mod announce;
 mod config;
 mod hub;
 mod pairing;
@@ -940,6 +941,16 @@ async fn main() {
         server_key,
         pairings: Pairings::default(),
     });
+    // Announced so TVs find the server by themselves; not when only this machine may connect.
+    let _announced = (!app.config.listen.is_loopback())
+        .then(|| {
+            announce::start(
+                app.config.port,
+                app.config.public_urls.first().map(String::as_str),
+                &app.server_key,
+            )
+        })
+        .flatten();
     let pinger = app.clone();
     tokio::spawn(async move {
         loop {

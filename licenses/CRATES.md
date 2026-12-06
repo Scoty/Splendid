@@ -42,12 +42,12 @@ crates' own sources.
 | ed25519-dalek | 2.2.0 | BSD-3-Clause | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek |
 | errno | 0.3.15 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/lambda-fairy/rust-errno |
 | euclid | 0.22.14 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/servo/euclid |
-| fastrand | 2.5.0 | Apache-2.0 OR MIT | Launcher (TV) | https://github.com/smol-rs/fastrand |
+| fastrand | 2.5.0 | Apache-2.0 OR MIT | Launcher (TV), Server (Docker) | https://github.com/smol-rs/fastrand |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/image-rs/fdeflate |
 | find-msvc-tools | 0.1.15 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rust-lang/cc-rs |
 | flate2 | 1.1.10 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/rust-lang/flate2-rs |
 | float_next_after | 1.0.0 | MIT | Launcher (TV) | https://gitlab.com/bronsonbdevost/next_afterf |
-| flume | 0.12.0 | Apache-2.0/MIT | Launcher (TV) | https://github.com/zesterer/flume |
+| flume | 0.12.0 | Apache-2.0/MIT | Launcher (TV), Server (Docker) | https://github.com/zesterer/flume |
 | form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/servo/rust-url |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rust-lang/futures-rs |
 | futures-sink | 0.3.34 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rust-lang/futures-rs |
@@ -77,7 +77,7 @@ crates' own sources.
 | icu_provider | 2.4.0 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
 | idna | 1.1.0 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/servo/rust-url/ |
 | idna_adapter | 1.2.2 | Apache-2.0 OR MIT | Launcher (TV), Helper and safety net (TV) | https://github.com/hsivonen/idna_adapter |
-| if-addrs | 0.15.0 | MIT OR BSD-3-Clause | Launcher (TV) | https://github.com/messense/if-addrs |
+| if-addrs | 0.15.0 | MIT OR BSD-3-Clause | Launcher (TV), Server (Docker) | https://github.com/messense/if-addrs |
 | image | 0.25.10 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/image-rs/image |
 | image-webp | 0.2.4 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/image-rs/image-webp |
 | itoa | 1.0.18 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dtolnay/itoa |
@@ -86,13 +86,13 @@ crates' own sources.
 | libc | 0.2.191 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rust-lang/libc |
 | libm | 0.2.16 | MIT | Launcher (TV) | https://github.com/rust-lang/compiler-builtins |
 | litemap | 0.8.3 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
-| lock_api | 0.4.14 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/Amanieu/parking_lot |
+| lock_api | 0.4.14 | MIT OR Apache-2.0 | Launcher (TV), Server (Docker) | https://github.com/Amanieu/parking_lot |
 | log | 0.4.34 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rust-lang/log |
 | lyon_geom | 1.0.20 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/nical/lyon |
 | lyon_path | 1.0.19 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/nical/lyon |
 | lyon_tessellation | 1.0.23 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/nical/lyon |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause | Server (Docker) | https://github.com/ibraheemdev/matchit |
-| mdns-sd | 0.21.6 | Apache-2.0 OR MIT | Launcher (TV) | https://github.com/keepsimple1/mdns-sd |
+| mdns-sd | 0.21.6 | Apache-2.0 OR MIT | Launcher (TV), Server (Docker) | https://github.com/keepsimple1/mdns-sd |
 | memchr | 2.8.3 | Unlicense OR MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/BurntSushi/memchr |
 | mime | 0.3.18 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/hyperium/mime |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | Launcher (TV) | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
@@ -130,7 +130,7 @@ crates' own sources.
 | rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/pki-types |
 | rustls-webpki | 0.103.16 | ISC | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/webpki |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | Server (Docker) | https://github.com/dtolnay/ryu |
-| scopeguard | 1.2.0 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/bluss/scopeguard |
+| scopeguard | 1.2.0 | MIT OR Apache-2.0 | Launcher (TV), Server (Docker) | https://github.com/bluss/scopeguard |
 | sdl2 | 0.38.0 | MIT | Launcher (TV) | https://github.com/Rust-SDL2/rust-sdl2 |
 | sdl2-sys | 0.38.0 | MIT AND Zlib | Launcher (TV) | https://github.com/rust-sdl2/rust-sdl2 |
 | semver | 1.0.28 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dtolnay/semver |
@@ -149,9 +149,9 @@ crates' own sources.
 | simd-adler32 | 0.3.10 | MIT | Launcher (TV) | https://github.com/mcountryman/simd-adler32 |
 | slab | 0.4.12 | MIT | Server (Docker) | https://github.com/tokio-rs/slab |
 | smallvec | 1.16.4 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/servo/rust-smallvec |
-| socket-pktinfo | 0.4.1 | MIT | Launcher (TV) | https://github.com/pixsper/socket-pktinfo |
+| socket-pktinfo | 0.4.1 | MIT | Launcher (TV), Server (Docker) | https://github.com/pixsper/socket-pktinfo |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | Launcher (TV), Server (Docker) | https://github.com/rust-lang/socket2 |
-| spin | 0.9.9 | MIT | Launcher (TV) | https://github.com/mvdnes/spin-rs.git |
+| spin | 0.9.9 | MIT | Launcher (TV), Server (Docker) | https://github.com/mvdnes/spin-rs.git |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/storyyeller/stable_deref_trait |
 | subtle | 2.6.1 | BSD-3-Clause | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dalek-cryptography/subtle |
 | syn | 2.0.119 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/dtolnay/syn |
