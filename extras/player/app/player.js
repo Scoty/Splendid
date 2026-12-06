@@ -41,6 +41,9 @@ let hoverSec = null;
 let playing = false;
 let lastMark = 0;
 let leaving = false;
+// Each leave and each new title takes a ticket: a leave still waiting on its report never closes
+// a title that was started after it.
+let leaveTicket = 0;
 
 // ---------- helpers ----------
 function clock(sec) {
@@ -594,15 +597,17 @@ function leave(_why) {
   leaving = true;
   video.pause();
   // Splendid reloads the card on return, so the watch time is saved first (1.5 s at most).
+  const ticket = ++leaveTicket;
   let gone = false;
   const go = () => {
-    if (gone) return;
+    if (gone || ticket !== leaveTicket) return;
     gone = true;
     luna('luna://com.webos.applicationManager/launch', {
       id: SPLENDID,
       params: { playerClosed: true, id: p.id || 0 },
     });
     setTimeout(() => {
+      if (ticket !== leaveTicket) return;
       try {
         window.close();
       } catch {}
@@ -1199,6 +1204,10 @@ function params() {
 function start() {
   const next = params();
   if (!next.url) return;
+  // A new title while one plays: the old one is reported stopped where it was, and a leave
+  // still on its way is called off.
+  if (p && p.url && !leaving && p.report) report('stop');
+  leaveTicket++;
   leaving = false;
   p = next;
   p.qualities = p.qualities || [];
