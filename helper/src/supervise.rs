@@ -49,6 +49,9 @@ pub struct Supervisor<'a, S: System> {
     /// The user each known launcher runs as, kept until it is gone: its `bye` counts only when
     /// root or that user wrote it.
     users: Vec<(u32, u32)>,
+    /// Launchers whose end has been accounted for (seen and gone, or missed by the scans and
+    /// counted from their beat), newest last, so an old beat is never counted again.
+    ended: Vec<u32>,
     /// The last launcher that went away ended normally (it left its pid in `inbox/bye`).
     clean_exit: bool,
     /// Launchers the supervisor itself stopped (giving Home to LG, a requested rollback): their
@@ -110,6 +113,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             boot_reset: false,
             known: vec![],
             users: vec![],
+            ended: vec![],
             clean_exit: false,
             dismissed: vec![],
             confirm_retry_at: 0,
@@ -318,6 +322,28 @@ impl<'a, S: System> Supervisor<'a, S> {
                 let _ = system::append(self.system, safety::STARTS, &now.to_string());
             }
         }
+        // A launcher that dies within a second can come and go between two scans. Its first
+        // beat (written before the window opens) still names it: gone, never seen and without
+        // a bye, it was a start that failed.
+        self.ended
+            .extend(self.known.iter().filter(|pid| !pids.contains(pid)));
+        if let Some(beat) = safety::read_beat(self.system)
+            && !pids.contains(&beat.pid)
+            && !self.known.contains(&beat.pid)
+            && !self.ended.contains(&beat.pid)
+            && now.saturating_sub(beat.at) <= 5_000
+        {
+            self.ended.push(beat.pid);
+            let root = system::owner(self.system, crate::RUN);
+            let said_bye = system::text_and_owner(self.system, safety::BYE)
+                .is_some_and(|(text, owner)| Some(owner) == root && text == beat.pid.to_string());
+            if !said_bye {
+                self.starts.push(now);
+                let _ = system::append(self.system, safety::STARTS, &now.to_string());
+            }
+        }
+        let excess = self.ended.len().saturating_sub(32);
+        self.ended.drain(..excess);
         self.known = pids;
         self.starts.retain(|t| now.saturating_sub(*t) <= 600_000);
     }

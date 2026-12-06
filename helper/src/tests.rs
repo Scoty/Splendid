@@ -1765,3 +1765,26 @@ fn a_server_that_takes_the_connection_and_says_nothing_does_not_hold_the_agent()
     assert!(result.is_err());
     assert!(started.elapsed() < Duration::from_secs(3));
 }
+
+#[test]
+fn launchers_that_die_between_two_scans_still_count_as_crashes() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    // Each start beats once and is gone before the next scan: three in a minute is a crash loop.
+    for pid in 5000..5003 {
+        f.beat(pid, "0.1.0");
+        f.advance(500);
+        s.tick(&[]);
+        s.tick(&[]);
+        f.advance(15_000);
+    }
+    assert!(
+        safety::bad_versions(&f).contains(&"0.1.0".to_string())
+            || system::exists(&f, safety::DEGRADED)
+            || system::exists(&f, safety::RELEASED),
+        "the crash ladder fired"
+    );
+}

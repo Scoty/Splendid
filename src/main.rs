@@ -1954,6 +1954,9 @@ fn run() -> Result<(), String> {
         );
     }
     let mut heartbeat = safety_link::Heartbeat::new(run_dir.clone());
+    // A first beat before the window and GL context: a launcher that dies while they start is
+    // still named, though it may come and go between two of the supervisor's process scans.
+    heartbeat.tick(0);
     let mut telemetry_reader = safety_link::TelemetryReader::default();
     let mut telemetry_at: Option<Instant> = None;
     let mut safety_at: Option<Instant> = None;
