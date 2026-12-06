@@ -16,6 +16,7 @@
 pub mod agent;
 pub mod home;
 pub mod keys;
+pub mod metrics;
 pub mod packages;
 pub mod played;
 pub mod safety;

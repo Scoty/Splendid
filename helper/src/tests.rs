@@ -2778,3 +2778,123 @@ mod watch_time {
         assert!(!system::exists(&f, watch::LIVE));
     }
 }
+
+// ---------------------------------------------------------------- metrics
+
+mod metrics {
+    use super::*;
+    use crate::metrics::Reader;
+
+    const C4_2160P: &str =
+        include_str!("../../protocol/tests/fixtures/hdmi20-c4/port3-2160p.status");
+
+    fn replies(f: &Fixture) {
+        f.reply(
+            "getSystemProperties",
+            Ok(
+                json!({"returnValue": true, "modelName": "OLED48C4", "firmwareVersion": "33.21.65",
+                      "boardType": "K24", "sdkVersion": "9.2.0"}),
+            ),
+        );
+        f.reply(
+            "getOledCellInfo",
+            Ok(json!({"returnValue": true, "cellInfo": "LD48A"})),
+        );
+        f.reply(
+            "getPowerOnReason",
+            Ok(json!({"returnValue": true, "reason": "remoteKey"})),
+        );
+        f.reply(
+            "getAllInputStatus",
+            Ok(json!({"returnValue": true, "devices": [
+            {"id": "HDMI_1", "label": "HDMI 1", "deviceName": "Apple TV"}]})),
+        );
+        f.reply(
+            "getDeviceInfo",
+            Ok(json!({"returnValue": true, "batteryLevel": "MID"})),
+        );
+        f.reply("getConfigs", Ok(json!({"returnValue": false})));
+    }
+
+    #[test]
+    fn metrics_read_the_tv_and_ask_luna_only_when_needed() {
+        let f = Fixture::new();
+        *f.front.borrow_mut() = "com.webos.app.hdmi1".into();
+        // HDMI 1 is on receiver 3 by default.
+        f.put("/proc/lg/hdmi20/port3/status", C4_2160P.as_bytes());
+        f.put(
+            "/proc/lg/hdmi20/port2/status",
+            b"is5Vconnected[0] PHY Lock[0]",
+        );
+        f.put(
+            "/mnt/lg/cmn_data/mrcu/mrcu1.info",
+            b"Name = MR24GN\nBattery = 52(M) 35(L)\n",
+        );
+        f.put_json(
+            "/var/run/nyx/device_info.json",
+            json!({"storage_size": "32GB", "serial_number": "SER1AL", "nduid": "secret-id"}),
+        );
+        f.put("/proc/sys/kernel/osrelease", b"5.4.268\n");
+        fs::create_dir_all(f.p("/mnt/lg/appstore")).unwrap();
+        f.put(
+            "/proc/mounts",
+            b"/dev/mmcblk0p30 /mnt/lg/appstore ext4 rw 0 0\n",
+        );
+        f.put("/proc/77/comm", b"surface-manager\n");
+        f.put("/proc/77/statm", b"50000 2560 0 0 0 0 0\n");
+        replies(&f);
+        f.reply(
+            "getStatus",
+            Ok(json!({"returnValue": true, "video": [{"connected": true,
+            "videoInfo": {"hdrType": "HDR10", "isGameMode": false}}]})),
+        );
+        f.reply(
+            "getStatus",
+            Ok(json!({"returnValue": true,
+            "wifi": {"state": "connected", "ssid": "Home", "ipAddress": "192.0.2.10"}})),
+        );
+
+        let mut reader = Reader::default();
+        let m = reader.read(&f);
+        assert_eq!(m.system.model.as_deref(), Some("OLED48C4"));
+        assert_eq!(m.system.webos.as_deref(), Some("10.3.1"));
+        assert_eq!(m.system.kernel.as_deref(), Some("5.4.268"));
+        assert_eq!(m.system.serial.as_deref(), Some("SER1AL"));
+        assert_eq!(m.system.oled_cell.as_deref(), Some("LD48A"));
+        assert_eq!(m.system.power_on_reason.as_deref(), Some("remoteKey"));
+        assert!(!serde_json::to_string(&m).unwrap().contains("secret-id"));
+        assert_eq!(m.screen.app_id.as_deref(), Some("com.webos.app.hdmi1"));
+        assert_eq!(m.screen.hdmi, Some(1));
+        assert_eq!(m.screen.input_label.as_deref(), Some("Apple TV"));
+        assert_eq!(m.screen.hdr.as_deref(), Some("HDR10"));
+        let remote = m.remote.unwrap();
+        assert_eq!(remote.model.as_deref(), Some("MR24GN"));
+        assert_eq!(
+            (remote.battery_percent, remote.battery_step.as_deref()),
+            (Some(50), Some("mid"))
+        );
+        assert_eq!(m.hdmi.len(), 1);
+        let hdmi = &m.hdmi[0];
+        assert_eq!((hdmi.input, hdmi.receiver), (1, 3));
+        assert_eq!(hdmi.label.as_deref(), Some("Apple TV"));
+        assert_eq!(
+            (hdmi.width, hdmi.height, hdmi.hz),
+            (Some(3840), Some(2160), Some(60))
+        );
+        assert_eq!(m.storage.partitions.len(), 1);
+        assert!(m.storage.partitions[0].total_mb > 0);
+        assert_eq!(m.network.ssid.as_deref(), Some("Home"));
+        assert_eq!(m.network.ipv4.as_deref(), Some("192.0.2.10"));
+        assert_eq!(m.processes[0].name, "surface-manager");
+        assert!(!m.watch_time);
+
+        // A second read a few seconds later asks only what is on screen.
+        f.advance(5_000);
+        f.reply("getStatus", Ok(json!({"returnValue": true, "video": []})));
+        let before = f.calls().len();
+        let again = reader.read(&f);
+        let asked: Vec<String> = f.calls()[before..].to_vec();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(again.system.model.as_deref(), Some("OLED48C4"));
+    }
+}
