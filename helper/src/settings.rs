@@ -77,11 +77,18 @@ pub fn get(system: &impl System) -> Result<Value> {
     for (id, value) in reading.values {
         values.insert(id.into(), value);
     }
+    let mut notes = Map::new();
+    if let Some(note) = crate::remote_keys::page_note(system) {
+        notes.insert("remote-buttons".into(), Value::from(note));
+    }
     Ok(json!({
         "schema": settings::schema(),
         "values": values,
         "root": reading.root,
         "launcher": launcher_running(system),
+        // For settings that open an app (remote buttons).
+        "apps": crate::remote_keys::apps(system),
+        "pageNotes": notes,
     }))
 }
 
