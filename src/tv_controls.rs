@@ -77,9 +77,10 @@ impl TvState {
     }
 }
 
-/// Every TV-side setting of the schema, in one call per settings category.
+/// Every TV-side setting of the schema, in one call per settings category. The Game page's act
+/// on the HDMI input on screen, which is never an input while Splendid is: not read here.
 pub fn read(luna: &impl Luna) -> TvState {
-    let reading = settings::tv::read(luna, SETTINGS);
+    let reading = settings::tv::read(luna, SETTINGS.iter().filter(|s| s.page != Page::Game));
     TvState {
         values: reading.values,
         root: reading.root,

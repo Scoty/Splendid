@@ -243,7 +243,8 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
         .iter()
         .any(|id| *id == "tv.block_updates" || *id == "tv.panel_hours");
     let privacy = special.contains(&"privacy.status");
-    if system || privacy {
+    let game = special.contains(&"game.now");
+    if system || privacy || game {
         // One root shell for all of them: through the Homebrew Channel each costs a process.
         let mut command = String::from("[ \"$(id -u)\" = 0 ] || exit 1; echo root; ");
         if system {
@@ -255,6 +256,9 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
         }
         if privacy {
             command.push_str(&privacy_command());
+        }
+        if game {
+            command.push_str(&GAME_SHELL.replace("@LUNA@", LUNA));
         }
         if let Ok(text) = luna.root_shell(&command)
             && text.lines().any(|l| l.trim() == "root")
@@ -276,6 +280,9 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
             }
             if privacy && let Some(status) = privacy_status(&text) {
                 out.values.insert("privacy.status", Value::from(status));
+            }
+            if game && let Some(status) = game_status(&text) {
+                out.values.insert("game.now", Value::from(status));
             }
         }
     }
@@ -333,6 +340,103 @@ fn privacy_status(text: &str) -> Option<String> {
     })
 }
 
+/// What the HDMI input in front sends, as root. Only with an HDMI input in front: the input map,
+/// the video output's state, the receivers' status files (between `== portN` lines), and the
+/// frame rate. That needs a pipeline, which exists only while a client holds
+/// `utp.extinputs/bind`: held here for at most 3 s (GlassHouse's research, MIT).
+const GAME_SHELL: &str = r#"front=$(@LUNA@ luna://com.webos.applicationManager/getForegroundAppInfo '{}' 2>/dev/null); printf 'front %s\n' "$front"; case "$front" in *'com.webos.app.hdmi'*) printf 'map '; @LUNA@ luna://com.webos.service.config/getConfigs '{"configNames":["inputMap.videoInputMapIndexInfo0"]}' 2>/dev/null; echo; printf 'video '; @LUNA@ luna://com.webos.service.videooutput/getStatus '{}' 2>/dev/null; echo; for r in 0 1 2 3; do echo "== port$r"; cat /proc/lg/hdmi20/port$r/status 2>/dev/null || cat /proc/lgtv-driver/hdmi_status/hdmi.p$r 2>/dev/null; done; echo '== end'; f=$(mktemp /tmp/splendid-bind.XXXXXX) && { /usr/bin/luna-send -n 2 -w 3000 luna://com.webos.service.utp.extinputs/bind '{"subscribe":true}' >"$f" 2>/dev/null & b=$!; n=0; id=''; while [ $n -lt 6 ]; do id=$(sed -n -r 's/.*"broadcastId": *("[^"]*"|[0-9]+).*/\1/p' "$f" | head -n 1); [ -n "$id" ] && break; if sleep 0.25 2>/dev/null; then n=$((n+1)); else sleep 1; n=$((n+3)); fi; done; [ -n "$id" ] && { printf 'vrr '; @LUNA@ luna://com.webos.service.utp.extinputs/getVRRInfo "{\"pipelineId\":$id,\"mode\":\"GameOptimizer\"}" 2>/dev/null; echo; }; kill $b 2>/dev/null; rm -f "$f"; };; esac; "#;
+
+/// The "On screen now" text from [`GAME_SHELL`]'s output; `None` when nothing was read.
+fn game_status(text: &str) -> Option<String> {
+    use crate::metrics;
+    let json = |prefix: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(prefix))
+            .and_then(|j| serde_json::from_str::<Value>(j.trim()).ok())
+    };
+    let front = json("front ")?;
+    let app = front["appId"].as_str().unwrap_or_default();
+    let Some(input) = metrics::hdmi_number(app) else {
+        return Some("No HDMI input on screen".into());
+    };
+    let mut parts = vec![format!("HDMI {input}")];
+    let receiver = metrics::receivers(json("map ").as_ref())[input as usize - 1];
+    let port = receiver.and_then(|r| {
+        let start = format!("== port{r}");
+        let section: String = text
+            .lines()
+            .skip_while(|l| l.trim() != start)
+            .skip(1)
+            .take_while(|l| !l.starts_with("== "))
+            .map(|l| {
+                format!(
+                    "{l}
+"
+                )
+            })
+            .collect();
+        metrics::hdmi_status(&section)
+    });
+    let Some(port) = port else {
+        parts.push("no signal".into());
+        return Some(parts.join(" · "));
+    };
+    if let Some(info) = json("vrr ").map(|r| r["vrrInfo"].clone()) {
+        let rate = info["frameRate"].as_f64().or_else(|| {
+            info["sublist_1"]
+                .as_str()
+                .and_then(|s| s.trim_end_matches("Hz").trim().parse().ok())
+        });
+        if let Some(rate) = rate.filter(|r| *r > 0.) {
+            let shown = format!("{rate:.1}");
+            parts.push(format!("{} fps", shown.trim_end_matches(".0")));
+        }
+    }
+    if let Some(vrr) = &port.vrr {
+        parts.push(match (port.vrr_min, port.vrr_max) {
+            (Some(min), Some(max)) => format!("{vrr} {min}–{max} Hz"),
+            _ => vrr.clone(),
+        });
+    }
+    if port.allm {
+        parts.push("ALLM".into());
+    }
+    let video = json("video ").and_then(|r| {
+        r["video"]
+            .as_array()?
+            .iter()
+            .find(|v| v["connected"] == true)
+            .map(|v| v["videoInfo"].clone())
+    });
+    if let Some(video) = video {
+        if let Some(hdr) = video["hdrType"]
+            .as_str()
+            .filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case("none"))
+        {
+            parts.push(hdr.to_owned());
+        }
+        if video["isGameMode"] == true {
+            parts.push("Game Optimizer".into());
+        }
+    }
+    Some(parts.join(" · "))
+}
+
+/// Whether LG's own menu greys a setting out now (`getSystemSettingDesc`): its settings service
+/// would store a write anyway (GlassHouse saw it on a C2).
+fn greyed(luna: &impl Luna, category: &str, key: &str) -> bool {
+    for service in SERVICES.iter().rev() {
+        if let Ok(reply) = luna.call(
+            &format!("luna://{service}/getSystemSettingDesc"),
+            json!({"category": category, "keys": [key]}),
+        ) && let Some(desc) = reply["results"].get(0).filter(|d| d["key"] == key)
+        {
+            return desc["ui"]["active"] == false || desc["ui"]["visible"] == false;
+        }
+    }
+    false
+}
+
 /// Changes one TV-side setting, or does a TV action. `value` must already have passed
 /// [`Setting::check`].
 pub fn write(luna: &impl Luna, setting: &Setting, value: &Value) -> Result<(), String> {
@@ -344,7 +448,14 @@ pub fn write(luna: &impl Luna, setting: &Setting, value: &Value) -> Result<(), S
                 form,
             },
             _,
-        ) => settings_set(luna, category, json!({ key: encode(form, value) })),
+        ) => {
+            if setting.page == super::Page::Game && greyed(luna, category, key) {
+                return Err(
+                    "Only while a game input is on screen in Game Optimizer picture mode".into(),
+                );
+            }
+            settings_set(luna, category, json!({ key: encode(form, value) }))
+        }
         (Store::Special, "tv.promotions") => write_switch(luna, &PROMOTION_KEYS, value),
         (Store::Special, "tv.smart_tips") => write_switch(luna, &SMART_TIP_KEYS, value),
         (Store::Special, "tv.block_updates") => luna
@@ -518,5 +629,78 @@ mod tests {
             Some("Viewing information, ad tracking · ACR running")
         );
         assert_eq!(privacy_status("root\n"), None);
+    }
+
+    #[test]
+    fn game_status_reads_the_input_in_front() {
+        let port0 = include_str!("../../tests/fixtures/hdmi20-c4/port0-1080p-8bit.status");
+        let text = format!(
+            "root\nfront {}\nmap {}\nvideo {}\n== port0\n{port0}== port1\n== end\nvrr {}\n",
+            r#"{"returnValue":true,"appId":"com.webos.app.hdmi4"}"#,
+            r#"{"returnValue":true,"configs":{}}"#,
+            r#"{"returnValue":true,"video":[{"connected":false},{"connected":true,"videoInfo":{"isGameMode":true,"hdrType":"HDR10"}}]}"#,
+            r#"{"returnValue":true,"vrrInfo":{"frameRate":119.88,"vrrType":"HDMI_VRR"}}"#,
+        );
+        assert_eq!(
+            game_status(&text).as_deref(),
+            Some("HDMI 4 · 119.9 fps · HDMI VRR · ALLM · HDR10 · Game Optimizer")
+        );
+        // webOS 5 gives the rate as text.
+        let old = text.replace(
+            r#""frameRate":119.88,"vrrType":"HDMI_VRR""#,
+            r#""sublist_1":"60.0Hz","sublist_2":"FIXED""#,
+        );
+        assert!(game_status(&old).unwrap().starts_with("HDMI 4 · 60 fps · "));
+        // Nothing on HDMI 2's receiver (2 by default).
+        let empty = text.replace("hdmi4", "hdmi2");
+        assert_eq!(game_status(&empty).as_deref(), Some("HDMI 2 · no signal"));
+        let app = r#"front {"returnValue":true,"appId":"uk.scoty.splendid"}"#;
+        assert_eq!(game_status(app).as_deref(), Some("No HDMI input on screen"));
+        assert_eq!(game_status("root\n"), None);
+        // The command reads HDMI only with an HDMI input in front, and lets go of the bind.
+        assert!(GAME_SHELL.contains("case \"$front\" in *'com.webos.app.hdmi'*)"));
+        assert!(GAME_SHELL.contains("kill $b"));
+    }
+
+    #[test]
+    fn a_game_setting_lg_greys_out_is_not_written() {
+        struct Greyed(RefCell<Vec<String>>, bool);
+        impl Luna for Greyed {
+            fn call(&self, uri: &str, payload: Value) -> Result<Value, String> {
+                self.0.borrow_mut().push(uri.into());
+                if uri.ends_with("getSystemSettingDesc") {
+                    let key = payload["keys"][0].clone();
+                    return Ok(json!({"results": [{"key": key, "ui": {"active": self.1}}]}));
+                }
+                Ok(json!({"returnValue": true}))
+            }
+            fn root_shell(&self, _: &str) -> Result<String, String> {
+                Err("no root".into())
+            }
+        }
+        let boost = find("game.input_delay").unwrap();
+        let greyed = Greyed(RefCell::default(), false);
+        assert!(write(&greyed, boost, &json!("on")).is_err());
+        assert!(
+            !greyed
+                .0
+                .borrow()
+                .iter()
+                .any(|u| u.ends_with("setSystemSettings"))
+        );
+        let active = Greyed(RefCell::default(), true);
+        write(&active, boost, &json!("on")).unwrap();
+        assert!(
+            active
+                .0
+                .borrow()
+                .last()
+                .unwrap()
+                .ends_with("setSystemSettings")
+        );
+        // Other pages are written without asking.
+        let other = Greyed(RefCell::default(), false);
+        write(&other, find("tv.sleep_timer").unwrap(), &json!(60)).unwrap();
+        assert_eq!(other.0.borrow().len(), 1);
     }
 }

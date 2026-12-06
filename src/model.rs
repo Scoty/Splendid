@@ -301,6 +301,14 @@ impl RemoteKeys {
     }
 }
 
+/// Settings › System › Game.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Game {
+    /// Game Optimizer picture mode while Moonlight is in front (helper/src/game.rs).
+    pub moonlight: bool,
+}
+
 /// Settings › System › Privacy: each kind of collection as LG has it (`lg`) or kept off by the
 /// root helper (`off`, helper/src/privacy.rs).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -439,6 +447,8 @@ pub struct Preferences {
     pub remote_keys: RemoteKeys,
     /// Settings › System › Privacy (helper/src/privacy.rs keeps the kinds set to "off" off).
     pub privacy: Privacy,
+    /// Settings › System › Game.
+    pub game: Game,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
     /// in place of LG's preload list (0: LG's own list).
     pub ready_apps: u8,
@@ -509,6 +519,7 @@ impl Default for Preferences {
             watch_time: false,
             remote_keys: RemoteKeys::default(),
             privacy: Privacy::default(),
+            game: Game::default(),
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,

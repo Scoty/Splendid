@@ -4758,3 +4758,27 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     p.sanitize();
     assert_eq!(p.privacy.ads, "lg");
 }
+
+#[test]
+fn the_launcher_never_reads_the_game_inputs_settings() {
+    struct Count(std::cell::RefCell<Vec<String>>);
+    impl crate::tv_controls::Luna for Count {
+        fn call(&self, uri: &str, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+            self.0.borrow_mut().push(format!("{uri} {payload}"));
+            Ok(serde_json::json!({"returnValue": true, "settings": {}}))
+        }
+        fn root_shell(&self, command: &str) -> Result<String, String> {
+            self.0.borrow_mut().push(command.into());
+            Ok("root\n".into())
+        }
+    }
+    let luna = Count(std::cell::RefCell::default());
+    crate::tv_controls::read(&luna);
+    let calls = luna.0.borrow();
+    assert!(!calls.is_empty());
+    assert!(
+        calls
+            .iter()
+            .all(|c| !c.contains("gameGenre") && !c.contains("utp.extinputs"))
+    );
+}

@@ -2008,6 +2008,7 @@ fn settings_replies(f: &Fixture) {
     // tv::read asks one category at a time, in name order, then the promotion keys.
     for settings in [
         json!({"quickStartMode": "on"}),
+        json!({"gameGenre": "FPS", "inputOptimization": "on"}),
         json!({"pictureMode": "cinema", "backlight": "85", "screenShift": "off"}),
         json!({"soundOutput": "external_arc"}),
         json!({"sleepTimer": "0"}),
@@ -2041,6 +2042,9 @@ fn settings_reach_the_page_from_preferences_and_the_tv() {
     );
     assert_eq!(values["tv.picture_mode"], "cinema");
     assert_eq!(values["tv.backlight"], 85);
+    // The game input's settings, as the TV gives them for what is on screen.
+    assert_eq!(values["game.genre"], "FPS");
+    assert_eq!(values["game.input_delay"], "on");
     assert_eq!(values["tv.quick_start"], true);
     assert_eq!(values["tv.promotions"], false);
     assert_eq!(values["tv.panel_hours"], "4769 h");

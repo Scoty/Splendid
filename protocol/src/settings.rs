@@ -31,6 +31,7 @@ pub enum Page {
     TvControls,
     RemoteButtons,
     Privacy,
+    Game,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -102,6 +103,12 @@ pub const PAGES: &[PageInfo] = &[
         title: "Privacy",
         path: "Settings › System › Privacy",
         summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; ad blocker",
+    },
+    PageInfo {
+        page: Page::Game,
+        title: "Game",
+        path: "Settings › System › Game",
+        summary: "Frame rate and VRR on screen, LG's Game Optimizer, Moonlight",
     },
 ];
 
@@ -455,6 +462,28 @@ pub const SLEEP: &[Choice] = &[
 pub const LOGO: &[Choice] = &[c("off", "Off"), c("low", "Low"), c("high", "High")];
 /// What Splendid does about one kind of collection: nothing (LG's menus decide), or keep it off.
 pub const PRIVACY: &[Choice] = &[c("lg", "LG's setting"), c("off", "Kept off")];
+/// LG's Game Optimizer genres; each keeps its own stabilizer values.
+pub const GAME_GENRES: &[Choice] = &[
+    c("Standard", "Standard"),
+    c("FPS", "First-person shooter"),
+    c("RPG", "Role-playing"),
+    c("RTS", "Real-time strategy"),
+    c("Sports", "Sports"),
+    c("USER", "User"),
+];
+pub const INPUT_DELAY: &[Choice] = &[c("auto", "Standard"), c("on", "Boost")];
+pub const DARK_ROOM: &[Choice] = &[
+    c("off", "Off"),
+    c("level1", "Level 1"),
+    c("level2", "Level 2"),
+];
+const STABILIZER: Kind = Kind::Number {
+    min: 0,
+    max: 20,
+    step: 1,
+    unit: "",
+    presets: &[0, 5, 10, 13, 15, 20],
+};
 /// What a remote button can open besides an app. `lg` leaves LG's own choice in place.
 pub const BUTTON_TARGETS: &[Choice] = &[
     c("lg", "As LG has it"),
@@ -1189,6 +1218,100 @@ pub const SETTINGS: &[Setting] = &[
     )
     .group("ON THIS TV")
     .desc("Read from the TV each time this page opens")
+    .root(),
+    // Game: what the input on screen sends, and LG's Game Optimizer for it. LG keeps these for
+    // each game input and genre and uses them in Game Optimizer picture mode; they act on the
+    // input on screen, so on the TV, where Splendid is on screen, only the server page shows
+    // them (src/game.rs). A change LG's menu greys out is refused (`tv::write`).
+    s(
+        "game.now",
+        Game,
+        "Input in front",
+        Kind::Info,
+        Store::Special,
+    )
+    .group("ON SCREEN NOW")
+    .desc("What it sends: frame rate, VRR, low-latency mode; read when this page opens")
+    .root(),
+    s(
+        "game.genre",
+        Game,
+        "Game genre",
+        choice(GAME_GENRES),
+        lg("other", "gameGenre", Form::Text),
+    )
+    .group("GAME OPTIMIZER")
+    .desc("For the game input on screen, in Game Optimizer picture mode"),
+    s(
+        "game.input_delay",
+        Game,
+        "Prevent input delay",
+        choice(INPUT_DELAY),
+        lg("other", "inputOptimization", Form::Text),
+    )
+    .desc("Boost matches the console's frame rate to cut input lag further"),
+    s(
+        "game.vrr",
+        Game,
+        "VRR & G-Sync",
+        TOGGLE,
+        lg("other", "gameOptimization", Form::OnOff),
+    )
+    .desc("Follows the frame rate the console or PC sends, without tearing"),
+    s(
+        "game.freesync",
+        Game,
+        "AMD FreeSync Premium",
+        TOGGLE,
+        lg("other", "freesync", Form::OnOff),
+    ),
+    s(
+        "game.allm",
+        Game,
+        "Auto low-latency mode",
+        TOGGLE,
+        lg("other", "enableALLM", Form::OnOff),
+    )
+    .desc("Game mode by itself when a connected device starts a game (ALLM)"),
+    s(
+        "game.dark_room",
+        Game,
+        "Dark room mode",
+        choice(DARK_ROOM),
+        lg("other", "darkMode", Form::Text),
+    ),
+    s(
+        "game.black_stabilizer",
+        Game,
+        "Black stabilizer",
+        STABILIZER,
+        lg("other", "blackStabilizer", Form::NumberText),
+    )
+    .desc("Lifts dark areas so shadow detail shows"),
+    s(
+        "game.white_stabilizer",
+        Game,
+        "White stabilizer",
+        STABILIZER,
+        lg("other", "whiteStabilizer", Form::NumberText),
+    )
+    .desc("Tames bright areas so highlight detail shows"),
+    s(
+        "game.ai_sound",
+        Game,
+        "AI Game Sound",
+        TOGGLE,
+        lg("sound", "aigamesound", Form::OnOff),
+    ),
+    s(
+        "game.moonlight",
+        Game,
+        "Game Optimizer for Moonlight",
+        TOGGLE,
+        pref("/game/moonlight", Raw::Flag(false)),
+    )
+    .group("MOONLIGHT")
+    .desc("Game Optimizer picture mode while Moonlight plays; your mode comes back after")
     .root(),
 ];
 
