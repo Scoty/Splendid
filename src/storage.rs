@@ -367,6 +367,7 @@ pub fn load(path: &Path) -> Result<Preferences, String> {
                 .map_err(|e| format!("Preferences could not be read: {e}"))?;
             migrate_selection(&bytes, &mut preferences);
             preferences.sanitize();
+            preferences.as_read = AsRead::new(&bytes, &preferences);
             Ok(preferences)
         }
         // No settings file: a first start, which opens the setup.
@@ -380,8 +381,9 @@ pub fn load(path: &Path) -> Result<Preferences, String> {
 
 /// Loads the preferences without ever refusing to start over them. A file this build cannot
 /// read (a setting a newer build saved, before a rollback; a file cut short) is copied to
-/// `preferences.json.broken` first, and every setting that can still be read is kept. The note
-/// says so, for a toast.
+/// `preferences.json.broken` first, and every setting that can still be read is kept. A setting
+/// it can't read stays in the file too ([`AsRead`]), for the build that saved it. The note says
+/// so, for a toast.
 pub fn load_or_recover(path: &Path) -> (Preferences, Option<String>) {
     let error = match load(path) {
         Ok(preferences) => return (preferences, None),
@@ -396,10 +398,15 @@ pub fn load_or_recover(path: &Path) -> (Preferences, Option<String>) {
     };
     let backup = path.with_extension("json.broken");
     let kept_copy = replace_file(&backup, &bytes, 0o600).is_ok();
-    let mut preferences = readable_part(&bytes).unwrap_or_default();
+    let readable = readable_part(&bytes);
+    let kept_in_file = readable.is_some();
+    let mut preferences = readable.unwrap_or_default();
     migrate_selection(&bytes, &mut preferences);
     preferences.sanitize();
-    let note = if kept_copy {
+    preferences.as_read = AsRead::new(&bytes, &preferences);
+    let note = if kept_in_file {
+        "Some settings could not be read: Splendid uses its defaults for them and keeps them for the version that saved them"
+    } else if kept_copy {
         "Some settings could not be read and were reset. The old file is kept as preferences.json.broken"
     } else {
         "Some settings could not be read and were reset"
@@ -424,6 +431,52 @@ fn readable_part(bytes: &[u8]) -> Option<Preferences> {
     serde_json::from_value(serde_json::Value::Object(kept)).ok()
 }
 
+/// Top-level settings a build stopped keeping on purpose (a secret moved to a file of its own,
+/// say): [`save`] never carries them forward for a newer build.
+const RETIRED: [&str; 0] = [];
+
+/// The settings file as this build read it: each top-level entry as saved, and as this build
+/// understood it (after `migrate_selection` and `sanitize`). [`save`] writes an entry back as
+/// saved while this build still has it as it understood it, so a setting from a newer build (a
+/// key this build doesn't know, or a value it can't use, such as a font added later) is there
+/// again when that build runs after a rollback or a step back to an older version. A setting
+/// changed here is written as changed.
+#[derive(Clone, Debug, Default)]
+pub struct AsRead {
+    saved: serde_json::Map<String, serde_json::Value>,
+    understood: serde_json::Map<String, serde_json::Value>,
+}
+
+impl AsRead {
+    fn new(bytes: &[u8], preferences: &Preferences) -> Self {
+        let object = |value| match value {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        Self {
+            saved: object(serde_json::from_slice(bytes)),
+            understood: object(serde_json::to_value(preferences)),
+        }
+    }
+
+    /// Puts back into `out` (what this build is about to write) each saved entry it didn't
+    /// write or left as it understood it.
+    fn keep_in(&self, out: &mut serde_json::Map<String, serde_json::Value>) {
+        for (key, saved) in &self.saved {
+            if RETIRED.contains(&key.as_str()) {
+                continue;
+            }
+            let unchanged = match out.get(key) {
+                None => true,
+                Some(now) => self.understood.get(key) == Some(now),
+            };
+            if unchanged {
+                out.insert(key.clone(), saved.clone());
+            }
+        }
+    }
+}
+
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| {
@@ -433,7 +486,12 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), String> {
             )
         })?;
     }
-    let bytes = serde_json::to_vec_pretty(preferences)
+    let mut value = serde_json::to_value(preferences)
+        .map_err(|e| format!("Could not encode preferences: {e}"))?;
+    if let serde_json::Value::Object(out) = &mut value {
+        preferences.as_read.keep_in(out);
+    }
+    let bytes = serde_json::to_vec_pretty(&value)
         .map_err(|e| format!("Could not encode preferences: {e}"))?;
     replace_file(path, &bytes, 0o600)
         .map_err(|e| format!("Could not save preferences {}: {e}", path.display()))

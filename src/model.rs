@@ -241,6 +241,9 @@ impl UiResolution {
         }
     }
 }
+/// The settings in preferences.json. Every field is always written (no `skip_serializing_if`,
+/// no `alias`): `storage::save` tells a setting this build doesn't know by its key being absent
+/// from what this build writes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -336,6 +339,9 @@ pub struct Preferences {
     /// the setup was neither finished nor skipped. A file saved before the setup existed reads
     /// as false, so an update never asks again.
     pub setup_pending: bool,
+    /// The file as this build read it (not a setting): what a newer build saved stays in it.
+    #[serde(skip)]
+    pub as_read: crate::storage::AsRead,
 }
 
 impl Default for Preferences {
@@ -393,6 +399,7 @@ impl Default for Preferences {
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
+            as_read: Default::default(),
         }
     }
 }

@@ -50,6 +50,12 @@ process (`exec`, so `supervisor.pid` stays true). The same copied again (`enable
 changes nothing. Home's registration also ends with the supervisor however the supervisor ends
 (`PR_SET_PDEATHSIG`), and a starting supervisor ends any registration an earlier one left.
 
+Settings survive both ways. The launcher saves each change at once and whole (a new file renamed
+over the old), so ending it never loses one. A build that reads a settings file from a newer one,
+after a rollback, runs on its own defaults for what it doesn't know or can't read, and writes
+those settings back as they were saved unless they are changed in it: the newer build finds them
+again (`storage::AsRead`). Only a deliberate change of format in an update resets a setting.
+
 The staged Home is a lifecycle v1 app registered with SAM, so a relaunch (the Home key, waking)
 brings the running launcher back instead of killing and starting it again. SAM accepts a native
 app's registration only from the caller id it launched, `com.webos.app.home`, while the
