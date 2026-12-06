@@ -79,10 +79,16 @@ pub enum Command {
 
 pub enum Response {
     Servers(Vec<Server>),
-    Code { code: String, address: String },
+    Code {
+        code: String,
+        address: String,
+    },
     Linked(JellyfinLink),
     Failed(String),
-    Items(usize, Vec<StackItem>),
+    /// A Play (or album play) the launcher is waiting for could not start.
+    PlayFailed(String),
+    /// Cards for (stack index, collection id), as asked for.
+    Items(usize, String, Vec<StackItem>),
     Views(Vec<(String, String)>),
     Details(Box<Detail>),
     Play(Box<crate::player::OpenRequest>),
@@ -102,6 +108,25 @@ impl Service {
     pub fn new(cache: PathBuf) -> Self {
         let (sender, commands) = mpsc::channel::<Command>();
         let (reply, receiver) = mpsc::channel();
+        let (background, rows) = mpsc::channel::<Command>();
+        {
+            let reply = reply.clone();
+            let cache = cache.clone();
+            thread::spawn(move || {
+                let _ = std::fs::create_dir_all(&cache);
+                for command in rows {
+                    match command {
+                        Command::Fetch(link, stacks) => fetch(&reply, &cache, &link, stacks),
+                        Command::Continue(link) => {
+                            if let Some(items) = continue_items(&cache, &link) {
+                                let _ = reply.send(Response::Continue(items));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
         thread::spawn(move || {
             let _ = std::fs::create_dir_all(&cache);
             for command in commands {
@@ -115,9 +140,10 @@ impl Service {
                     Command::Cancel => {
                         ATTEMPT.fetch_add(1, Ordering::SeqCst);
                     }
-                    Command::Fetch(link, stacks) => fetch(&reply, &cache, &link, stacks),
-                    Command::Continue(link) => {
-                        let _ = reply.send(Response::Continue(continue_items(&cache, &link)));
+                    // Rows and Continue watching wait on a thread of their own (with their
+                    // poster downloads), so Play and title pages never queue behind them.
+                    Command::Fetch(..) | Command::Continue(_) => {
+                        let _ = background.send(command);
                     }
                     Command::Views(link) => {
                         let _ = reply.send(Response::Views(views(&agent(), &link)));
@@ -496,12 +522,13 @@ fn list(value: Option<Value>) -> Vec<Value> {
 }
 
 /// Up to `limit` items of one row. Episodes stand for their series.
+/// A row's items; `None` when the server did not answer (the row then keeps its cards).
 fn collection_items(
     agent: &ureq::Agent,
     link: &JellyfinLink,
     collection: &str,
     limit: usize,
-) -> Vec<Value> {
+) -> Option<Vec<Value>> {
     let user = &link.user_id;
     let path = match collection {
         "resume" => {
@@ -521,7 +548,7 @@ fn collection_items(
         ),
         view => {
             let Some(parent) = view.strip_prefix("view:") else {
-                return vec![];
+                return Some(vec![]);
             };
             format!(
                 "/Items?userId={user}&ParentId={parent}&Recursive=true&IncludeItemTypes=Movie,Series\
@@ -529,7 +556,7 @@ fn collection_items(
             )
         }
     };
-    list(get(agent, link, &path))
+    get(agent, link, &path).map(|value| list(Some(value)))
 }
 
 /// (Jellyfin id, title) the card shows: an episode opens its series.
@@ -590,7 +617,11 @@ fn fetch(
         let mut targets = vec![];
         // Episodes fold into their series: ask for more, keep 20 cards.
         let max = crate::stacks::HOME_ROW_MAX;
-        for item in collection_items(&agent, link, &collection, max * 2) {
+        let Some(items) = collection_items(&agent, link, &collection, max * 2) else {
+            // Unreachable (waking TV, sleeping NAS): keep what the row shows.
+            continue;
+        };
+        for item in items {
             let (item, title) = card_target(&item);
             if item.is_empty() || seen.contains(&item) || targets.len() >= max {
                 continue;
@@ -613,7 +644,7 @@ fn fetch(
                 }
             })
             .collect();
-        let _ = reply.send(Response::Items(index, cards.clone()));
+        let _ = reply.send(Response::Items(index, collection.clone(), cards.clone()));
         if cards.iter().all(|c| c.poster.is_some()) {
             continue;
         }
@@ -628,18 +659,19 @@ fn fetch(
                 };
             }
         }
-        let _ = reply.send(Response::Items(index, cards));
+        let _ = reply.send(Response::Items(index, collection, cards));
     }
 }
 
 /// Unfinished titles, newest first, one per series: a wide picture (an episode's still, a
 /// film's backdrop), how far it got and when.
+/// `None` when the server did not answer: Continue watching keeps its cards.
 fn continue_items(
     cache: &Path,
     link: &JellyfinLink,
-) -> Vec<(StackItem, crate::continue_watching::Meta)> {
+) -> Option<Vec<(StackItem, crate::continue_watching::Meta)>> {
     let agent = agent();
-    let items = list(get(
+    let items = list(Some(get(
         &agent,
         link,
         &format!(
@@ -647,7 +679,7 @@ fn continue_items(
             link.user_id,
             FIELDS.replacen("Fields=", "Fields=ProviderIds,", 1)
         ),
-    ));
+    )?));
     let mut out = vec![];
     let mut seen = vec![];
     let mut series_tmdb: Vec<(String, Option<u64>)> = vec![];
@@ -735,7 +767,7 @@ fn continue_items(
             break;
         }
     }
-    out
+    Some(out)
 }
 
 /// The TMDB id in an item's provider ids.
@@ -940,6 +972,9 @@ fn play_album(
 ) {
     let agent = agent();
     let Some(guid) = item_of(id) else {
+        let _ = reply.send(Response::PlayFailed(
+            "This album is not on the server any more".into(),
+        ));
         return;
     };
     let item = get(
@@ -949,7 +984,7 @@ fn play_album(
     );
     let list = songs(&agent, link, &guid);
     if list.is_empty() {
-        let _ = reply.send(Response::Failed("This album has no songs".into()));
+        let _ = reply.send(Response::PlayFailed("This album has no songs".into()));
         return;
     }
     let session = crate::phone_link::random_hex();
@@ -1293,11 +1328,11 @@ fn hls_url(link: &JellyfinLink, item: &str, source: &str, session: &str) -> Stri
 
 fn play(reply: &mpsc::Sender<Response>, link: &JellyfinLink, request: PlayRequest) {
     let agent = agent();
-    let Some(guid) = item_of(request.id) else {
-        return;
-    };
     let fail = |why: &str| {
-        let _ = reply.send(Response::Failed(why.to_owned()));
+        let _ = reply.send(Response::PlayFailed(why.to_owned()));
+    };
+    let Some(guid) = item_of(request.id) else {
+        return fail("This title is not on the server any more");
     };
     let Some(item) = get(
         &agent,
@@ -1473,6 +1508,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unreachable_server_leaves_rows_and_continue_watching_alone() {
+        // Nothing listens on port 9 of this machine: the connection is refused at once.
+        let link = JellyfinLink {
+            server: "http://127.0.0.1:9".into(),
+            user_id: "u".into(),
+            token: "t".into(),
+            ..Default::default()
+        };
+        let cache = std::env::temp_dir().join(format!("splendid-jf-down-{}", std::process::id()));
+        let (reply, responses) = mpsc::channel();
+        fetch(&reply, &cache, &link, vec![(0, "resume".into())]);
+        assert!(
+            responses.try_recv().is_err(),
+            "a failure is not an empty row"
+        );
+        assert!(continue_items(&cache, &link).is_none());
+        // A row whose collection this build doesn't know is empty, not failed.
+        fetch(&reply, &cache, &link, vec![(1, "gone".into())]);
+        assert!(matches!(
+            responses.try_recv(),
+            Ok(Response::Items(1, collection, items)) if collection == "gone" && items.is_empty()
+        ));
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
     fn tmdb_ids_come_from_provider_ids() {
         assert_eq!(
             tmdb_id(&json!({"ProviderIds": {"Imdb": "tt0133093", "Tmdb": "603"}})),
@@ -1557,7 +1618,7 @@ mod tests {
         let link: JellyfinLink =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let agent = agent();
-        let cards = collection_items(&agent, &link, "albums", 3);
+        let cards = collection_items(&agent, &link, "albums", 3).expect("server answers");
         assert!(!cards.is_empty(), "no albums");
         let (guid, title) = card_target(&cards[0]);
         let id = card_id(&guid);
@@ -1700,7 +1761,8 @@ mod tests {
             vec![(0, "resume".into()), (1, "latest".into())],
         );
         let mut rows = BTreeMap::new();
-        while let Ok(Response::Items(i, items)) = responses.recv_timeout(Duration::from_secs(1)) {
+        while let Ok(Response::Items(i, _, items)) = responses.recv_timeout(Duration::from_secs(1))
+        {
             rows.insert(i, items);
         }
         let resume = rows.get(&0).expect("resume row");

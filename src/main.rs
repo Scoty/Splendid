@@ -1133,11 +1133,13 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
                     state.jellyfin_status = Some("Waiting for approval…".into());
                 }
             }
+            jellyfin::Response::PlayFailed(message) => {
+                state.launching = false;
+                state.notify(message);
+            }
+            // Linking, title pages and albums; a Play waiting meanwhile is left alone.
             jellyfin::Response::Failed(message) => {
-                if state.launching {
-                    state.launching = false;
-                    state.notify(message.clone());
-                } else if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
+                if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
                     state.notify(message.clone());
                 }
                 if linking {
@@ -1158,7 +1160,7 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
                     };
                     stack.name = stacks::row_title(&stack);
                     state.preferences.stacks.push(stack);
-                    state.stack_items.push(vec![]);
+                    state.sync_stack_items();
                 }
                 let _ = storage::save(preferences_path, &state.preferences);
                 if linking {
@@ -1173,11 +1175,14 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
                 jellyfin_service()
                     .send(jellyfin::Command::Views(state.preferences.jellyfin.clone()));
             }
-            jellyfin::Response::Items(index, items) => {
-                if state.stack_items.len() <= index {
-                    state.stack_items.resize(index + 1, vec![]);
+            jellyfin::Response::Items(index, collection, items) => {
+                // A late reply for a row that has since moved, changed or signed out is dropped.
+                if state.preferences.jellyfin.linked()
+                    && stacks::row_is(state, index, "jellyfin", &collection)
+                {
+                    state.sync_stack_items();
+                    state.stack_items[index] = items;
                 }
-                state.stack_items[index] = items;
             }
             jellyfin::Response::Views(views) => state.jellyfin_views = views,
             jellyfin::Response::Details(detail) => state.media_detail(*detail),
@@ -1241,11 +1246,13 @@ fn plex_tick(state: &mut State, preferences_path: &std::path::Path, platform: &P
                 state.plex_error = false;
                 state.plex_status = Some("Waiting for sign-in…".into());
             }
+            plex::Response::PlayFailed(message) => {
+                state.launching = false;
+                state.notify(message);
+            }
+            // Linking, title pages and albums; a Play waiting meanwhile is left alone.
             plex::Response::Failed(message) => {
-                if state.launching {
-                    state.launching = false;
-                    state.notify(message.clone());
-                } else if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
+                if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
                     state.notify(message.clone());
                 }
                 if linking {
@@ -1267,7 +1274,7 @@ fn plex_tick(state: &mut State, preferences_path: &std::path::Path, platform: &P
                     };
                     stack.name = stacks::row_title(&stack);
                     state.preferences.stacks.push(stack);
-                    state.stack_items.push(vec![]);
+                    state.sync_stack_items();
                 }
                 let _ = storage::save(preferences_path, &state.preferences);
                 if linking {
@@ -1281,11 +1288,14 @@ fn plex_tick(state: &mut State, preferences_path: &std::path::Path, platform: &P
                 stacks_refresh(state);
                 plex_service().send(plex::Command::Views(state.preferences.plex.clone()));
             }
-            plex::Response::Items(index, items) => {
-                if state.stack_items.len() <= index {
-                    state.stack_items.resize(index + 1, vec![]);
+            plex::Response::Items(index, collection, items) => {
+                // A late reply for a row that has since moved, changed or signed out is dropped.
+                if state.preferences.plex.linked()
+                    && stacks::row_is(state, index, "plex", &collection)
+                {
+                    state.sync_stack_items();
+                    state.stack_items[index] = items;
                 }
-                state.stack_items[index] = items;
             }
             plex::Response::Views(views) => state.plex_views = views,
             plex::Response::Details(detail) => state.media_detail(*detail),
