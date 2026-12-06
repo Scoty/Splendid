@@ -284,13 +284,56 @@ fn install(
             "Checksum mismatch: expected {sha256}, got {actual}"
         ));
     }
-    let dir = "/media/developer/temp";
-    system::mkdir(system, dir)?;
-    let file = format!("{dir}/splendid-install-{}.ipk", std::process::id());
-    system::write(system, &file, &bytes, 0o644)?;
-    let result = install_ipk(system, &file);
-    let _ = system::remove(system, &file);
-    result
+    install_verified(system, &bytes, "splendid")
+}
+
+/// Hands checked package bytes to appinstalld, which reads the package by its path. The usual
+/// place, /media/developer/temp, may be writable by other users, who could then swap the file
+/// between the check and the install. So the package goes in a new folder with a random name that
+/// only root can write, and the result is refused if that folder or the file was replaced while
+/// the installer ran.
+pub(crate) fn install_verified(system: &impl System, bytes: &[u8], name: &str) -> Result<Value> {
+    const TEMP: &str = "/media/developer/temp";
+    system::mkdir(system, TEMP)?;
+    let dir = format!("{TEMP}/splendid-{}", random_hex(8));
+    let real = system.path(Path::new(&dir));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o755);
+    builder
+        .create(&real)
+        .map_err(|e| format!("{}: {e}", real.display()))?;
+    let identity = |path: &Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::symlink_metadata(path)
+                .ok()
+                .map(|m| (m.is_dir(), m.dev(), m.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::symlink_metadata(path)
+                .ok()
+                .map(|m| (m.is_dir(), 0, 0))
+        }
+    };
+    let created = identity(&real);
+    let file = format!("{dir}/{name}.ipk");
+    let result =
+        system::write(system, &file, bytes, 0o644).and_then(|()| install_ipk(system, &file));
+    let ours = identity(&real) == created;
+    let unchanged =
+        ours && system::read(system, &file, bytes.len() + 1).is_ok_and(|now| now == bytes);
+    if ours {
+        let _ = system::remove_tree(system, &dir);
+    }
+    match result {
+        Ok(_) if !unchanged => {
+            Err("The package was replaced while it installed: install it again".into())
+        }
+        other => other,
+    }
 }
 
 pub(crate) fn install_ipk(system: &impl System, file: &str) -> Result<Value> {

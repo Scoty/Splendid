@@ -1237,14 +1237,21 @@ fn a_player_is_downloaded_verified_installed_and_recorded() {
             .iter()
             .any(|c| c.contains("appInstallService/dev/install"))
     );
-    // The downloaded file is gone, the app is recorded, Settings sees it installed.
-    assert!(
-        !f.p("/media/developer/temp").read_dir().unwrap().any(|e| e
-            .unwrap()
+    // It was installed from a private folder of its own, which is gone now with the file; the app
+    // is recorded and Settings sees it installed.
+    let install = f
+        .calls()
+        .into_iter()
+        .find(|c| c.contains("appInstallService/dev/install"))
+        .unwrap();
+    assert!(install.contains("/media/developer/temp/splendid-"));
+    assert!(install.contains(&format!("/{}.ipk", crate::packages::PLAYER)));
+    assert!(!f.p("/media/developer/temp").read_dir().unwrap().any(|e| {
+        e.unwrap()
             .file_name()
             .to_string_lossy()
-            .ends_with(".ipk"))
-    );
+            .starts_with("splendid-")
+    }));
     assert_eq!(
         system::text(&f, crate::packages::INSTALLED).unwrap().trim(),
         crate::packages::PLAYER
