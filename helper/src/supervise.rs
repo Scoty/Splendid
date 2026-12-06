@@ -13,6 +13,9 @@
 //!   memory limit, and closes them when the app in front needs the memory (see [`crate::warmup`]);
 //! - runs each new launcher at nice -10, when it could not do so itself;
 //! - purges everything if the package was uninstalled (the reaper);
+//! - after an update, ends the old build's launcher while another app is in front and hands
+//!   over to the new helper once the update is confirmed, so nothing of the old build keeps
+//!   running until the next reboot;
 //! - publishes status and telemetry for Settings and the remote agent, and keeps the agent up.
 use crate::{
     APP, EXE, HELPER, Result,
@@ -34,11 +37,18 @@ use std::{
 /// average near 30). The launcher sets it itself as Home (`src/lifecycle.rs`); keep them equal.
 pub const LAUNCHER_NICE: i32 = -10;
 
+/// The recovery helper the boot hook starts the supervisor from (see `safety::install_tools`).
+fn installed_helper() -> String {
+    format!("{}/{HELPER}", safety::BIN)
+}
+
 /// What the main loop should do after a tick.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
     Continue,
     Exit,
+    /// A new helper was installed in `bin/`: run it in this process (see `Supervisor::replaced`).
+    Replace,
 }
 
 pub struct Supervisor<'a, S: System> {
@@ -108,6 +118,13 @@ pub struct Supervisor<'a, S: System> {
     preload_refused: bool,
     /// Ready apps: the last apps used, kept loaded in the background (`inbox/warmup`).
     warmup: crate::warmup::Warmup,
+    /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
+    /// it was started from there, as the boot hook and `enable` do.
+    helper: Option<(u64, u64)>,
+    /// Running the new helper failed once: not tried again by this process.
+    replace_failed: bool,
+    /// When a launcher of the build before an update was first seen with the new package in place.
+    update_seen: Option<u64>,
 }
 
 impl<'a, S: System> Supervisor<'a, S> {
@@ -156,6 +173,10 @@ impl<'a, S: System> Supervisor<'a, S> {
             preload_off: false,
             preload_refused: false,
             warmup: crate::warmup::Warmup::default(),
+            helper: system::file_id(system, installed_helper())
+                .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
+            replace_failed: false,
+            update_seen: None,
         }
     }
 
@@ -276,11 +297,157 @@ impl<'a, S: System> Supervisor<'a, S> {
             self.publish();
             let users = self.launcher_users();
             let front = self.track_played(now, &users);
+            self.retire_old_launchers(now, front.as_deref());
             self.keep_ready(now, &users, front);
+            if self.replaced() {
+                self.stop_children();
+                return Next::Replace;
+            }
         }
         self.warmup.guard(system, now);
         self.keep_agent(now);
         Next::Continue
+    }
+
+    /// Ends Home registrations an earlier supervisor left running. Its `luna-send` outlived it
+    /// when it was killed (by hand to update it, or a crash), and one Home then stayed registered
+    /// several times, to processes that pass nothing on. Called before this one registers.
+    pub fn end_old_registrations(&self) {
+        let system = self.system;
+        let own = std::process::id();
+        let old: Vec<u32> = system::processes(system)
+            .into_iter()
+            .filter(|(pid, args, _)| *pid != own && is_home_registration(args))
+            .map(|(pid, ..)| pid)
+            .collect();
+        if old.is_empty() {
+            return;
+        }
+        for pid in &old {
+            let _ = system.signal(*pid, false);
+        }
+        safety::log(
+            system,
+            &format!(
+                "ended {} Home registration(s) left by an earlier supervisor",
+                old.len()
+            ),
+        );
+    }
+
+    /// Launchers still running the build before an update: the package was replaced under them,
+    /// so their executable shows as deleted.
+    fn old_launchers(&self) -> Vec<u32> {
+        let exe = self.system.path(Path::new(&self.exe()));
+        system::processes(self.system)
+            .into_iter()
+            .filter(|(_, _, path)| {
+                path.as_deref()
+                    .and_then(Path::to_str)
+                    .and_then(|p| p.strip_suffix(" (deleted)"))
+                    .is_some_and(|p| Path::new(p) == exe)
+            })
+            .map(|(pid, ..)| pid)
+            .collect()
+    }
+
+    /// After an update, the launcher of the build before is ended, cleanly, while an app covers
+    /// the screen (never while Home or Splendid is on it, or one of LG's overlays over it): the
+    /// next Home press starts the new build, which can then be confirmed. Only once the new
+    /// package has been in place for half a minute, so never while it is still being written.
+    fn retire_old_launchers(&mut self, now: u64, front: Option<&str>) {
+        let system = self.system;
+        let old = self.old_launchers();
+        if old.is_empty()
+            || !system::exists(system, self.exe())
+            || !system::exists(system, format!("{}/appinfo.json", self.app_dir))
+        {
+            self.update_seen = None;
+            return;
+        }
+        let since = *self.update_seen.get_or_insert(now);
+        let Some(front) = front.filter(|f| covers_home(f)) else {
+            return;
+        };
+        if now.saturating_sub(since) < 30_000 {
+            return;
+        }
+        for pid in old {
+            if self.dismissed.contains(&pid) {
+                continue;
+            }
+            safety::log(
+                system,
+                &format!(
+                    "launcher {pid} is the build before the update: ended while {front} is in front"
+                ),
+            );
+            // Not a crash: SIGTERM lets it say goodbye, and it is dismissed besides.
+            self.dismissed.push(pid);
+            let _ = system.signal(pid, false);
+        }
+    }
+
+    /// A new recovery helper was installed in `bin/` (`confirm` copies a healthy update's tools
+    /// there, and `enable` does): this supervisor should hand over to it rather than keep running
+    /// the old one until the next reboot. Not while a player update it started is still running.
+    fn replaced(&mut self) -> bool {
+        let system = self.system;
+        let Some(ours) = self.helper else {
+            return false;
+        };
+        if self.replace_failed
+            || self
+                .packages
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+        {
+            return false;
+        }
+        let Some(installed) = system::file_id(system, installed_helper()) else {
+            return false;
+        };
+        if installed == ours {
+            return false;
+        }
+        // The same program copied again (`enable` run twice) needs no hand-over.
+        const LIMIT: usize = 32 * 1024 * 1024;
+        let same = match (
+            system::read(system, "/proc/self/exe", LIMIT),
+            system::read(system, installed_helper(), LIMIT),
+        ) {
+            (Ok(running), Ok(new)) => running == new,
+            _ => false,
+        };
+        if same {
+            self.helper = Some(installed);
+            return false;
+        }
+        safety::log(
+            system,
+            "a new helper was installed: the supervisor restarts on it",
+        );
+        true
+    }
+
+    /// Before handing over to a new helper: what this supervisor started ends with it, so the
+    /// new one does not find them still running beside its own.
+    fn stop_children(&mut self) {
+        self.stop_agent();
+        self.stop_youtube();
+        if let Some((_, mut child)) = self.registration.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// Running the new helper failed (see `run`): this process carries on as it was.
+    pub fn replace_failed(&mut self, error: &str) {
+        self.replace_failed = true;
+        safety::log(
+            self.system,
+            &format!("restart on the new helper failed: {error}"),
+        );
     }
 
     /// Launcher processes: anything running the installed executable.
@@ -1094,11 +1261,33 @@ pub(crate) fn is_relaunch(line: &str) -> bool {
         .is_ok_and(|v| v["message"] == "relaunch" || v["event"] == "relaunch")
 }
 
+/// Whether the app in front covers the whole screen, with Home hidden behind it: any app but Home
+/// and Splendid, Live TV and the inputs, and none of LG's overlays (the screen saver, volume,
+/// quick settings, notifications), setup screens or the Homebrew Channel.
+pub(crate) fn covers_home(front: &str) -> bool {
+    if front.is_empty() || front == HOME || front == APP {
+        return false;
+    }
+    let input = front.strip_prefix("com.webos.app.").is_some_and(|rest| {
+        rest == "livetv" || rest.starts_with("hdmi") || rest.starts_with("externalinput")
+    });
+    input || !crate::warmup::essential(front)
+}
+
+/// `luna-send -i -a com.webos.app.home …/registerNativeApp`: a registration of Home made on a
+/// launcher's behalf (see `register_home`). Nothing else registers Home through `luna-send`.
+pub(crate) fn is_home_registration(args: &[String]) -> bool {
+    args.first().is_some_and(|a| a.ends_with("luna-send"))
+        && args.windows(2).any(|w| w[0] == "-a" && w[1] == HOME)
+        && args.iter().any(|a| a.ends_with("/registerNativeApp"))
+}
+
 /// Registers the launcher `pid` with SAM as Home and forwards relaunches to it as SIGUSR1, but
 /// only while that pid is still the launcher running as Home and beating (its handler is set by
 /// then: SIGUSR1's default action would end it).
 fn register_home(pid: u32) -> std::io::Result<Child> {
-    let mut child = Command::new("/usr/bin/luna-send")
+    let mut command = Command::new("/usr/bin/luna-send");
+    command
         .args([
             "-i",
             "-a",
@@ -1108,8 +1297,30 @@ fn register_home(pid: u32) -> std::io::Result<Child> {
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    // The registration ends with the supervisor however the supervisor ends (killed to update
+    // it, a crash): left running, it kept Home registered to a process that passes nothing on.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let supervisor = std::process::id() as libc::pid_t;
+        let end_with_supervisor = move || {
+            // SAFETY: prctl and getppid are async-signal-safe and touch no memory of ours.
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // The supervisor may have ended before the call above: no orphan then either.
+            if unsafe { libc::getppid() } != supervisor {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        };
+        // SAFETY: the closure only makes the async-signal-safe calls above, and allocates nothing.
+        unsafe {
+            command.pre_exec(end_with_supervisor);
+        }
+    }
+    let mut child = command.spawn()?;
     let stdout = child.stdout.take();
     std::thread::spawn(move || {
         use std::io::BufRead;
@@ -1159,14 +1370,28 @@ pub fn run(system: &impl System, boot: bool, allow_takeover: bool) -> Result<()>
         system,
         &format!("supervisor {} started", env!("CARGO_PKG_VERSION")),
     );
+    supervisor.end_old_registrations();
     if boot {
         supervisor.boot(allow_takeover);
     }
     let gestures = crate::keys::watch(system.path(Path::new("/dev/input")));
     loop {
         let pending: Vec<Gesture> = gestures.try_iter().collect();
-        if supervisor.tick(&pending) == Next::Exit {
-            return Ok(());
+        match supervisor.tick(&pending) {
+            Next::Exit => return Ok(()),
+            Next::Replace => {
+                // The same process (so `supervisor.pid` stays true) runs the new helper; exec only
+                // returns when that failed.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::CommandExt;
+                    let error = Command::new(installed_helper()).arg("supervise").exec();
+                    supervisor.replace_failed(&error.to_string());
+                }
+                #[cfg(not(unix))]
+                supervisor.replace_failed("needs Unix");
+            }
+            Next::Continue => {}
         }
         std::thread::sleep(Duration::from_secs(1));
     }

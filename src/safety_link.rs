@@ -62,7 +62,7 @@ impl Heartbeat {
         }
         let path = inbox(dir).join("hold-saver");
         let done = if hold {
-            crate::storage::write_file(&path, format!("{}\n", std::process::id())).is_ok()
+            write_inbox(&path, &format!("{}\n", std::process::id())).is_ok()
         } else {
             match std::fs::remove_file(&path) {
                 Ok(()) => true,
@@ -91,9 +91,9 @@ impl Heartbeat {
         // tolerates a torn read.
         let inbox = inbox(dir);
         let beat = inbox.join("beat");
-        if crate::storage::write_file(&beat, &line).is_err() {
+        if write_inbox(&beat, &line).is_err() {
             let _ = std::fs::create_dir_all(&inbox);
-            let _ = crate::storage::write_file(&beat, line);
+            let _ = write_inbox(&beat, &line);
         }
     }
 }
@@ -101,6 +101,18 @@ impl Heartbeat {
 /// Where the launcher writes (`run/inbox`): the heartbeat, requests and its log.
 fn inbox(dir: &Path) -> PathBuf {
     dir.join("inbox")
+}
+
+/// Writes one file of the inbox, in place. The inbox is world-writable and sticky (1777), so a
+/// file another user left there can't be opened for writing, even by root: the kernel's
+/// `fs.protected_regular` refuses it. That happens after an update, when a launcher that ran as
+/// the app user (Splendid opened as an app) wrote the heartbeat before Home, which runs as root:
+/// Home's beat then stayed stale until a reboot, so the supervisor stopped passing the Home key
+/// on and could not tell a hung launcher. Such a file is replaced instead (a new file renamed
+/// over it, which root may do), and from then on it is written in place again.
+pub fn write_inbox(path: &Path, text: &str) -> std::io::Result<()> {
+    crate::storage::write_file(path, text)
+        .or_else(|_| crate::storage::replace_file(path, text.as_bytes(), 0o644))
 }
 
 /// The build the safety net tells apart: the version, plus `+b<number>` for a dev build (every
@@ -128,9 +140,9 @@ fn identity(version: &str, build: Option<&serde_json::Value>) -> String {
 /// so it may register it with SAM as Home and pass relaunches on. Older builds never write it.
 pub fn announce_relaunch_signal(dir: Option<&Path>) {
     if let Some(dir) = dir {
-        let _ = crate::storage::write_file(
+        let _ = write_inbox(
             &inbox(dir).join("relaunch"),
-            format!("{}\n", std::process::id()),
+            &format!("{}\n", std::process::id()),
         );
     }
 }
@@ -139,9 +151,9 @@ pub fn announce_relaunch_signal(dir: Option<&Path>) {
 pub fn goodbye(dir: Option<&Path>) {
     if let Some(dir) = dir {
         let _ = std::fs::remove_file(inbox(dir).join("hold-saver"));
-        let _ = crate::storage::write_file(
+        let _ = write_inbox(
             &inbox(dir).join("bye"),
-            format!("{}\n", std::process::id()),
+            &format!("{}\n", std::process::id()),
         );
     }
 }
@@ -154,7 +166,7 @@ pub fn degraded(dir: Option<&Path>) -> bool {
 pub fn request(dir: Option<&Path>, word: &str) -> bool {
     let Some(dir) = dir else { return false };
     dir.join("supervisor.pid").exists()
-        && crate::storage::write_file(&inbox(dir).join("request"), format!("{word}\n")).is_ok()
+        && write_inbox(&inbox(dir).join("request"), &format!("{word}\n")).is_ok()
 }
 
 /// Sends stderr to the run directory's launcher log (rotated at 512 KiB) for remote debugging.
@@ -169,7 +181,12 @@ pub fn capture_log(dir: Option<&Path>) {
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
             let _ = std::fs::rename(&path, dir.join("launcher.log.old"));
         }
-        let Ok(file) = crate::storage::open_for_write(&path, true) else {
+        // A log another user left (see `write_inbox`) is moved aside, as when it grows too long.
+        let file = crate::storage::open_for_write(&path, true).or_else(|_| {
+            std::fs::rename(&path, dir.join("launcher.log.old"))?;
+            crate::storage::open_for_write(&path, true)
+        });
+        let Ok(file) = file else {
             return;
         };
         let _ = writeln!(&file, "--- Splendid {} started", env!("CARGO_PKG_VERSION"));
@@ -336,6 +353,40 @@ mod tests {
         let odd = serde_json::json!({"channel": "dev", "build": "18; rm"});
         assert_eq!(identity("0.1.0", Some(&odd)), "0.1.0");
         assert_eq!(identity("0.1.0", None), "0.1.0");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inbox_files_another_user_left_are_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("splendid-inbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Files this process may not open for writing stand for the TV's case: a heartbeat the
+        // app user left, which root may not open in the sticky inbox.
+        let precious = dir.join("precious");
+        std::fs::write(&precious, "keep me").unwrap();
+        let beat = dir.join("beat");
+        std::fs::hard_link(&precious, &beat).unwrap();
+        write_inbox(&beat, "1 2 0.1.0 3\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&beat).unwrap(), "1 2 0.1.0 3\n");
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
+        // From then on it is written in place again.
+        write_inbox(&beat, "4\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&beat).unwrap(), "4\n");
+        let relaunch = dir.join("relaunch");
+        std::fs::write(&relaunch, "old\n").unwrap();
+        std::fs::set_permissions(&relaunch, std::fs::Permissions::from_mode(0o444)).unwrap();
+        write_inbox(&relaunch, "new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&relaunch).unwrap(), "new\n");
+        // Nothing else is left beside them.
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["beat", "precious", "relaunch"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
