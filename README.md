@@ -79,6 +79,15 @@ off, the screen saver, restart and power off, under Settings › System › TV c
 - Turn the TV off after 1, 2 or 4 hours without the remote on Splendid, with a notice a minute
   before. It never turns off while another app or an input is in front.
 
+**Remote buttons** (also from GlassHouse)
+
+The Magic Remote's app buttons (Netflix, Prime Video, Disney+, LG Channels, Rakuten TV, Movies),
+Guide, Home Hub and ? (pressed or held) can open Splendid, the input list, Live TV, an HDMI input
+or any app on the TV, and all but ? can do nothing, under Settings › System › Remote buttons or
+from the server page. Splendid changes them in LG's own settings and puts LG's back when you
+choose "As LG has it" or remove it. Needs root and webOS 11; a TV with the older key handling says
+so and is left as it is.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net

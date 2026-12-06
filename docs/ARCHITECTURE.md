@@ -46,6 +46,10 @@
   apps, the remote's battery, pixel shift, the screen-saver hand-off and the idle power-off. Ready
   apps (the last apps used, kept loaded in place of LG's preload list) are the root helper's
   (`helper/src/warmup.rs`); the launcher only writes the choice to `inbox/warmup`.
+- **Remote buttons** (`src/remote_buttons.rs`): what the Magic Remote's app buttons, Guide, Home
+  Hub and ? open, kept as preferences (`remote_keys`). The root helper carries them out in LG's
+  own settings and keeps them there (`helper/src/remote_keys.rs`); the launcher reads how that
+  went from `/var/run/splendid/remote-keys.json` while the page is open.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 
