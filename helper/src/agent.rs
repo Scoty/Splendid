@@ -146,6 +146,48 @@ fn preferences_path(system: &impl System) -> Option<String> {
         .find(|p| system::exists(system, p))
 }
 
+/// Sign-in secrets in preferences.json, as (section, key). get-preferences sends them to the
+/// server's page as [`KEPT`]; set-preferences puts the TV's own value back wherever it gets
+/// [`KEPT`], so a round trip through the page keeps the sign-ins without ever showing them.
+const SECRETS: [(&str, &str); 5] = [
+    ("jellyfin", "token"),
+    ("plex", "account_token"),
+    ("plex", "server_token"),
+    ("youtube", "client_secret"),
+    ("youtube", "refresh_token"),
+];
+pub const KEPT: &str = "(kept on the TV)";
+
+/// The preferences with every sign-in secret replaced by [`KEPT`].
+pub fn redact_secrets(mut preferences: Value) -> Value {
+    for (section, key) in SECRETS {
+        if let Some(value) = preferences.get_mut(section).and_then(|s| s.get_mut(key))
+            && value.as_str().is_some_and(|v| !v.is_empty())
+        {
+            *value = Value::from(KEPT);
+        }
+    }
+    preferences
+}
+
+/// Puts the secrets from `current` back wherever `incoming` says [`KEPT`] (or clears them when
+/// the TV has none). Any other value, an empty one included, is taken as given.
+pub fn restore_secrets(incoming: &mut Value, current: Option<&Value>) {
+    for (section, key) in SECRETS {
+        let Some(value) = incoming.get_mut(section).and_then(|s| s.get_mut(key)) else {
+            continue;
+        };
+        if value.as_str() == Some(KEPT) {
+            *value = current
+                .and_then(|c| c.get(section))
+                .and_then(|s| s.get(key))
+                .filter(|v| v.is_string())
+                .cloned()
+                .unwrap_or_else(|| Value::from(""));
+        }
+    }
+}
+
 fn request_supervisor(system: &impl System, word: &str) -> Result<Value> {
     if safety::supervisor_pid(system).is_none() {
         return Err("The safety-net supervisor is not running".into());
@@ -325,13 +367,17 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
         Command::Install { path, sha256 } => install(system, base, token, path, sha256),
         Command::GetPreferences => {
             let path = preferences_path(system).ok_or("No preferences saved yet")?;
-            Ok(json!({"path": path, "preferences": system::json(system, &path)?}))
+            let preferences = redact_secrets(system::json(system, &path)?);
+            Ok(json!({"path": path, "preferences": preferences}))
         }
         Command::SetPreferences { preferences } => {
             if !preferences.is_object() {
                 return Err("Preferences must be a JSON object".into());
             }
-            let bytes = serde_json::to_vec_pretty(preferences).map_err(|e| e.to_string())?;
+            let current = preferences_path(system).and_then(|p| system::json(system, &p).ok());
+            let mut preferences = preferences.clone();
+            restore_secrets(&mut preferences, current.as_ref());
+            let bytes = serde_json::to_vec_pretty(&preferences).map_err(|e| e.to_string())?;
             if bytes.len() > 1024 * 1024 {
                 return Err("Preferences are larger than 1 MiB".into());
             }

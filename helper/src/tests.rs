@@ -1593,3 +1593,43 @@ fn new_launchers_run_at_nice_minus_ten_unless_they_already_do() {
     assert_eq!(system::nice(&f, pid, pid), Some(-10));
     assert_eq!(system::threads(&f, 999_999), vec![999_999]);
 }
+
+#[test]
+fn preferences_reach_the_server_page_without_sign_in_secrets() {
+    use splendid_protocol::Command;
+    let f = Fixture::new();
+    let path = "/media/developer/uk.scoty.splendid/preferences.json";
+    f.put_json(
+        path,
+        json!({
+            "language": "en",
+            "jellyfin": {"server": "http://192.0.2.20:8096", "token": "jf-secret"},
+            "plex": {"account_token": "plex-account", "server_token": "plex-server", "server_uri": "http://192.0.2.21:32400"},
+            "youtube": {"client_id": "yt-id", "client_secret": "yt-secret", "refresh_token": ""},
+        }),
+    );
+    let got = crate::agent::execute(&f, &Command::GetPreferences, "", "").unwrap();
+    let text = got.to_string();
+    for secret in ["jf-secret", "plex-account", "plex-server", "yt-secret"] {
+        assert!(!text.contains(secret), "{secret} left the TV");
+    }
+    let mut preferences = got["preferences"].clone();
+    assert_eq!(preferences["jellyfin"]["token"], crate::agent::KEPT);
+    assert_eq!(
+        preferences["youtube"]["refresh_token"], "",
+        "an empty secret stays empty"
+    );
+    assert_eq!(preferences["plex"]["server_uri"], "http://192.0.2.21:32400");
+
+    // Sent back from the page: kept secrets come back, a changed or cleared one is taken as given.
+    preferences["language"] = json!("de");
+    preferences["plex"]["account_token"] = json!("");
+    preferences["youtube"]["client_secret"] = json!("new-secret");
+    crate::agent::execute(&f, &Command::SetPreferences { preferences }, "", "").unwrap();
+    let saved: Value = serde_json::from_slice(&f.read(path)).unwrap();
+    assert_eq!(saved["language"], "de");
+    assert_eq!(saved["jellyfin"]["token"], "jf-secret");
+    assert_eq!(saved["plex"]["server_token"], "plex-server");
+    assert_eq!(saved["plex"]["account_token"], "");
+    assert_eq!(saved["youtube"]["client_secret"], "new-secret");
+}

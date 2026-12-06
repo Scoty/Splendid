@@ -62,7 +62,9 @@ Without Docker: `cargo run --release -p splendid-server` (it then listens on 127
 - **Logs**: the launcher, supervisor, boot hook and system logs; reload or follow live.
 - **Screen**: a screenshot.
 - **Remote**: arrows, OK, Back, Home, playback and volume keys; open an app by id.
-- **Preferences**: read the launcher's preferences, edit them and restart with them.
+- **Preferences**: read the launcher's preferences, edit them and restart with them. Sign-in
+  secrets (Jellyfin and Plex tokens, the YouTube client secret and refresh token) never leave the
+  TV: they show as `(kept on the TV)`, and the TV keeps its own value wherever that comes back.
 - **Builds**: upload an `.ipk` and install it on a TV. The TV checks its SHA-256 and installs it
   as a trial build: if it crash-loops, the safety net rolls back to the last-known-good build.
 
