@@ -89,7 +89,9 @@ fn cell(out: &mut Scene, state: &State, assets: &Assets, target: Target, r: Rect
 fn row(y: f32) -> Rect {
     Rect::new(LEFT, y, ROW_W, ROW_HEIGHT)
 }
-fn summary(out: &mut Scene, state: &State, assets: &Assets, y: f32) {
+/// The connection card: Home Assistant, its address, Connected or Offline. Also the setup's
+/// Home Assistant step, once signed in.
+pub(super) fn summary(out: &mut Scene, state: &State, assets: &Assets, y: f32) {
     let r = Rect::new(LEFT, y, ROW_W, 132.);
     out.shape(r, super::tvos_settings_view::CELL_RADIUS, c(0xffffff, 0.07));
     out.text(

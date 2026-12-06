@@ -1,10 +1,11 @@
 //! Setup: a few questions over Home (language, navigation sounds, greeting, clock, weather
-//! place, favorite apps).
+//! place, Home Assistant, favorite apps).
 //! It opens on the first start, when there is no settings file yet, and again from Settings ›
 //! General › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
 //! setup left halfway keeps what was picked; finishing or skipping it marks it done.
 use crate::i18n::Language;
 use crate::model::App;
+use crate::smart_home::Command;
 use crate::state::{Control, Direction, Effect, State, Target, TextField};
 use crate::weather::Unit;
 use crate::weather_phrases::GreetingStyle;
@@ -41,26 +42,22 @@ pub enum Step {
     Greeting,
     Clock,
     Weather,
+    HomeAssistant,
     Favorites,
 }
 
 impl Step {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Welcome,
         Self::Sounds,
         Self::Greeting,
         Self::Clock,
         Self::Weather,
+        Self::HomeAssistant,
         Self::Favorites,
     ];
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
-    }
-    fn next(self) -> Option<Self> {
-        Self::ALL.get(self.index() + 1).copied()
-    }
-    fn previous(self) -> Option<Self> {
-        self.index().checked_sub(1).map(|i| Self::ALL[i])
     }
 }
 
@@ -163,6 +160,10 @@ impl State {
         let Some(setup) = self.setup.take() else {
             return vec![];
         };
+        let mut effects = vec![Effect::Save];
+        if setup.step == Step::HomeAssistant {
+            effects.push(Effect::HomeAssistant(Command::EndPairing));
+        }
         self.preferences.setup_pending = false;
         self.weather.cancel_search();
         self.focus_tweens.clear();
@@ -176,7 +177,35 @@ impl State {
         self.notify(language.t("setupSaved"));
         self.setup_closing = Some((Box::new(setup), Instant::now()));
         self.dirty = true;
-        vec![Effect::Save]
+        effects
+    }
+
+    /// The steps this setup goes through: Home Assistant only while its add-on is on.
+    pub fn setup_steps(&self) -> Vec<Step> {
+        Step::ALL
+            .into_iter()
+            .filter(|step| {
+                *step != Step::HomeAssistant || self.addon_on(crate::addons::Addon::SmartHome)
+            })
+            .collect()
+    }
+
+    /// The step after `step` (or before it, not `forward`) in this setup.
+    pub fn setup_neighbour(&self, step: Step, forward: bool) -> Option<Step> {
+        let steps = self.setup_steps();
+        let at = steps.iter().position(|s| *s == step)?;
+        if forward {
+            steps.get(at + 1).copied()
+        } else {
+            at.checked_sub(1).map(|i| steps[i])
+        }
+    }
+
+    /// Where `step` is in this setup, Welcome being 0, and how many steps follow Welcome.
+    pub fn setup_position(&self, step: Step) -> (usize, usize) {
+        let steps = self.setup_steps();
+        let at = steps.iter().position(|s| *s == step).unwrap_or(0);
+        (at, steps.len() - 1)
     }
 
     /// The apps offered as favorites: every app on the TV, in the Apps page's order.
@@ -206,6 +235,9 @@ impl State {
             )),
             Step::Clock => Target::SetupChoice(usize::from(self.preferences.hour_24)),
             Step::Weather => Target::SetupQuery,
+            Step::HomeAssistant if self.setup_ha_connected() => Target::SetupNext,
+            Step::HomeAssistant if !self.ha_servers.is_empty() => Target::SetupHaServer(0),
+            Step::HomeAssistant => Target::SetupHaAddress,
             Step::Favorites if self.setup_apps().is_empty() => Target::SetupNext,
             Step::Favorites => Target::SetupApp(setup.grid_focus.min(self.setup_apps().len() - 1)),
         }
@@ -278,6 +310,36 @@ impl State {
         }
     }
 
+    /// Home Assistant is signed in: the step shows the connection and the Smart Home tab.
+    pub fn setup_ha_connected(&self) -> bool {
+        !self.preferences.smart_home.server_url.trim().is_empty()
+    }
+
+    /// The Home Assistant step starts the phone sign-in as Settings › Smart Home › Connect does:
+    /// a QR code once a server is chosen, or the token page's.
+    fn setup_ha_begin(&mut self) -> Vec<Effect> {
+        self.ha_address_draft = self.preferences.smart_home.server_url.clone();
+        self.ha_discovery_since = Instant::now();
+        self.ha_token_qr = false;
+        self.ha_auth_status = "Starting phone sign-in…".into();
+        self.ha_qr.clear();
+        self.ha_fallback_qr.clear();
+        vec![Effect::HomeAssistant(Command::BeginPairing {
+            server: self.ha_address_draft.clone(),
+        })]
+    }
+
+    /// Signed in to Home Assistant while the setup is open: on its step, Continue is next.
+    pub(crate) fn setup_ha_signed_in(&mut self) {
+        let on_step = self
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.step == Step::HomeAssistant);
+        if on_step && self.overlay.is_none() {
+            self.setup_focus(Target::SetupNext);
+        }
+    }
+
     /// The preview shows an option in focus that is not the chosen one: OK would choose it.
     pub fn setup_preview_pending(&self) -> bool {
         let Some(setup) = self.setup.as_ref() else {
@@ -294,7 +356,7 @@ impl State {
                 matches!(self.focus, Target::SetupPlace(_))
                     || self.setup_shown_unit() != self.preferences.temperature_unit
             }
-            Step::Favorites => false,
+            Step::HomeAssistant | Step::Favorites => false,
         }
     }
 
@@ -314,6 +376,12 @@ impl State {
                     .map(|place| place.key())
                     .hash(&mut h);
                 (self.setup_shown_unit() == Unit::Fahrenheit).hash(&mut h);
+            }
+            Step::HomeAssistant => {
+                self.setup_ha_connected().hash(&mut h);
+                self.preferences.smart_home.show_tab.hash(&mut h);
+                self.ha_token_qr.hash(&mut h);
+                self.ha_qr.is_empty().hash(&mut h);
             }
             Step::Favorites => self.setup_chosen().hash(&mut h),
         }
@@ -336,12 +404,17 @@ impl State {
         self.dirty = true;
     }
 
-    fn setup_go(&mut self, step: Step) {
+    fn setup_go(&mut self, step: Step) -> Vec<Effect> {
         let Some(setup) = self.setup.as_mut() else {
-            return;
+            return vec![];
         };
+        let mut effects = vec![];
         if setup.step == Step::Weather {
             self.weather.cancel_search();
+        }
+        // The sign-in listener lives only while its step shows, as on Settings' Connect page.
+        if setup.step == Step::HomeAssistant {
+            effects.push(Effect::HomeAssistant(Command::EndPairing));
         }
         setup.forward = step.index() > setup.step.index();
         setup.step = step;
@@ -350,8 +423,12 @@ impl State {
         setup.scroll_goal = 0.;
         setup.grid_focus = 0;
         self.focus_tweens.clear();
+        if step == Step::HomeAssistant && !self.setup_ha_connected() {
+            effects.extend(self.setup_ha_begin());
+        }
         let entry = self.setup_entry();
         self.setup_focus(entry);
+        effects
     }
 
     /// Up, Down, Left and Right inside the setup. The app grid moves by card; everything else
@@ -477,19 +554,14 @@ impl State {
         let step = self.setup.as_ref()?.step;
         self.dirty = true;
         let effects = match self.focus.clone() {
-            Target::SetupNext => match step.next() {
-                Some(next) => {
-                    self.setup_go(next);
-                    vec![]
-                }
+            Target::SetupNext => match self.setup_neighbour(step, true) {
+                Some(next) => self.setup_go(next),
                 None => self.close_setup(),
             },
-            Target::SetupBack => {
-                if let Some(previous) = step.previous() {
-                    self.setup_go(previous);
-                }
-                vec![]
-            }
+            Target::SetupBack => match self.setup_neighbour(step, false) {
+                Some(previous) => self.setup_go(previous),
+                None => vec![],
+            },
             Target::SetupSkip => self.close_setup(),
             Target::SetupChoice(index) => {
                 match step {
@@ -506,7 +578,9 @@ impl State {
                         };
                     }
                     Step::Clock => self.preferences.hour_24 = index == 1,
-                    Step::Weather | Step::Favorites => return Some(vec![]),
+                    Step::Weather | Step::HomeAssistant | Step::Favorites => {
+                        return Some(vec![]);
+                    }
                 }
                 vec![Effect::Save]
             }
@@ -542,6 +616,38 @@ impl State {
                 };
                 vec![Effect::Save]
             }
+            Target::SetupHaServer(index) => {
+                let Some(server) = self.ha_servers.get(index) else {
+                    return Some(vec![]);
+                };
+                self.ha_address_draft = server.url.clone();
+                self.ha_auth_status = "Starting phone sign-in…".into();
+                self.ha_qr.clear();
+                self.ha_fallback_qr.clear();
+                vec![Effect::HomeAssistant(Command::BeginPairing {
+                    server: self.ha_address_draft.clone(),
+                })]
+            }
+            Target::SetupHaAddress => {
+                self.open_keyboard(TextField::HomeAddress);
+                vec![]
+            }
+            Target::SetupHaToken => {
+                self.ha_token_qr = !self.ha_token_qr;
+                vec![]
+            }
+            Target::SetupHaRetry => {
+                self.ha_auth_status = "Starting phone sign-in…".into();
+                self.ha_qr.clear();
+                self.ha_fallback_qr.clear();
+                vec![Effect::HomeAssistant(Command::BeginPairing {
+                    server: self.ha_address_draft.clone(),
+                })]
+            }
+            Target::SetupHaTab => {
+                self.preferences.smart_home.show_tab = !self.preferences.smart_home.show_tab;
+                vec![Effect::Save]
+            }
             Target::SetupApp(index) => {
                 let Some(id) = self.setup_apps().get(index).map(|app| app.id.clone()) else {
                     return Some(vec![]);
@@ -568,13 +674,11 @@ impl State {
         let Some(setup) = self.setup.as_ref() else {
             return vec![];
         };
+        let (step, from_settings) = (setup.step, setup.from_settings);
         self.dirty = true;
-        match setup.step.previous() {
-            Some(previous) => {
-                self.setup_go(previous);
-                vec![]
-            }
-            None if setup.from_settings => self.close_setup(),
+        match self.setup_neighbour(step, false) {
+            Some(previous) => self.setup_go(previous),
+            None if from_settings => self.close_setup(),
             None => vec![],
         }
     }
@@ -599,6 +703,7 @@ impl State {
         match field {
             TextField::Name => Some(Target::SetupName),
             TextField::Location => Some(Target::SetupQuery),
+            TextField::HomeAddress => Some(Target::SetupHaAddress),
             _ => None,
         }
     }

@@ -1280,6 +1280,90 @@
     "zh": "尚未选择地点。可以跳过，稍后再添加。",
     "pt": "Nenhum local ainda. Você pode pular e adicionar um depois."
   },
+  "setupHaTitle": {
+    "en": "Connect Home Assistant",
+    "de": "Home Assistant verbinden",
+    "es": "Conecta Home Assistant",
+    "zh": "连接 Home Assistant",
+    "pt": "Conecte o Home Assistant"
+  },
+  "setupHaHint": {
+    "en": "Lights, scenes and cameras on Home. Not using it? Just continue.",
+    "de": "Lichter, Szenen und Kameras auf Start. Nutzt du es nicht? Einfach weiter.",
+    "es": "Luces, escenas y cámaras en el Inicio. ¿No lo usas? Solo continúa.",
+    "zh": "在主页上控制灯光、场景和摄像头。不使用？直接继续即可。",
+    "pt": "Luzes, cenas e câmeras no Início. Não usa? É só continuar."
+  },
+  "setupHaLooking": {
+    "en": "Looking on your network… You can also enter its address.",
+    "de": "Suche im Netzwerk… Du kannst auch die Adresse eingeben.",
+    "es": "Buscando en tu red… También puedes escribir su dirección.",
+    "zh": "正在网络中查找…也可以输入它的地址。",
+    "pt": "Procurando na sua rede… Você também pode digitar o endereço."
+  },
+  "setupHaAddress": {
+    "en": "Enter address",
+    "de": "Adresse eingeben",
+    "es": "Escribir dirección",
+    "zh": "输入地址",
+    "pt": "Digitar endereço"
+  },
+  "setupHaToken": {
+    "en": "Use a token",
+    "de": "Token verwenden",
+    "es": "Usar un token",
+    "zh": "使用令牌",
+    "pt": "Usar um token"
+  },
+  "setupHaSignIn": {
+    "en": "Sign in instead",
+    "de": "Stattdessen anmelden",
+    "es": "Iniciar sesión",
+    "zh": "改为登录",
+    "pt": "Entrar com login"
+  },
+  "setupHaNewQr": {
+    "en": "New QR code",
+    "de": "Neuer QR-Code",
+    "es": "Nuevo código QR",
+    "zh": "新二维码",
+    "pt": "Novo QR code"
+  },
+  "setupHaScan": {
+    "en": "Scan with your phone camera and sign in.",
+    "de": "Mit der Handykamera scannen und anmelden.",
+    "es": "Escanéalo con la cámara del móvil e inicia sesión.",
+    "zh": "用手机相机扫描并登录。",
+    "pt": "Escaneie com a câmera do celular e entre."
+  },
+  "setupHaScanToken": {
+    "en": "Scan with your phone camera and paste an access token.",
+    "de": "Mit der Handykamera scannen und einen Zugriffstoken einfügen.",
+    "es": "Escanéalo con la cámara del móvil y pega un token de acceso.",
+    "zh": "用手机相机扫描并粘贴访问令牌。",
+    "pt": "Escaneie com a câmera do celular e cole um token de acesso."
+  },
+  "setupHaChoose": {
+    "en": "Choose a server",
+    "de": "Server wählen",
+    "es": "Elige un servidor",
+    "zh": "选择服务器",
+    "pt": "Escolha um servidor"
+  },
+  "setupHaPreparing": {
+    "en": "Preparing…",
+    "de": "Wird vorbereitet…",
+    "es": "Preparando…",
+    "zh": "正在准备…",
+    "pt": "Preparando…"
+  },
+  "setupHaShowTab": {
+    "en": "Show Smart Home tab",
+    "de": "Smart-Home-Tab zeigen",
+    "es": "Mostrar pestaña Smart Home",
+    "zh": "显示 Smart Home 标签",
+    "pt": "Mostrar aba Smart Home"
+  },
   "setupFavoritesTitle": {
     "en": "Choose your favorite apps",
     "de": "Wähle deine Lieblings-Apps",
