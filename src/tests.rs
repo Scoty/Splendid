@@ -3981,3 +3981,21 @@ fn files_root_writes_in_shared_folders_are_never_reached_through_links() {
     assert_eq!(std::fs::read_to_string(&beat).unwrap(), "short");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn still_timers_do_not_spin_the_loop_and_moving_ones_are_drawn() {
+    let mut state = ready();
+    let earlier = std::time::Instant::now() - std::time::Duration::from_secs(10);
+    (state.page_started, state.focus_started) = (earlier, earlier);
+    state.tick();
+    assert!(!state.animating(), "Home has settled");
+    // A scene's check mark stays for two seconds: a still picture, not an animation.
+    state.ha_scene_fired = Some(("scene.movie_night".into(), std::time::Instant::now()));
+    assert!(!state.animating());
+    // An edge bounce moves: every frame is drawn while it runs.
+    state.bounce(crate::state::BounceAxis::Page, 60.);
+    state.dirty = false;
+    state.tick();
+    assert!(state.animating());
+    assert!(state.dirty);
+}

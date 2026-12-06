@@ -633,6 +633,8 @@ pub struct State {
     pub ha_camera_menu: Option<String>,
     /// The scene just run from the tab and when, for a short confirmation.
     pub ha_scene_fired: Option<(String, Instant)>,
+    /// The open camera's picture is overdue (drawn as such): redrawn once when this changes.
+    camera_overdue: bool,
     /// Open title card, and one fading out after closing.
     pub movie: Option<MovieCard>,
     pub playback: Option<crate::player::Session>,
@@ -828,6 +830,7 @@ impl State {
             ha_detail: None,
             ha_camera_menu: None,
             ha_scene_fired: None,
+            camera_overdue: false,
             movie: None,
             playback: None,
             root: None,
@@ -1444,6 +1447,39 @@ impl State {
 
     pub fn tick(&mut self) {
         self.screensaver_tick();
+        // Still pictures that change at a set time (a scene's check mark goes, an overdue
+        // camera says so) are redrawn once then, not every frame: the idle loop wakes often
+        // enough to notice.
+        if self
+            .ha_scene_fired
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed().as_secs_f32() >= SCENE_FIRED)
+        {
+            self.ha_scene_fired = None;
+            self.dirty = true;
+        }
+        let overdue = self
+            .ha_camera
+            .as_ref()
+            .is_some_and(|id| !self.ha_snapshots.contains_key(id))
+            && self.ha_camera_opened.elapsed().as_secs_f32() >= CAMERA_WAIT;
+        if overdue != self.camera_overdue {
+            self.camera_overdue = overdue;
+            self.dirty = true;
+        }
+        // Moving pictures are drawn every frame while they run, then let go.
+        if let Some((_, _, start)) = self.bounce {
+            self.dirty = true;
+            if start.elapsed().as_secs_f32() >= BOUNCE_TIME {
+                self.bounce = None;
+            }
+        }
+        if let Some((_, _, start)) = self.accent_transition {
+            self.dirty = true;
+            if start.elapsed().as_secs_f32() >= 0.2 {
+                self.accent_transition = None;
+            }
+        }
         if self.ambient_animating() {
             self.dirty = true;
         }
@@ -1672,15 +1708,6 @@ impl State {
             .is_some_and(|(_, _, start)| start.elapsed().as_secs_f32() < 0.2)
             || self.previous_background.is_some()
             || self.panel_started.is_some()
-            || (self
-                .ha_camera
-                .as_ref()
-                .is_some_and(|id| !self.ha_snapshots.contains_key(id))
-                && self.ha_camera_opened.elapsed().as_secs_f32() < CAMERA_WAIT + 0.5)
-            || self
-                .ha_scene_fired
-                .as_ref()
-                .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < SCENE_FIRED)
             || self.previous_page_layer.is_some()
             || self.previous_panel_layer.is_some()
             || self.previous_sidebar_layer.is_some()

@@ -135,11 +135,10 @@ impl State {
         }
     }
     pub fn album_tick(&mut self) {
-        if self
-            .album_closing
-            .as_ref()
-            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() >= movie::CLOSE_TIME)
-        {
+        // With reduced motion the card closes at once instead of spinning the loop undrawn.
+        if self.album_closing.as_ref().is_some_and(|(_, t)| {
+            self.preferences.reduced_motion || t.elapsed().as_secs_f32() >= movie::CLOSE_TIME
+        }) {
             self.album_closing = None;
             self.dirty = true;
         }
