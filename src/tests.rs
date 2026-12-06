@@ -226,6 +226,7 @@ fn auto_input_visibility_requires_a_positive_connection_report() {
         port: "HDMI 1".into(),
         connected: None,
         signal: None,
+        cec: false,
     };
     assert!(!preferences.input_visible(&input));
     input.connected = Some(true);
@@ -239,6 +240,57 @@ fn auto_input_visibility_requires_a_positive_connection_report() {
         .insert(input.id.clone(), InputMode::On);
     input.connected = Some(false);
     assert!(preferences.input_visible(&input));
+}
+
+#[test]
+fn auto_keeps_a_sleeping_hdmi_cec_device_on_home() {
+    let preferences = Preferences::default();
+    // A Fire TV asleep: cable in, no picture.
+    let mut input = Input {
+        id: "com.webos.app.hdmi2".into(),
+        title: "HDMI 2".into(),
+        port: "HDMI 2".into(),
+        connected: Some(true),
+        signal: Some(false),
+        cec: false,
+    };
+    assert!(!preferences.input_visible(&input));
+    // It answers over HDMI-CEC, so switching to it wakes it.
+    input.cec = true;
+    assert!(preferences.input_visible(&input));
+    // Cable out: gone, whatever the last CEC list said.
+    input.connected = Some(false);
+    assert!(!preferences.input_visible(&input));
+    // Awake and sending a picture: shown with or without CEC.
+    input.cec = false;
+    input.connected = Some(true);
+    input.signal = Some(true);
+    assert!(preferences.input_visible(&input));
+    // A C4 with its Fire TV Stick asleep on HDMI 3 (eim replies, trimmed): CEC still lists
+    // it, powered off. HDMI 1 has a cable but no picture and no CEC device: hidden.
+    let raw = serde_json::json!([
+        {"id": "HDMI_1", "label": "HDMI 1", "port": 1, "connected": true,
+         "appId": "com.webos.app.hdmi1", "hdmiPlugIn": true, "hdmiSignalExist": false,
+         "subList": [], "subCount": 0},
+        {"id": "HDMI_2", "label": "HDMI 2", "port": 2, "connected": true,
+         "appId": "com.webos.app.hdmi2", "hdmiPlugIn": false, "hdmiSignalExist": false,
+         "subList": [], "subCount": 0},
+        {"id": "HDMI_3", "label": "Fire TV Stick", "port": 3, "connected": true,
+         "appId": "com.webos.app.hdmi3", "hdmiPlugIn": true, "hdmiSignalExist": false,
+         "subList": [{"id": "SIMPLINK", "portId": 3, "depth": 1, "osdName": "Fire TV Stick",
+                      "cecpDevType": 4, "cecPower": "Off"}], "subCount": 1}
+    ]);
+    let signals = crate::platform::parse_signals(&serde_json::json!({"returnValue": true,
+        "HDMI1": {"5v": "TRUE", "signal": "FALSE"}, "HDMI2": {"5v": "FALSE", "signal": "FALSE"},
+        "HDMI3": {"5v": "TRUE", "signal": "FALSE"}, "HDMI4": {"5v": "FALSE", "signal": "FALSE"}}));
+    let mut inputs = crate::platform::normalize_inputs(&raw).unwrap();
+    crate::model::apply_signals(&mut inputs, &signals);
+    let shown: Vec<&str> = inputs
+        .iter()
+        .filter(|i| preferences.input_visible(i))
+        .map(|i| i.title.as_str())
+        .collect();
+    assert_eq!(shown, ["Fire TV Stick"]);
 }
 
 #[test]
@@ -1367,6 +1419,7 @@ fn custom_input_names_keep_the_label_port_and_status_as_detail() {
         port: "HDMI 2".into(),
         connected: Some(true),
         signal: None,
+        cec: true,
     };
     let language = preferences.language;
     let status = |preferences: &Preferences| {
