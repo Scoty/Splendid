@@ -281,10 +281,13 @@ fn run(
 ) {
     let address = socket_address(&server);
     let mut delay = 1u64;
+    // Refusals of this token in a row. Each try is a failed login on the server (a notice, and a
+    // step towards an IP ban), so a refused token waits minutes, not seconds; a new token comes
+    // with a new socket thread.
+    let mut refused = 0u32;
     while !stop.load(Ordering::Relaxed) {
         let connection = tungstenite::connect(address.as_str());
         if let Ok((mut socket, _response)) = connection {
-            delay = 1;
             timeout_socket(&mut socket);
             let mut authenticated = false;
             let mut entities = HashMap::new();
@@ -348,6 +351,8 @@ fn run(
                     }
                     "auth_ok" => {
                         authenticated = true;
+                        delay = 1;
+                        refused = 0;
                         online.store(true, Ordering::Relaxed);
                         let _ = updates.send(Update::Connected);
                         for (id, kind) in [
@@ -363,9 +368,12 @@ fn run(
                         }
                     }
                     "auth_invalid" => {
-                        let _ = updates.send(Update::Error(
-                            "Home Assistant authentication expired".into(),
-                        ));
+                        refused += 1;
+                        if refused == 1 {
+                            let _ = updates.send(Update::Error(
+                                "Home Assistant authentication expired".into(),
+                            ));
+                        }
                         break;
                     }
                     "event" if value.get("id").and_then(Value::as_u64) == Some(1) => {
@@ -400,7 +408,12 @@ fn run(
         online.store(false, Ordering::Relaxed);
         if !stop.load(Ordering::Relaxed) {
             let _ = updates.send(Update::Offline);
-            for _ in 0..delay * 10 {
+            let wait = if refused > 0 {
+                refused_wait(refused)
+            } else {
+                delay
+            };
+            for _ in 0..wait * 10 {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
@@ -411,9 +424,20 @@ fn run(
         }
     }
 }
+/// Seconds before trying a refused token again: 1, 2, 4 … minutes, at most 30.
+fn refused_wait(refused: u32) -> u64 {
+    (60u64 << refused.saturating_sub(1).min(5)).min(1800)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_refused_token_waits_minutes() {
+        assert_eq!(refused_wait(1), 60);
+        assert_eq!(refused_wait(2), 120);
+        assert_eq!(refused_wait(6), 1800);
+        assert_eq!(refused_wait(40), 1800);
+    }
     #[test]
     fn websocket_endpoint_and_delta() {
         assert_eq!(

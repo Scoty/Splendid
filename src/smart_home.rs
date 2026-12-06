@@ -316,6 +316,7 @@ impl Service {
             let mut refresh_at = Instant::now();
             let mut refresh_retry = Duration::from_secs(2);
             let mut snapshot_count = 0u64;
+            let mut refused_told = false;
             let mut websocket = crate::smart_home_ws::LiveService::new();
             if let Some(secret) = &secrets
                 && !url.is_empty()
@@ -499,6 +500,7 @@ impl Service {
                             if Instant::now() >= next {
                                 match fetch_states(&url, &secret.access_token) {
                                     Ok(entities) => {
+                                        refused_told = false;
                                         known_cameras = entities
                                             .iter()
                                             .filter(|e| e.domain == "camera")
@@ -519,7 +521,19 @@ impl Service {
                                         let _ = updates.send(Update::States(entities));
                                         next = Instant::now() + Duration::from_secs(7);
                                     }
-                                    Err(()) => {
+                                    Err(FetchError::Refused) => {
+                                        // Every refused call is a failed login on the server:
+                                        // ask again in minutes, and say so once.
+                                        let _ = updates.send(Update::Offline);
+                                        if !refused_told {
+                                            refused_told = true;
+                                            let _ = updates.send(Update::Error(
+                                                "Home Assistant refused the saved sign-in. Sign in again.".into(),
+                                            ));
+                                        }
+                                        next = Instant::now() + Duration::from_secs(300);
+                                    }
+                                    Err(FetchError::Unreachable) => {
                                         let _ = updates.send(Update::Offline);
                                         next = Instant::now() + retry;
                                         retry = (retry * 2).min(Duration::from_secs(10));
@@ -606,14 +620,25 @@ pub fn normalize_url(value: &str) -> Option<String> {
         None
     }
 }
-fn fetch_states(server: &str, token: &str) -> Result<Vec<Entity>, ()> {
+#[derive(Debug, PartialEq)]
+enum FetchError {
+    /// No answer, or one that could not be read.
+    Unreachable,
+    /// Home Assistant refused the token (401/403).
+    Refused,
+}
+
+fn fetch_states(server: &str, token: &str) -> Result<Vec<Entity>, FetchError> {
     let response = ureq::get(&format!("{server}/api/states"))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
-        .map_err(|_| ())?;
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(401 | 403) => FetchError::Refused,
+            _ => FetchError::Unreachable,
+        })?;
     let mut body = response.into_body();
-    let source = body.read_to_string().map_err(|_| ())?;
-    parse_states(&source).map_err(|_| ())
+    let source = body.read_to_string().map_err(|_| FetchError::Unreachable)?;
+    parse_states(&source).map_err(|_| FetchError::Unreachable)
 }
 pub fn parse_states(source: &str) -> Result<Vec<Entity>, serde_json::Error> {
     let items: Vec<Value> = serde_json::from_str(source)?;
