@@ -2580,9 +2580,12 @@ fn run() -> Result<(), String> {
                 let _ = storage::save(&preferences_path, &state.preferences);
             }
         }
-        let now = options
-            .time
-            .unwrap_or_else(|| OffsetDateTime::now_utc().to_offset(local_offset));
+        // The offset is looked up for this moment, not once at start: as Home the launcher runs
+        // for weeks, across summer-time changes.
+        let now = options.time.unwrap_or_else(|| {
+            let utc = OffsetDateTime::now_utc();
+            utc.to_offset(time::UtcOffset::local_offset_at(utc).unwrap_or(local_offset))
+        });
         // Redraw once per minute, or once per second while seconds are shown.
         let clock_slot = if state.preferences.show_seconds {
             now.unix_timestamp()
