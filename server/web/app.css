@@ -1,5 +1,5 @@
-/* Splendid server: the launcher's calm look on a web page. Dark glass, one accent (Aurora),
-   motion only on opacity and transform, nothing that loops. */
+/* Splendid server: the launcher's calm look on a web page. Dark glass, one accent (Citrus, the
+   launcher's default), motion only on opacity and transform, nothing that loops. */
 :root {
   --bg: #07080c;
   --panel: rgba(255, 255, 255, 0.055);
@@ -8,8 +8,8 @@
   --text: #f2f2f5;
   --muted: rgba(242, 242, 245, 0.58);
   --faint: rgba(242, 242, 245, 0.36);
-  --a1: #a978ff;
-  --a2: #3fa2ff;
+  --a1: #ffe94a;
+  --a2: #3fd3ff;
   --accent: linear-gradient(120deg, var(--a1), var(--a2));
   --ok: #5ccb79;
   --warn: #f5b04a;
@@ -32,8 +32,8 @@ body {
   margin: 0;
   min-height: 100vh;
   background:
-    radial-gradient(1200px 700px at 85% -10%, rgba(63, 162, 255, 0.16), transparent 60%),
-    radial-gradient(900px 600px at -10% 110%, rgba(169, 120, 255, 0.14), transparent 60%), var(--bg);
+    radial-gradient(1200px 700px at 85% -10%, rgba(63, 211, 255, 0.12), transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, rgba(159, 222, 164, 0.1), transparent 60%), var(--bg);
 }
 a {
   color: inherit;
@@ -69,7 +69,7 @@ a {
   height: 22px;
   border-radius: 7px;
   background: var(--accent);
-  box-shadow: 0 0 24px rgba(169, 120, 255, 0.45);
+  box-shadow: 0 0 24px rgba(159, 222, 164, 0.45);
 }
 .live {
   font-size: 12px;
@@ -270,7 +270,7 @@ button:disabled {
 button.primary {
   background: var(--accent);
   border: 0;
-  color: #0b0b12;
+  color: #121519;
   font-weight: 620;
 }
 button.danger {
