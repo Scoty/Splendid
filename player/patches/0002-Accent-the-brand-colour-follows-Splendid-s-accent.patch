@@ -1,4 +1,4 @@
-From 87ba98869c5f285cd513e6463c1be3df476e1c9a Mon Sep 17 00:00:00 2001
+From 9714a61adff87db7676931597e820ef6044098f9 Mon Sep 17 00:00:00 2001
 From: IfSugar <IfSugar@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 00:28:37 +0200
 Subject: [PATCH 2/3] Accent: the brand colour follows Splendid's accent
@@ -8,11 +8,13 @@ the launcher's accent where colours reach the GPU (the vec4 colour uniforms
 in gfx and text), alpha kept, so no theme constant had to change. Shades are
 derived with Litefin's rules; a gradient accent's second colour takes the
 hover shade's place, so progress runs from one accent colour to the other.
+SPLENDID_DEFAULT is the launcher's default accent (Citrus), for when the
+player is opened on its own.
 ---
- rust-modules/gfx/src/gfx.rs         |  31 ++++-
- rust-modules/gfx/src/gfx/palette.rs | 202 ++++++++++++++++++++++++++++
+ rust-modules/gfx/src/gfx.rs         |  31 +++-
+ rust-modules/gfx/src/gfx/palette.rs | 217 ++++++++++++++++++++++++++++
  rust-modules/gfx/src/text.rs        |  29 +++-
- 3 files changed, 258 insertions(+), 4 deletions(-)
+ 3 files changed, 273 insertions(+), 4 deletions(-)
  create mode 100644 rust-modules/gfx/src/gfx/palette.rs
 
 diff --git a/rust-modules/gfx/src/gfx.rs b/rust-modules/gfx/src/gfx.rs
@@ -76,10 +78,10 @@ index 36dc17e..60538a7 100644
  const GL_UNPACK_ALIGNMENT: c_uint = 0x0CF5;
 diff --git a/rust-modules/gfx/src/gfx/palette.rs b/rust-modules/gfx/src/gfx/palette.rs
 new file mode 100644
-index 0000000..cfcef71
+index 0000000..a8f3b83
 --- /dev/null
 +++ b/rust-modules/gfx/src/gfx/palette.rs
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,217 @@
 +//! Splendid: the brand colour follows the accent chosen in the Splendid launcher.
 +//!
 +//! `ui::theme` keeps its brand family as five compile-time violet primitives, and every brand role
@@ -97,6 +99,12 @@ index 0000000..cfcef71
 +
 +/// `VIOLET_200`, `VIOLET_400`, `VIOLET_500`, `VIOLET_600`, `VIOLET_950` in `ui::theme`.
 +pub const PRIMITIVES: [u32; 5] = [0xd4d5f7, 0x9597e7, 0x6b6ede, 0x4145d5, 0x111222];
++
++/// Splendid's default accent, Citrus (the launcher's `Accent::default`), as [`set`] takes it: what
++/// the player shows when it is opened on its own, without the launcher's accent.
++pub const SPLENDID_DEFAULT: (u32, Option<u32>, Option<u32>) =
++    (0xffe94a, Some(0x3fd3ff), Some(0x121519));
++
 +const INK: usize = 0;
 +const HOVER: usize = 1;
 +const ACCENT: usize = 2;
@@ -280,6 +288,15 @@ index 0000000..cfcef71
 +        // A light accent gets dark ink.
 +        let d = derive(0xffe94a, None, None);
 +        assert!(luminance(rgb(d[INK])) < 0.05);
++    }
++
++    #[test]
++    fn splendid_default_is_citrus() {
++        let (accent, second, ink) = SPLENDID_DEFAULT;
++        let d = derive(accent, second, ink);
++        assert_eq!(d[ACCENT], 0xffe94a);
++        assert_eq!(d[HOVER], 0x3fd3ff, "gradient end");
++        assert_eq!(d[INK], 0x121519, "launcher ink");
 +    }
 +}
 diff --git a/rust-modules/gfx/src/text.rs b/rust-modules/gfx/src/text.rs

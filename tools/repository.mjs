@@ -88,7 +88,7 @@ const feed = {
 // Splendid Player, from its own release (GPL, with its source), for TVs without root.
 const pin = await readPlayerPin(root);
 if (pin) {
-  const nativeIcon = `https://raw.githubusercontent.com/${repository}/main/assets/app-icon-large.png`;
+  const nativeIcon = `https://raw.githubusercontent.com/${repository}/main/player/branding/largeIcon.png`;
   const nativeDescription =
     'Native Jellyfin player for Splendid: Dolby Vision, HDR10 and Atmos (GPL-3.0, based on JellyRust).';
   feed.packages.splice(1, 0, {
