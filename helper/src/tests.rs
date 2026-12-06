@@ -1724,3 +1724,22 @@ fn inbox_files_from_other_users_are_ignored() {
     s.tick(&[]);
     assert!(safety::safe_mode(&f).is_some());
 }
+
+#[test]
+fn a_server_that_takes_the_connection_and_says_nothing_does_not_hold_the_agent() {
+    use tungstenite::client::IntoClientRequest;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let _held = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        drop(stream);
+    });
+    let request = format!("ws://{address}/api/agent")
+        .into_client_request()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let result = crate::agent::connect_bounded(request, Duration::from_millis(300));
+    assert!(result.is_err());
+    assert!(started.elapsed() < Duration::from_secs(3));
+}

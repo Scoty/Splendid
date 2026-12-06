@@ -535,6 +535,44 @@ fn set_timeout(socket: &mut Socket) {
     }
 }
 
+/// Connects with a time limit on every step: a server that takes the connection and then says
+/// nothing would otherwise hold the agent forever (tungstenite's `connect` sets none). Writes keep
+/// the limit afterwards; reads get the short poll of [`set_timeout`].
+pub(crate) fn connect_bounded(
+    request: tungstenite::handshake::client::Request,
+    limit: Duration,
+) -> Result<Socket> {
+    use std::net::ToSocketAddrs;
+    let uri = request.uri();
+    let host = uri
+        .host()
+        .ok_or("No server address")?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("wss") {
+            443
+        } else {
+            80
+        });
+    let stream = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .find_map(|address| TcpStream::connect_timeout(&address, limit).ok())
+        .ok_or("Server did not answer")?;
+    stream
+        .set_read_timeout(Some(limit))
+        .and_then(|()| stream.set_write_timeout(Some(limit)))
+        .map_err(|e| e.to_string())?;
+    match tungstenite::client_tls_with_config(request, stream, None, None) {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::HandshakeError::Failure(e)) => Err(e.to_string()),
+        Err(tungstenite::HandshakeError::Interrupted(_)) => Err("Server did not answer".into()),
+    }
+}
+
 fn send(socket: &mut Socket, message: &AgentMessage) -> bool {
     serde_json::to_string(message).is_ok_and(|text| socket.send(Message::Text(text.into())).is_ok())
 }
@@ -592,7 +630,8 @@ fn session(
             .parse()
             .map_err(|_| "Invalid device token")?,
     );
-    let (mut socket, _) = tungstenite::connect(request).map_err(|e| format!("connect: {e}"))?;
+    let mut socket =
+        connect_bounded(request, Duration::from_secs(15)).map_err(|e| format!("connect: {e}"))?;
     set_timeout(&mut socket);
     let nonce = random_hex(16);
     if !send(
