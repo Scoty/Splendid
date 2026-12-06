@@ -138,7 +138,9 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: webos-${{ hashFiles('tools/build-webos.sh', 'tools/setup-webos-sdk.mjs', 'tools/webos-runtime.mjs') }}
+          # Cross-built C code in the dependencies depends on the toolchain and SDL-webOS: keyed on
+          # their pins and the build flags, not on the scripts that download them.
+          key: webos-${{ hashFiles('tools/build-webos.sh', 'tools/webos-sdk.json', 'tools/webos-runtime.mjs') }}
       - name: Key the generated assets by their inputs
         id: asset-key
         # Only what `pnpm assets` reads: its tools, their sources and lock files, and the app version
