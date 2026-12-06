@@ -37,6 +37,16 @@ use std::{
 /// average near 30). The launcher sets it itself as Home (`src/lifecycle.rs`); keep them equal.
 pub const LAUNCHER_NICE: i32 = -10;
 
+/// The program this process runs, read through `/proc/self/exe`: a link the kernel keeps to it
+/// even once its file was replaced. `system::read` never follows a link, so it can't read it.
+fn running_program(system: &impl System, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(system.path(Path::new("/proc/self/exe"))).ok()?;
+    let mut bytes = vec![];
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= limit).then_some(bytes)
+}
+
 /// The recovery helper the boot hook starts the supervisor from (see `safety::install_tools`).
 fn installed_helper() -> String {
     format!("{}/{HELPER}", safety::BIN)
@@ -410,13 +420,14 @@ impl<'a, S: System> Supervisor<'a, S> {
         if installed == ours {
             return false;
         }
-        // The same program copied again (`enable` run twice) needs no hand-over.
+        // The same program copied again (`enable` run twice, or the build it came with
+        // confirmed) needs no hand-over.
         const LIMIT: usize = 32 * 1024 * 1024;
         let same = match (
-            system::read(system, "/proc/self/exe", LIMIT),
+            running_program(system, LIMIT),
             system::read(system, installed_helper(), LIMIT),
         ) {
-            (Ok(running), Ok(new)) => running == new,
+            (Some(running), Ok(new)) => running == new,
             _ => false,
         };
         if same {

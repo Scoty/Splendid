@@ -1076,13 +1076,14 @@ fn only_an_app_covering_home_counts() {
 fn the_supervisor_hands_over_to_the_helper_a_confirmed_update_installs() {
     let f = Fixture::new();
     enabled(&f);
-    // This supervisor runs the installed helper. A hard link keeps the file's identity once a new
-    // helper is renamed over it, as `/proc/self/exe` does on the TV.
+    // This supervisor runs the installed helper. As on the TV, `/proc/self/exe` is a link to a
+    // file that keeps its identity (a hard link here) once a new helper is renamed over it.
     fs::hard_link(
         f.p("/var/lib/splendid/bin/splendid-helper"),
-        f.p("/proc/self/exe"),
+        f.p("/proc/self/running-helper"),
     )
     .unwrap();
+    std::os::unix::fs::symlink(f.p("/proc/self/running-helper"), f.p("/proc/self/exe")).unwrap();
     let mut s = supervisor(&f);
     // The same helper copied again (`enable` run twice): nothing to hand over.
     safety::install_tools(&f, DIR).unwrap();
@@ -1090,6 +1091,8 @@ fn the_supervisor_hands_over_to_the_helper_a_confirmed_update_installs() {
         assert_eq!(s.tick(&[]), Next::Continue);
         f.advance(1_000);
     }
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(!log.contains("a new helper was installed"));
     // An update with a new helper, whose launcher runs healthy until it is confirmed.
     f.install("0.2.0", b"launcher-0.2.0");
     f.put(&format!("{DIR}/splendid-helper"), b"helper 0.2.0");
