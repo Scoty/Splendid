@@ -20,6 +20,7 @@ pub mod keys;
 pub mod metrics;
 pub mod packages;
 pub mod played;
+pub mod privacy;
 pub mod remote_keys;
 pub mod safety;
 pub mod settings;

@@ -3198,3 +3198,214 @@ mod remote_keys {
         );
     }
 }
+
+// ---------------------------------------------------------------- privacy
+
+mod privacy {
+    use super::*;
+    use crate::privacy::{Keeper, STATUS};
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+
+    fn keep_off(f: &Fixture, kinds: Value) {
+        f.put_json(PREFS, json!({ "privacy": kinds }));
+    }
+
+    fn payloads(f: &Fixture, method: &str) -> Vec<Value> {
+        luna_calls(f, method)
+            .iter()
+            .map(|c| {
+                let (_, payload) = c.split_once(&format!("/{method} ")).unwrap();
+                serde_json::from_str(payload).unwrap()
+            })
+            .collect()
+    }
+
+    fn settings(value: Value) -> crate::Result<Value> {
+        Ok(json!({"returnValue": true, "settings": value}))
+    }
+
+    fn mapping(f: &Fixture) {
+        f.put_json(
+            "/var/palm/license/eulaInfoNetwork.json",
+            json!({"eulaMappingList": {"eulaInfo": [
+                {"settingKey": "generalTermsAllowed", "mandatory": ["terms"]},
+                {"settingKey": "acrAllowed", "mandatory": ["acr"]},
+                {"settingKey": "customAdAllowed", "mandatory": ["ads", "terms"]},
+                {"settingKey": "voiceAllowed", "mandatory": ["voice"]},
+            ]}}),
+        );
+    }
+
+    fn documents() -> Value {
+        json!({"eulaList": [
+            {"id": "terms", "accepted": true},
+            {"id": "acr", "accepted": true},
+            {"id": "ads", "accepted": true},
+            {"id": "voice", "accepted": true},
+        ]})
+    }
+
+    #[test]
+    fn nothing_kept_off_costs_nothing() {
+        let f = Fixture::new();
+        let mut keeper = Keeper::default();
+        keeper.woke(f.uptime_ms());
+        keep_off(&f, json!({"viewing": "lg", "logs": "lg"}));
+        for _ in 0..20 {
+            keeper.step(&f, f.uptime_ms());
+            f.advance(5_000);
+        }
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn each_kind_kept_off_goes_off_and_nothing_else_does() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        mapping(&f);
+        keep_off(
+            &f,
+            json!({"viewing": "off", "ads": "off", "logs": "off", "reports": "lg"}),
+        );
+        // general (lmt), option (Live Plus, logs), the flags, the documents, the flags again.
+        f.reply("getSystemSettings", settings(json!({"lmt": "off"})));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"livePlus": "on", "dbgLogUpload": true, "faultLogUpload": false})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(
+                json!({"eulaStatus": {"generalTermsAllowed": true, "acrAllowed": true,
+                "customAdAllowed": true, "voiceAllowed": true, "remoteDiagAllowed": true}}),
+            ),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaInfoNetwork": documents()})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(
+                json!({"eulaStatus": {"generalTermsAllowed": true, "acrAllowed": false,
+                "customAdAllowed": false, "voiceAllowed": true, "remoteDiagAllowed": true}}),
+            ),
+        );
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets.len(), 3, "{sets:?}");
+        assert_eq!(
+            sets[0],
+            json!({"category": "general", "settings": {"lmt": "on"}})
+        );
+        // faultLogUpload already off: only what is on is written.
+        assert_eq!(
+            sets[1],
+            json!({"category": "option", "settings": {"livePlus": "off", "dbgLogUpload": false}})
+        );
+        let consent = &sets[2]["settings"];
+        assert!(sets[2].get("category").is_none());
+        assert_eq!(consent["eulaStatus"]["acrAllowed"], false);
+        assert_eq!(consent["eulaStatus"]["customAdAllowed"], false);
+        // Voice and the usage reports (left to LG) stay on; the terms stay accepted.
+        assert_eq!(consent["eulaStatus"]["voiceAllowed"], true);
+        assert_eq!(consent["eulaStatus"]["remoteDiagAllowed"], true);
+        let accepted: Vec<&str> = consent["eulaInfoNetwork"]["eulaList"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["accepted"] == true)
+            .map(|d| d["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(accepted, ["terms", "voice"]);
+        let status = crate::privacy::read_status(&f).unwrap();
+        assert_eq!(status.held, ["viewing", "ads", "logs"]);
+        // The ad consent shares the terms' document: said so.
+        assert!(status.notes["ads"].contains("LG may turn it back on"));
+        assert!(!status.notes.contains_key("viewing"));
+        assert!(
+            String::from_utf8(f.read(safety::LOG))
+                .unwrap()
+                .contains("privacy: consents off acrAllowed, customAdAllowed")
+        );
+
+        // Not due again for a while: nothing is read.
+        let before = f.calls().len();
+        for _ in 0..10 {
+            f.advance(5_000);
+            keeper.step(&f, f.uptime_ms());
+        }
+        assert_eq!(f.calls().len(), before);
+        // A minute after a wake it is read again; all off, nothing is written.
+        keeper.woke(f.uptime_ms());
+        f.advance(60_000);
+        f.reply("getSystemSettings", settings(json!({"lmt": "on"})));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"livePlus": "off", "dbgLogUpload": false, "faultLogUpload": false})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"acrAllowed": false, "customAdAllowed": false}})),
+        );
+        keeper.step(&f, f.uptime_ms());
+        assert!(f.calls().len() > before);
+        assert_eq!(payloads(&f, "setSystemSettings").len(), 3);
+
+        // Back to LG's setting: no longer held, and nothing switched on.
+        keep_off(&f, json!({}));
+        keeper.step(&f, f.uptime_ms());
+        assert!(!system::exists(&f, STATUS));
+        assert_eq!(payloads(&f, "setSystemSettings").len(), 3);
+    }
+
+    #[test]
+    fn without_lgs_map_no_consent_is_written() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        keep_off(&f, json!({"reports": "off"}));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"additionalDataAllowed": true}})),
+        );
+        Keeper::default().step(&f, f.uptime_ms());
+        assert!(payloads(&f, "setSystemSettings").is_empty());
+        assert!(
+            crate::privacy::page_note(&f)
+                .unwrap()
+                .starts_with("Usage reports: This TV doesn't map")
+        );
+    }
+
+    #[test]
+    fn a_refused_or_unkept_change_is_reported() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        mapping(&f);
+        keep_off(&f, json!({"viewing": "off"}));
+        f.reply("getSystemSettings", settings(json!({})));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"acrAllowed": true}})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaInfoNetwork": documents()})),
+        );
+        // Accepted, but still on when read back.
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"acrAllowed": true}})),
+        );
+        Keeper::default().step(&f, f.uptime_ms());
+        let status = crate::privacy::read_status(&f).unwrap();
+        assert!(status.notes["viewing"].contains("kept it on"));
+    }
+}

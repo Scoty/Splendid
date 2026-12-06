@@ -81,6 +81,9 @@ pub fn get(system: &impl System) -> Result<Value> {
     if let Some(note) = crate::remote_keys::page_note(system) {
         notes.insert("remote-buttons".into(), Value::from(note));
     }
+    if let Some(note) = crate::privacy::page_note(system) {
+        notes.insert("privacy".into(), Value::from(note));
+    }
     Ok(json!({
         "schema": settings::schema(),
         "values": values,
