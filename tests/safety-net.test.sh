@@ -127,14 +127,29 @@ printf '/var/lib/splendid/bin/splendid-helper\0supervise\0' >"$T/proc/777/cmdlin
 ln -s "/$APP/splendid" "$T/proc/31337/exe"
 ln -s "/usr/bin/com.webos.app.home" "$T/proc/31338/exe"
 echo "1 0 0:1 /var/lib/splendid/stage /usr/palm/applications/com.webos.app.home rw - ext4 /dev/x rw" >"$T/proc/self/mountinfo"
+# The ad blocker's table is what /etc/hosts shows (a hard link stands in for the bind mount).
+mkdir -p "$T/etc"
+echo "0.0.0.0 ad.example" >"$T/var/lib/splendid/hosts"
+ln "$T/var/lib/splendid/hosts" "$T/etc/hosts"
 sh "$HERE/tv/splendidctl" emergency >/dev/null
 check "safe mode written" 'grep -q emergency "$T/var/lib/splendid/safe-mode"'
 check "supervisor stopped" 'grep -qx "kill 777" "$T/kill.log"'
 check "only the helper's own pid is signalled" '! grep -q "kill 1$" "$T/kill.log"'
 check "only the launcher is killed" 'grep -qx "kill -9 31337" "$T/kill.log" && ! grep -q 31338 "$T/kill.log"'
 check "takeover unmounted" 'grep -q "umount .*/usr/palm/applications/com.webos.app.home" "$T/umount.log"'
+check "ad blocker unmounted" 'grep -q "umount .*/etc/hosts" "$T/umount.log"'
 check "SAM re-read: block then release" 'grep -n blockSystemApp "$T/luna.log" | head -1 | grep -q "^1:.*/blockSystemApp" && grep -q releaseBlockSystemApp "$T/luna.log"'
 check "LG Home launched" 'tail -1 "$T/luna.log" | grep -q "launch {\"id\":\"com.webos.app.home\"}"'
+teardown
+
+# 7b. emergency leaves a hosts file that isn't Splendid's alone.
+setup
+rm "$T/var/lib/splendid/bin/splendid-helper"
+mkdir -p "$T/etc"
+echo "127.0.0.1 localhost" >"$T/etc/hosts"
+echo "0.0.0.0 ad.example" >"$T/var/lib/splendid/hosts"
+sh "$HERE/tv/splendidctl" emergency >/dev/null
+check "another hosts file is not unmounted" '! grep -q "/etc/hosts" "$T/umount.log" 2>/dev/null'
 teardown
 
 # 8. splendidctl delegates to the recovery helper when present.

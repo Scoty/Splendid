@@ -134,6 +134,8 @@ pub struct Supervisor<'a, S: System> {
     remote_keys: crate::remote_keys::Keeper,
     /// What LG collects, kept off where the person asked.
     privacy: crate::privacy::Keeper,
+    /// LG's ad servers blocked through the hosts file, where the person asked.
+    adblock: crate::adblock::Keeper,
     /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
     /// it was started from there, as the boot hook and `enable` do.
     helper: Option<(u64, u64)>,
@@ -200,6 +202,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                 keeper.woke(now);
                 keeper
             },
+            adblock: crate::adblock::Keeper::default(),
             helper: system::file_id(system, installed_helper())
                 .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
             replace_failed: false,
@@ -338,6 +341,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             let mounted = self.home().mounted();
             self.remote_keys.step(system, now, mounted);
             self.privacy.step(system, now);
+            self.adblock.step(system, now);
             if self.replaced() {
                 self.stop_children();
                 return Next::Replace;
@@ -944,6 +948,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         self.warmup.give_back(system);
         self.remote_keys.give_back(system);
         self.privacy.give_back(system);
+        self.adblock.give_back(system);
         crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),

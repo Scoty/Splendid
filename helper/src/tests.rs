@@ -39,6 +39,8 @@ struct Fixture {
     shows: RefCell<Vec<String>>,
     /// A launcher that answers settings requests (`settings::REQUEST`) at the next nap.
     answers: Cell<bool>,
+    /// `mount --bind` fails, as on a TV whose kernel refuses it.
+    refuses_bind: Cell<bool>,
 }
 
 impl Fixture {
@@ -64,6 +66,7 @@ impl Fixture {
             policy: RefCell::new(vec![]),
             shows: RefCell::new(vec![]),
             answers: Cell::new(false),
+            refuses_bind: Cell::new(false),
         };
         for dir in [
             "/var/lib/webosbrew/init.d",
@@ -260,6 +263,14 @@ impl System for Fixture {
             .borrow_mut()
             .push(format!("{program} {}", args.join(" ")));
         match program {
+            "/bin/mount" if args[0].starts_with("--make-") => return Ok(ok(json!({}))),
+            "/bin/mount" if self.refuses_bind.get() => {
+                return Ok(Output {
+                    stdout: vec![],
+                    stderr: b"mount: permission denied\n".to_vec(),
+                    success: false,
+                });
+            }
             "/bin/mount" => {
                 self.mount(&args[1], &args[2]);
                 return Ok(ok(json!({})));
@@ -3407,5 +3418,231 @@ mod privacy {
         Keeper::default().step(&f, f.uptime_ms());
         let status = crate::privacy::read_status(&f).unwrap();
         assert!(status.notes["viewing"].contains("kept it on"));
+    }
+}
+
+// ---------------------------------------------------------------- ad blocker
+
+mod adblock {
+    use super::*;
+    use crate::adblock::{HOSTS, Keeper, STATUS, TABLE, names, table};
+    use std::os::unix::fs::PermissionsExt;
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+    const LG_HOSTS: &str = "127.0.0.1\tlocalhost.localdomain\tlocalhost\n::1\tlocalhost ip6-localhost\n192.0.2.5\tbox.example\n";
+    const JAIL: &str = "/var/palm/jail/netflix/etc/hosts";
+
+    fn blocker(f: &Fixture, on: bool) {
+        f.put_json(PREFS, json!({"privacy": {"blocker": on}}));
+    }
+
+    #[test]
+    fn names_cover_regions_and_never_the_clock() {
+        let all = names(Some("se"), false);
+        for name in [
+            "ad.lgappstv.com",
+            "eulacheck.alphonso.tv",
+            "gb.info.lgsmartad.com",
+            "eu7.info.lgsmartad.com",
+            "se.ads.lgtvcommon.com",
+            "aic.api.adts.lgtvcommon.com",
+        ] {
+            assert!(all.iter().any(|n| n == name), "{name}");
+        }
+        assert!(
+            all.iter()
+                .all(|n| !n.ends_with("nextlgsdp.com") && !n.ends_with("tv.wiselg.com"))
+        );
+        assert!(!all.iter().any(|n| n == "su.lge.com"));
+        assert!(names(None, true).iter().any(|n| n == "su.lge.com"));
+        let unique: std::collections::BTreeSet<_> = all.iter().collect();
+        assert_eq!(unique.len(), all.len());
+    }
+
+    #[test]
+    fn the_table_keeps_the_tvs_lines_and_is_rebuilt_cleanly() {
+        let list = vec!["ad.example".to_owned()];
+        let once = table(LG_HOSTS, &list);
+        assert!(once.starts_with(LG_HOSTS));
+        assert!(once.contains("0.0.0.0\tad.example\n::\tad.example\n"));
+        // Built again from itself: the same, not a second block.
+        assert_eq!(table(&once, &list), once);
+        assert_eq!(once.matches("# splendid-adblock begin").count(), 1);
+        // No localhost at all: one is added.
+        assert!(table("192.0.2.5 box\n", &list).starts_with("127.0.0.1\tlocalhost\n"));
+    }
+
+    #[test]
+    fn safe_mode_takes_the_table_off() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        assert!(crate::adblock::mounted(&f));
+        crate::safety::enter_safe_mode(&f, "test").unwrap();
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(!crate::adblock::mounted(&f));
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        assert!(!system::exists(&f, TABLE));
+    }
+
+    #[test]
+    fn a_refused_mount_is_reported_left_alone_and_tried_again_later() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        f.put(JAIL, b"127.0.0.1 localhost\n");
+        f.refuses_bind.set(true);
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        let status = crate::adblock::read_status(&f).unwrap();
+        assert!(!status.on);
+        assert!(status.error.unwrap().contains("permission denied"));
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        // The app's copy isn't given the TV's file instead of the table.
+        assert_eq!(
+            fs::read_to_string(f.p(JAIL)).unwrap(),
+            "127.0.0.1 localhost\n"
+        );
+        assert!(
+            crate::adblock::page_note(&f)
+                .unwrap()
+                .contains("couldn't block")
+        );
+        // Not tried every few seconds; tried again after a rest.
+        let tries = |f: &Fixture| f.calls().iter().filter(|c| c.contains("--bind")).count();
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert_eq!(tries(&f), 1);
+        f.refuses_bind.set(false);
+        f.advance(10 * 60_000);
+        keeper.step(&f, f.uptime_ms());
+        assert_eq!(tries(&f), 2);
+        assert!(crate::adblock::mounted(&f));
+        assert!(crate::adblock::read_status(&f).unwrap().on);
+    }
+
+    #[test]
+    fn on_mounts_a_private_table_and_off_gives_everything_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        f.put(JAIL, LG_HOSTS.as_bytes());
+        fs::set_permissions(f.p(JAIL), fs::Permissions::from_mode(0o640)).unwrap();
+        // The mount under /etc/hosts is shared: it is made a slave before the bind.
+        f.put(
+            "/proc/self/mountinfo",
+            b"20 1 0:1 / / rw shared:1 - ext4 /dev/root rw\n30 20 0:5 /hosts /etc/hosts rw shared:7 - tmpfs tmpfs rw\n",
+        );
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        let mounts: Vec<String> = f
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("/bin/mount"))
+            .collect();
+        assert_eq!(
+            mounts,
+            [
+                format!("/bin/mount --make-slave {HOSTS}"),
+                format!("/bin/mount --bind {TABLE} {HOSTS}"),
+                format!("/bin/mount --make-slave {HOSTS}"),
+            ]
+        );
+        let seen = fs::read_to_string(f.p(HOSTS)).unwrap();
+        assert!(seen.starts_with(LG_HOSTS), "the TV's own lines stay first");
+        assert!(seen.contains("0.0.0.0\tad.lgappstv.com\n::\tad.lgappstv.com\n"));
+        assert!(crate::adblock::mounted(&f));
+        assert!(crate::adblock::read_status(&f).unwrap().on);
+        // A running app's copy follows, keeping its mode.
+        assert_eq!(fs::read_to_string(f.p(JAIL)).unwrap(), seen);
+        assert_eq!(
+            fs::metadata(f.p(JAIL)).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert!(
+            crate::adblock::page_note(&f)
+                .unwrap()
+                .starts_with("Ad blocker: blocking")
+        );
+
+        // Nothing changes: no new mount.
+        let before = f.calls().len();
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(
+            f.calls()[before..]
+                .iter()
+                .all(|c| !c.contains("/bin/mount"))
+        );
+
+        // The Homebrew Channel starts blocking updates: rewritten in place, its names kept.
+        let inode = system::file_id(&f, TABLE);
+        f.put("/var/luna/preferences/webosbrew_block_updates", b"");
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert_eq!(
+            system::file_id(&f, TABLE),
+            inode,
+            "the mount holds this inode"
+        );
+        assert!(
+            fs::read_to_string(f.p(HOSTS))
+                .unwrap()
+                .contains("0.0.0.0\tsu.lge.com\n")
+        );
+        assert!(f.calls()[before..].iter().all(|c| !c.contains("--bind")));
+
+        // Off: unmounted, the table gone, the app's copy LG's again.
+        blocker(&f, false);
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(
+            f.calls()
+                .iter()
+                .any(|c| c == &format!("/bin/umount {HOSTS}"))
+        );
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        assert!(!system::exists(&f, TABLE));
+        assert!(!system::exists(&f, STATUS));
+        assert_eq!(fs::read_to_string(f.p(JAIL)).unwrap(), LG_HOSTS);
+        // And nothing more after that.
+        let before = f.calls().len();
+        f.advance(60_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(f.calls()[before..].iter().all(|c| !c.contains("mount")));
+    }
+
+    #[test]
+    fn removal_takes_the_table_off() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        assert!(crate::adblock::mounted(&f));
+        keeper.give_back(&f);
+        assert!(!crate::adblock::mounted(&f));
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        assert!(!system::exists(&f, TABLE));
+    }
+
+    #[test]
+    fn off_and_never_on_costs_nothing() {
+        let f = Fixture::new();
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        blocker(&f, false);
+        let mut keeper = Keeper::default();
+        for _ in 0..5 {
+            keeper.step(&f, f.uptime_ms());
+            f.advance(5_000);
+        }
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
     }
 }

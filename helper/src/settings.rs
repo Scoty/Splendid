@@ -81,8 +81,15 @@ pub fn get(system: &impl System) -> Result<Value> {
     if let Some(note) = crate::remote_keys::page_note(system) {
         notes.insert("remote-buttons".into(), Value::from(note));
     }
-    if let Some(note) = crate::privacy::page_note(system) {
-        notes.insert("privacy".into(), Value::from(note));
+    let privacy: Vec<String> = [
+        crate::privacy::page_note(system),
+        crate::adblock::page_note(system),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !privacy.is_empty() {
+        notes.insert("privacy".into(), Value::from(privacy.join(" · ")));
     }
     Ok(json!({
         "schema": settings::schema(),
