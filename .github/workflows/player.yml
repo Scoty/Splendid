@@ -99,16 +99,29 @@ jobs:
         run: rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rust-src
       # The caches below are for pull requests and main only: a release tag builds the .ipk it
       # publishes from scratch, as JellyRust's own releases do.
-      - name: Cache Rust dependencies
+      # The ARM build compiles std itself (-Z build-std), from rust-src, and rustup gives those
+      # sources fresh timestamps on every install, so Cargo would rebuild std and with it every
+      # crate. The toolchain is pinned and part of the cache key, so the sources are dated to its
+      # release: Cargo then reuses a restored std, and still rebuilds anything whose inputs changed.
+      - name: Date the standard library sources to the pinned nightly
         if: github.ref_type != 'tag'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        run: |
+          src="$(rustc +"$RUST_NIGHTLY" --print sysroot)/lib/rustlib/src/rust"
+          find "$src" -exec touch -h -d "${RUST_NIGHTLY#nightly-}" {} +
+      - name: Cache the ARM build's Rust output
+        if: github.ref_type != 'tag'
+        # Whole target directories, the .ipk's library's and its storage helper's: rust-cache would
+        # drop the std it built, which every other crate depends on.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: player-arm
-          # The .ipk's library and its storage helper (the Makefile gives each its own target
-          # directory). The crates -Z build-std rebuilds are not kept: std builds each run.
-          workspaces: |
-            player/work/jellyrust/rust-modules -> target-release
-            player/work/jellyrust/rust-modules -> target-release-storage
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            player/work/jellyrust/rust-modules/target-release
+            player/work/jellyrust/rust-modules/target-release-storage
+          key: player-arm-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY }}-${{ hashFiles('player/upstream.env', 'player/patches/**') }}
+          restore-keys: player-arm-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY }}-
       - name: Cache the FFmpeg build
         if: github.ref_type != 'tag'
         # JellyRust's build-ffmpeg.sh keeps its build tree in ~/.cache/nativejelly and checks it
@@ -118,6 +131,16 @@ jobs:
         with:
           path: ~/.cache/nativejelly/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('player/upstream.env', 'player/work/jellyrust/ci/build-ffmpeg.sh', 'player/work/jellyrust/ci/arm-cc.py', 'player/work/jellyrust/ci/check-link-evidence.py', 'player/work/jellyrust/ci/stage-link-evidence.py') }}
+      - name: Cache the subtitle font stack
+        if: github.ref_type != 'tag'
+        # FreeType, FriBidi, HarfBuzz and libass, which the .ipk's library links and which took over
+        # two minutes to build. JellyRust's build-libass.py rebuilds them unless the prefix's
+        # .dependencies-key matches its pins, its own source, the NDK's compiler and its flags, so a
+        # stale restore only means a rebuild; the libass facade is relinked from them every run.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: player/work/jellyrust/vendor/libass-prefix
+          key: libass-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('player/upstream.env', 'player/work/jellyrust/ci/build-libass.py', 'player/work/jellyrust/ci/libass-dependencies.json', 'player/work/jellyrust/ci/arm-cc.py', 'player/work/jellyrust/ci/check-link-evidence.py') }}
       - name: Restore the webOS NDK
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
