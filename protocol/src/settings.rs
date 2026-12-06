@@ -7,6 +7,7 @@
 //! a TV and the server can run different builds. **Add a setting here first, then wherever it
 //! acts.** The launcher's tests check that every `Pref` entry names a real preference with the
 //! same default, and that the choices match the launcher's own types.
+pub mod privacy;
 pub mod tv;
 
 use serde::Serialize;
@@ -29,6 +30,7 @@ pub enum Page {
     Addons,
     TvControls,
     RemoteButtons,
+    Privacy,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -94,6 +96,12 @@ pub const PAGES: &[PageInfo] = &[
         title: "Remote buttons",
         path: "Settings › System › Remote buttons",
         summary: "What the Magic Remote's app buttons, Guide and ? open",
+    },
+    PageInfo {
+        page: Page::Privacy,
+        title: "Privacy",
+        path: "Settings › System › Privacy",
+        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads",
     },
 ];
 
@@ -445,6 +453,8 @@ pub const SLEEP: &[Choice] = &[
     n(120, "120 min"),
 ];
 pub const LOGO: &[Choice] = &[c("off", "Off"), c("low", "Low"), c("high", "High")];
+/// What Splendid does about one kind of collection: nothing (LG's menus decide), or keep it off.
+pub const PRIVACY: &[Choice] = &[c("lg", "LG's setting"), c("off", "Kept off")];
 /// What a remote button can open besides an app. `lg` leaves LG's own choice in place.
 pub const BUTTON_TARGETS: &[Choice] = &[
     c("lg", "As LG has it"),
@@ -1121,6 +1131,55 @@ pub const SETTINGS: &[Setting] = &[
         action(Some("Turn the TV off now?")),
         Store::Action { by: Actor::Tv },
     ),
+    // Privacy: kept in the launcher's preferences; the root helper keeps them off
+    // (helper/src/privacy.rs). Turning one back on is LG's menus' job.
+    s(
+        "privacy.viewing",
+        Privacy,
+        "Viewing information",
+        choice(PRIVACY),
+        pref("/privacy/viewing", Raw::Text("lg")),
+    )
+    .group("WHAT LG COLLECTS")
+    .desc("Live Plus and screen content recognition (ACR)")
+    .root(),
+    s(
+        "privacy.ads",
+        Privacy,
+        "Ad tracking",
+        choice(PRIVACY),
+        pref("/privacy/ads", Raw::Text("lg")),
+    )
+    .desc("Personalised ads and ad cookies; Limit Ad Tracking on")
+    .root(),
+    s(
+        "privacy.reports",
+        Privacy,
+        "Usage reports",
+        choice(PRIVACY),
+        pref("/privacy/reports", Raw::Text("lg")),
+    )
+    .desc("Extra usage data, sharing with other companies, remote diagnostics")
+    .root(),
+    s(
+        "privacy.logs",
+        Privacy,
+        "Log uploads",
+        choice(PRIVACY),
+        pref("/privacy/logs", Raw::Text("lg")),
+    )
+    .desc("LG's debug and crash log uploads, not in LG's menus")
+    .root(),
+    s(
+        "privacy.status",
+        Privacy,
+        "On now",
+        Kind::Info,
+        Store::Special,
+    )
+    .group("ON THIS TV")
+    .desc("Read from the TV each time this page opens")
+    .root(),
 ];
 
 pub fn find(id: &str) -> Option<&'static Setting> {

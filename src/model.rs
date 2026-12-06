@@ -301,6 +301,45 @@ impl RemoteKeys {
     }
 }
 
+/// Settings › System › Privacy: each kind of collection as LG has it (`lg`) or kept off by the
+/// root helper (`off`, helper/src/privacy.rs).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Privacy {
+    pub viewing: String,
+    pub ads: String,
+    pub reports: String,
+    pub logs: String,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        let lg = || "lg".to_owned();
+        Self {
+            viewing: lg(),
+            ads: lg(),
+            reports: lg(),
+            logs: lg(),
+        }
+    }
+}
+
+impl Privacy {
+    /// Anything but `off` is LG's.
+    fn sanitize(&mut self) {
+        for value in [
+            &mut self.viewing,
+            &mut self.ads,
+            &mut self.reports,
+            &mut self.logs,
+        ] {
+            if value != "off" {
+                *value = "lg".to_owned();
+            }
+        }
+    }
+}
+
 /// The settings in preferences.json. Every field is always written (no `skip_serializing_if`,
 /// no `alias`): `storage::save` tells a setting this build doesn't know by its key being absent
 /// from what this build writes.
@@ -395,6 +434,8 @@ pub struct Preferences {
     /// What the remote's app buttons, Guide, Home Hub and ? open (Settings › System › Remote
     /// buttons); the root helper carries it out (helper/src/remote_keys.rs).
     pub remote_keys: RemoteKeys,
+    /// Settings › System › Privacy (helper/src/privacy.rs keeps the kinds set to "off" off).
+    pub privacy: Privacy,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
     /// in place of LG's preload list (0: LG's own list).
     pub ready_apps: u8,
@@ -464,6 +505,7 @@ impl Default for Preferences {
             idle_off_hours: 0,
             watch_time: false,
             remote_keys: RemoteKeys::default(),
+            privacy: Privacy::default(),
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
@@ -565,6 +607,7 @@ impl Preferences {
     }
     pub fn sanitize(&mut self) {
         self.remote_keys.sanitize();
+        self.privacy.sanitize();
         if self.auto_ui_cap == UiResolution::Auto {
             self.auto_ui_cap = UiResolution::Uhd;
         }

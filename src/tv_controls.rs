@@ -107,6 +107,10 @@ pub fn demo() -> TvState {
         ("tv.panel_hours", Value::from("4769 h")),
         ("tv.promotions", Value::from(false)),
         ("tv.smart_tips", Value::from(false)),
+        (
+            "privacy.status",
+            Value::from("Viewing information, ad tracking · ACR running"),
+        ),
         ("tv.quick_start", Value::from(true)),
         ("tv.block_updates", Value::from(true)),
     ]

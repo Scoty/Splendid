@@ -239,29 +239,98 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
             out.values.insert(id, value);
         }
     }
-    if special.iter().any(|id| *id == "tv.block_updates" || *id == "tv.panel_hours")
-        && let Ok(text) = luna.root_shell(&format!(
-            "[ \"$(id -u)\" = 0 ] || exit 1; echo root; [ -e {BLOCK_UPDATES} ] && echo block; \
-             /usr/bin/luna-send -n 1 -w 3000 luna://com.webos.service.panelcontroller/getPanelUsageTime '{{\"subscribe\":false}}' 2>/dev/null; echo; \
-             /usr/bin/luna-send -n 1 -w 3000 luna://com.webos.service.tv.systemproperty/getSystemProperties '{{\"keys\":[\"panelUsageTime\"]}}' 2>/dev/null"
-        ))
-        && text.lines().any(|l| l.trim() == "root")
-    {
-        out.root = true;
-        out.values.insert(
-            "tv.block_updates",
-            Value::Bool(text.lines().any(|l| l.trim() == "block")),
-        );
-        if let Some(hours) = text
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
-            .find_map(|v| crate::telemetry::panel_hours(&v))
+    let system = special
+        .iter()
+        .any(|id| *id == "tv.block_updates" || *id == "tv.panel_hours");
+    let privacy = special.contains(&"privacy.status");
+    if system || privacy {
+        // One root shell for all of them: through the Homebrew Channel each costs a process.
+        let mut command = String::from("[ \"$(id -u)\" = 0 ] || exit 1; echo root; ");
+        if system {
+            command.push_str(&format!(
+                "[ -e {BLOCK_UPDATES} ] && echo block; \
+                 {LUNA} luna://com.webos.service.panelcontroller/getPanelUsageTime '{{\"subscribe\":false}}' 2>/dev/null; echo; \
+                 {LUNA} luna://com.webos.service.tv.systemproperty/getSystemProperties '{{\"keys\":[\"panelUsageTime\"]}}' 2>/dev/null; echo; "
+            ));
+        }
+        if privacy {
+            command.push_str(&privacy_command());
+        }
+        if let Ok(text) = luna.root_shell(&command)
+            && text.lines().any(|l| l.trim() == "root")
         {
-            out.values
-                .insert("tv.panel_hours", Value::from(format!("{hours:.0} h")));
+            out.root = true;
+            if system {
+                out.values.insert(
+                    "tv.block_updates",
+                    Value::Bool(text.lines().any(|l| l.trim() == "block")),
+                );
+                if let Some(hours) = text
+                    .lines()
+                    .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+                    .find_map(|v| crate::telemetry::panel_hours(&v))
+                {
+                    out.values
+                        .insert("tv.panel_hours", Value::from(format!("{hours:.0} h")));
+                }
+            }
+            if privacy && let Some(status) = privacy_status(&text) {
+                out.values.insert("privacy.status", Value::from(status));
+            }
         }
     }
     out
+}
+
+const LUNA: &str = "/usr/bin/luna-send -n 1 -w 3000";
+
+/// Reads what LG collects, as root: the consent flags (no category), the switches, and whether
+/// the screen-recognition client runs. Its bus service is never asked: asking starts it.
+fn privacy_command() -> String {
+    use super::privacy::Kind;
+    let mut by_category: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for kind in Kind::ALL {
+        for (category, key, _) in kind.switches() {
+            by_category.entry(category).or_default().push(key);
+        }
+    }
+    let mut command = format!(
+        "printf 'eula '; {LUNA} luna://com.webos.settingsservice/getSystemSettings '{{\"keys\":[\"eulaStatus\"]}}' 2>/dev/null; echo; "
+    );
+    for (category, keys) in by_category {
+        let payload = json!({"category": category, "keys": keys}).to_string();
+        command.push_str(&format!(
+            "printf 'switches '; {LUNA} luna://com.webos.settingsservice/getSystemSettings '{payload}' 2>/dev/null; echo; "
+        ));
+    }
+    command.push_str("grep -qsx acr2 /proc/[0-9]*/comm && echo acr-running; ");
+    command
+}
+
+/// The "On now" text from [`privacy_command`]'s output; `None` when nothing was read.
+fn privacy_status(text: &str) -> Option<String> {
+    let mut eula = None;
+    let mut switches = Map::new();
+    let mut read = false;
+    for line in text.lines() {
+        if let Some(json) = line.strip_prefix("eula ")
+            && let Ok(reply) = serde_json::from_str::<Value>(json)
+            && let Some(flags) = reply["settings"]["eulaStatus"].as_object()
+        {
+            eula = Some(flags.clone());
+            read = true;
+        } else if let Some(json) = line.strip_prefix("switches ")
+            && let Ok(reply) = serde_json::from_str::<Value>(json)
+            && let Some(found) = reply["settings"].as_object()
+        {
+            switches.extend(found.clone());
+            read = true;
+        }
+    }
+    let running = text.lines().any(|l| l.trim() == "acr-running");
+    read.then(|| {
+        super::privacy::summary(&super::privacy::on_now(eula.as_ref(), &switches), running)
+    })
 }
 
 /// Changes one TV-side setting, or does a TV action. `value` must already have passed
@@ -423,5 +492,31 @@ mod tests {
         assert!(write(&fake, find("general.hour_24").unwrap(), &json!(true)).is_err());
         // Smart Tips: this TV has neither key, so nothing is written.
         assert!(write(&fake, find("tv.smart_tips").unwrap(), &json!(false)).is_err());
+    }
+
+    #[test]
+    fn privacy_status_reads_flags_switches_and_the_acr_client() {
+        let command = privacy_command();
+        assert!(command.contains(r#"'{"keys":["eulaStatus"]}'"#));
+        assert!(command.contains(
+            r#""category":"option","keys":["livePlus","dbgLogUpload","faultLogUpload"]"#
+        ));
+        assert!(command.contains(r#""category":"general","keys":["lmt"]"#));
+        // The ACR client is looked for, its service never asked.
+        assert!(!command.contains("com.webos.service.acr"));
+        let text = concat!(
+            "root\n",
+            r#"eula {"returnValue":true,"settings":{"eulaStatus":{"acrAllowed":true,"customAdAllowed":false}}}"#,
+            "\n",
+            r#"switches {"returnValue":false,"settings":{"livePlus":"off","dbgLogUpload":false,"faultLogUpload":false}}"#,
+            "\n",
+            r#"switches {"returnValue":true,"settings":{"lmt":"off"}}"#,
+            "\nacr-running\n",
+        );
+        assert_eq!(
+            privacy_status(text).as_deref(),
+            Some("Viewing information, ad tracking · ACR running")
+        );
+        assert_eq!(privacy_status("root\n"), None);
     }
 }
