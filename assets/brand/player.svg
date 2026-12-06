@@ -1,17 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- Splendid Player: a play triangle in the Aurora accent with the Splendid sparkle. Original artwork. -->
+  <!-- Splendid Player: a play triangle in the Citrus accent with the Splendid sparkle. Original artwork. -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#1a1530"/>
-      <stop offset="1" stop-color="#0a1226"/>
+      <stop stop-color="#16221f"/>
+      <stop offset="1" stop-color="#0a1114"/>
     </linearGradient>
-    <linearGradient id="aurora" x1="34" y1="28" x2="100" y2="104" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#c39bff"/>
-      <stop offset=".5" stop-color="#a978ff"/>
-      <stop offset="1" stop-color="#3fa2ff"/>
+    <linearGradient id="citrus" x1="34" y1="28" x2="100" y2="104" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffe94a"/>
+      <stop offset="1" stop-color="#3fd3ff"/>
     </linearGradient>
   </defs>
   <rect width="128" height="128" rx="28" fill="url(#tile)"/>
-  <path fill="url(#aurora)" d="M44 34.6c0-6.2 6.7-10 12-6.9l44.4 26.4c5.2 3.1 5.2 10.7 0 13.8L56 94.3c-5.3 3.1-12-.7-12-6.9V34.6Z"/>
+  <path fill="url(#citrus)" d="M44 34.6c0-6.2 6.7-10 12-6.9l44.4 26.4c5.2 3.1 5.2 10.7 0 13.8L56 94.3c-5.3 3.1-12-.7-12-6.9V34.6Z"/>
   <path fill="#ffffff" fill-opacity=".92" d="M98 16c1 9.4 4.6 13 14 14-9.4 1-13 4.6-14 14-1-9.4-4.6-13-14-14 9.4-1 13-4.6 14-14Z"/>
 </svg>
