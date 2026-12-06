@@ -1839,3 +1839,29 @@ fn taking_home_back_waits_longer_after_each_failure() {
     }
     assert_eq!(tries(&f), 2);
 }
+
+#[test]
+fn holding_home_keeps_a_crash_loop_release_held() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    s.release(false, "crash-loop", "Splendid kept crashing");
+    assert_eq!(
+        system::text(&f, safety::RELEASED).unwrap(),
+        "hold:crash-loop"
+    );
+    s.tick(&[Gesture::HomeHeld]);
+    assert_eq!(
+        system::text(&f, safety::RELEASED).unwrap(),
+        "hold:crash-loop"
+    );
+    // Another app opens: the crashing build does not come back as Home.
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    for _ in 0..5 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(!Home::new(&f).mounted());
+}

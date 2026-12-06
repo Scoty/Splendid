@@ -613,10 +613,13 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// Gives Home back to LG. `temporary`: taken back when another app opens.
     pub fn release(&mut self, temporary: bool, reason: &str, notice: &str) {
         let system = self.system;
-        let reason = if temporary {
-            reason.to_owned()
-        } else {
-            format!("hold:{reason}")
+        // A hold (a crash loop, a panic, a pause) stays a hold: a temporary escape such as
+        // holding Home must not turn it into one that ends when another app opens.
+        let held = system::text(system, safety::RELEASED).filter(|r| r.starts_with("hold:"));
+        let reason = match held {
+            Some(held) if temporary => held,
+            _ if temporary => reason.to_owned(),
+            _ => format!("hold:{reason}"),
         };
         // Restoring LG's Home kills our Home launcher: that is not a crash.
         let running = self.launcher_pids();
