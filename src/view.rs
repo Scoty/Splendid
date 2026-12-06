@@ -1206,7 +1206,7 @@ pub(crate) fn header_circle_targets(state: &State) -> Vec<(Target, String, Strin
     let mut items = vec![(
         Target::TvSettings,
         "settings".to_owned(),
-        state.preferences.language.t("settings").to_owned(),
+        state.preferences.language.t("tvSettings").to_owned(),
     )];
     for input in state
         .inventory

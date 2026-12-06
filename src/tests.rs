@@ -4203,3 +4203,11 @@ fn settings_runs_the_setup_again_and_back_returns_to_its_row() {
     assert_eq!(state.page, Page::Settings);
     assert_eq!(state.focus, Target::Setting(crate::state::RUN_SETUP_ROW));
 }
+
+#[test]
+fn the_tv_settings_circle_says_tv_settings() {
+    let state = ready();
+    let circles = view::header_circle_targets(&state);
+    assert_eq!(circles[0].0, Target::TvSettings);
+    assert_eq!(circles[0].2, "TV settings");
+}
