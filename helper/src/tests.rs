@@ -2712,6 +2712,7 @@ mod ready {
 mod watch_time {
     use super::*;
     use crate::watch;
+    use std::os::unix::fs::PermissionsExt;
 
     fn preferences(f: &Fixture, on: bool) {
         f.put_json(
@@ -2757,8 +2758,12 @@ mod watch_time {
             .filter_map(|h| h.get("com.netflix.app"))
             .sum();
         assert_eq!(total, 30);
-        // Saved to flash after ten minutes.
+        // Saved to flash after ten minutes, readable by root alone.
         assert!(system::exists(&f, watch::STORE));
+        for path in [watch::STORE, watch::LIVE] {
+            let mode = fs::metadata(f.p(path)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{path}");
+        }
 
         // Off deletes the record.
         preferences(&f, false);

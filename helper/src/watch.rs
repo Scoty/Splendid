@@ -1,4 +1,4 @@
-//! Watch time, when the person turns it on (Settings › System › TV status › Record watch time,
+//! Watch time, when the person turns it on (Settings › System › TV controls › Record watch time,
 //! or the server page): how long each app or input was on screen, per hour, for the server's
 //! Metrics › Watch time. Off by default; turning it off deletes what was recorded.
 //!
@@ -192,7 +192,11 @@ impl Recorder {
                 hours: hours.clone(),
                 titles: BTreeMap::new(),
             };
-            let _ = system::write_json(system, path, &record);
+            // What was watched is personal: root's alone (the agent reads it as root).
+            if let Ok(mut bytes) = serde_json::to_vec(&record) {
+                bytes.push(b'\n');
+                let _ = system::write(system, path, &bytes, 0o600);
+            }
         }
     }
 
