@@ -102,6 +102,15 @@ Splendid's copy is mounted over it and taken off again when switched off or remo
 updates and the servers that set the TV's clock are never blocked. Apps that use their own DNS
 are not covered.
 
+**Game** (also from GlassHouse)
+
+The server page's Game tab shows what the HDMI input on screen sends (frame rate, VRR and its
+range, ALLM, HDR, whether Game Optimizer is on) and changes LG's Game Optimizer for it while you
+play: genre, Boost, VRR & G-Sync, FreeSync, ALLM, dark room mode, the stabilizers and AI Game
+Sound. A change LG's own menu would grey out is refused. New in Splendid: Game Optimizer for
+Moonlight (Settings › System › Game, also on the server page) switches the picture to LG's Game
+Optimizer while Moonlight streams and puts your picture mode back after. Needs root.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net

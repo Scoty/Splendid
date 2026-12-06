@@ -55,6 +55,11 @@
   `protocol/src/settings/privacy.rs`) and says how it went in `/var/run/splendid/privacy.json`.
   The ad blocker (`privacy.blocker`) is the helper's too (`helper/src/adblock.rs`): a table of
   blocked names bind-mounted over `/etc/hosts`, its state in `/var/run/splendid/adblock.json`.
+- **Game** (`src/game.rs`; schema page `game`): what the HDMI input in front sends (`game.now`,
+  read as root in `protocol/src/settings/tv.rs`, holding `utp.extinputs/bind` for at most 3 s)
+  and LG's Game Optimizer settings act on the input on screen, so only the server page shows
+  them; the launcher never reads them. Game Optimizer for Moonlight is the helper's
+  (`helper/src/game.rs`), journalled in `/var/lib/splendid/game.json`.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 
