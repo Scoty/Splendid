@@ -17,8 +17,8 @@ fn scene(state: &State) -> view::Scene {
     let assets = view::Assets {
         root: PathBuf::new(),
         version: "test".into(),
-        metrics: BTreeMap::new(),
-        catalog_metrics: BTreeMap::new(),
+        metrics: Default::default(),
+        catalog_metrics: Default::default(),
         active_heading: std::cell::Cell::new(crate::typography::HeadingFont::default()),
         active_text: std::cell::Cell::new(crate::typography::TextFont::default()),
         heading_pct: std::cell::Cell::new(state.preferences.heading_size_pct),
@@ -1758,8 +1758,8 @@ fn motion_tabs_preserve_two_layers_on_first_frame_and_retarget_without_stacking(
     let assets = view::Assets {
         root: PathBuf::new(),
         version: "test".into(),
-        metrics: BTreeMap::new(),
-        catalog_metrics: BTreeMap::new(),
+        metrics: Default::default(),
+        catalog_metrics: Default::default(),
         active_heading: std::cell::Cell::new(crate::typography::HeadingFont::default()),
         active_text: std::cell::Cell::new(crate::typography::TextFont::default()),
         heading_pct: std::cell::Cell::new(100),
