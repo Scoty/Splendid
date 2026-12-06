@@ -205,7 +205,17 @@ impl Platform {
                                 })
                                 .err()
                             });
-                            Response::Running(crate::tv_apps::running(&TvLuna, &|_| None), error)
+                            let ready = crate::home_care::ready_now(
+                                crate::safety_link::run_dir(true).as_deref(),
+                            );
+                            let running =
+                                crate::tv_apps::running(&TvLuna, &|_| None).map(|mut apps| {
+                                    for app in &mut apps {
+                                        app.ready = ready.contains(&app.id);
+                                    }
+                                    apps
+                                });
+                            Response::Running(running, error)
                         } else {
                             let mut apps = crate::tv_apps::demo_running();
                             if let Some(ids) = &close {

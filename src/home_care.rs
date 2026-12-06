@@ -20,11 +20,17 @@ pub enum RemoteBattery {
 
 /// Idle power-off choices in hours (0 = never).
 pub const IDLE_OFF_HOURS: [u8; 4] = [0, 1, 2, 4];
+/// Ready apps: how many of the last apps used the root helper keeps loaded (0: LG's own list).
+pub const READY_APPS: [u8; 4] = [3, 2, 1, 0];
+/// Ready apps: used memory, in % of the TV's RAM, that loading them may not pass.
+pub const READY_LIMITS: [u8; 3] = [80, 90, 70];
 
 /// Rows added at the end of Settings › System › TV controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HomeRow {
     RunningApps,
+    ReadyApps,
+    ReadyLimit,
     RemoteBattery,
     PixelShift,
     SaverHandoff,
@@ -32,8 +38,10 @@ pub enum HomeRow {
 }
 
 impl HomeRow {
-    pub const ALL: [HomeRow; 5] = [
+    pub const ALL: [HomeRow; 7] = [
         HomeRow::RunningApps,
+        HomeRow::ReadyApps,
+        HomeRow::ReadyLimit,
         HomeRow::RemoteBattery,
         HomeRow::PixelShift,
         HomeRow::SaverHandoff,
@@ -43,6 +51,8 @@ impl HomeRow {
     pub fn name(self) -> &'static str {
         match self {
             HomeRow::RunningApps => "Apps in memory",
+            HomeRow::ReadyApps => "Keep apps ready",
+            HomeRow::ReadyLimit => "Memory for ready apps",
             HomeRow::RemoteBattery => "Remote battery on Home",
             HomeRow::PixelShift => "Pixel shift on Home",
             HomeRow::SaverHandoff => "TV screen saver over video",
@@ -53,6 +63,12 @@ impl HomeRow {
     pub fn description(self) -> Option<&'static str> {
         Some(match self {
             HomeRow::RunningApps => "See and close apps kept in memory · also Back on Home",
+            HomeRow::ReadyApps => {
+                "Your last apps wait in the background and open at once, instead of LG's list"
+            }
+            HomeRow::ReadyLimit => {
+                "They load only below this memory use and close when the app in front needs it"
+            }
             HomeRow::RemoteBattery => "Shown after the date",
             HomeRow::PixelShift => "Moves Home by 2 px every 2 minutes to protect the panel",
             HomeRow::SaverHandoff => {
@@ -71,6 +87,12 @@ impl HomeRow {
         let on_off = |b: bool| if b { "On" } else { "Off" }.to_owned();
         Some(match self {
             HomeRow::RunningApps => return None,
+            HomeRow::ReadyApps => match p.ready_apps {
+                0 => "Off".into(),
+                1 => "Last app".into(),
+                n => format!("Last {n} apps"),
+            },
+            HomeRow::ReadyLimit => format!("Up to {} %", p.ready_limit),
             HomeRow::RemoteBattery => match p.remote_battery {
                 RemoteBattery::Off => "Off".into(),
                 RemoteBattery::Low => "When low".into(),
@@ -94,6 +116,56 @@ impl HomeRow {
             },
         })
     }
+}
+
+/// The choice after `value` in `choices` (the first when `value` is not one of them).
+fn next(choices: &[u8], value: u8) -> u8 {
+    let i = choices
+        .iter()
+        .position(|c| *c == value)
+        .map_or(0, |i| (i + 1) % choices.len());
+    choices[i]
+}
+
+/// What the root helper is asked for ready apps (`inbox/warmup`, see helper/src/warmup.rs): how
+/// many of the last apps used to keep loaded, the memory limit, and Home's favourite apps in
+/// order, which fill the places while too few apps were used.
+pub fn ready_plan(state: &State) -> String {
+    let p = &state.preferences;
+    let favourites: Vec<String> = p
+        .favorites(&state.inventory.apps)
+        .into_iter()
+        .filter(|id| !crate::tv_apps::internal(id))
+        .take(8)
+        .collect();
+    serde_json::json!({
+        "apps": p.ready_apps,
+        "limit": p.ready_limit,
+        "favourites": favourites,
+    })
+    .to_string()
+}
+
+/// The apps the root helper keeps ready now (`warmup.json` in the run directory).
+pub fn ready_now(dir: Option<&std::path::Path>) -> Vec<String> {
+    let Some(status) = dir
+        .and_then(|d| std::fs::read(d.join("warmup.json")).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    else {
+        return vec![];
+    };
+    if status["on"] != true {
+        return vec![];
+    }
+    status["ready"]
+        .as_array()
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .take(16)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Rows of the TV controls page: the TV's own, then Home and apps.
@@ -320,6 +392,8 @@ impl State {
                     RemoteBattery::Off => RemoteBattery::Low,
                 }
             }
+            HomeRow::ReadyApps => p.ready_apps = next(&READY_APPS, p.ready_apps),
+            HomeRow::ReadyLimit => p.ready_limit = next(&READY_LIMITS, p.ready_limit),
             HomeRow::PixelShift => p.pixel_shift = !p.pixel_shift,
             HomeRow::SaverHandoff => p.tv_saver_handoff = !p.tv_saver_handoff,
             HomeRow::IdleOff => {
@@ -433,6 +507,63 @@ mod tests {
         // Another app in front (Splendid hidden, no saver of ours): nothing happens.
         state.last_input = Instant::now() - std::time::Duration::from_secs(7200);
         assert!(state.idle_tick(false).is_empty());
+    }
+
+    #[test]
+    fn ready_apps_ask_the_helper_for_the_last_three_under_80_percent_by_default() {
+        let mut state = State::new(crate::model::Preferences::default());
+        state.preferences.favorites = Some(vec![
+            "netflix".into(),
+            "com.webos.app.hdmi3".into(),
+            "com.webos.app.livetv".into(),
+            "youtube.leanback.v4".into(),
+        ]);
+        let plan: serde_json::Value = serde_json::from_str(&ready_plan(&state)).unwrap();
+        // Inputs and Live TV are LG's to keep loaded: only apps fill the places.
+        assert_eq!(
+            plan,
+            serde_json::json!({"apps": 3, "limit": 80, "favourites": ["netflix", "youtube.leanback.v4"]})
+        );
+        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Last 3 apps");
+        assert_eq!(
+            state.care_row_activate(HomeRow::ReadyApps),
+            vec![Effect::Save]
+        );
+        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Last 2 apps");
+        state.care_row_activate(HomeRow::ReadyApps);
+        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Last app");
+        state.care_row_activate(HomeRow::ReadyApps);
+        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Off");
+        state.care_row_activate(HomeRow::ReadyApps);
+        assert_eq!(state.preferences.ready_apps, 3);
+        assert_eq!(HomeRow::ReadyLimit.value(&state).unwrap(), "Up to 80 %");
+        state.care_row_activate(HomeRow::ReadyLimit);
+        assert_eq!(state.preferences.ready_limit, 90);
+        state.care_row_activate(HomeRow::ReadyLimit);
+        assert_eq!(state.preferences.ready_limit, 70);
+        state.care_row_activate(HomeRow::ReadyLimit);
+        assert_eq!(state.preferences.ready_limit, 80);
+    }
+
+    #[test]
+    fn ready_apps_are_read_from_the_helpers_status() {
+        let dir = std::env::temp_dir().join(format!("splendid-ready-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(ready_now(Some(&dir)).is_empty());
+        std::fs::write(
+            dir.join("warmup.json"),
+            r#"{"on": true, "limit": 80, "ready": ["netflix", "amazon"]}"#,
+        )
+        .unwrap();
+        assert_eq!(ready_now(Some(&dir)), vec!["netflix", "amazon"]);
+        std::fs::write(
+            dir.join("warmup.json"),
+            r#"{"on": false, "limit": 80, "ready": ["netflix"]}"#,
+        )
+        .unwrap();
+        assert!(ready_now(Some(&dir)).is_empty());
+        assert!(ready_now(None).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
