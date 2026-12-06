@@ -26,9 +26,11 @@
 //!
 //! Only apps that can start hidden are started: the ones LG allows on its own list, in LG's own
 //! mode, and web apps (WebAppMgr keeps any of them hidden). On a C4, Netflix started this way
-//! (`partial`) stayed behind Home and took 41 MB of available memory (93 MB resident). An app that comes to the front anyway is never started
-//! again. Home, Live TV and the inputs are never touched: LG keeps them loaded, which keeps the
-//! Home key and input changes fast, and an input closed from outside has broken HDMI on a B8.
+//! (`partial`) stayed behind Home and took 41 MB of available memory (93 MB resident). An app
+//! that comes to the front as it starts is left there (it may be you opening it); twice in a row,
+//! and it is not started again. Home, Live TV and the inputs are never touched: LG keeps them
+//! loaded, which keeps the Home key and input changes fast, and an input closed from outside has
+//! broken HDMI on a B8.
 use crate::{
     APP,
     home::HOME,
@@ -52,14 +54,19 @@ const DWELL_MS: u64 = 10_000;
 const KEEP: usize = 12;
 /// LG's list is read (and switched off again) this often.
 const POLICY_EVERY_MS: u64 = 60_000;
+/// When the TV gives no list (older webOS has no preload manager), asked again this much later.
+const POLICY_RETRY_MS: u64 = 10 * 60_000;
 /// Home in front this long before anything starts.
 const HOME_SETTLE_MS: u64 = 3_000;
 /// An app started in the background is measured this long after its start.
 const SETTLE_MS: u64 = 20_000;
-/// Within this long of its start in the background, an app in front came there by itself.
+/// Within this long of its start in the background, an app in front came there by itself, or
+/// was opened just then: it takes twice in a row to count.
 const SHOWED_MS: u64 = 6_000;
 /// On Home, the running apps are looked at this often while something may still start.
 const CHECK_EVERY_MS: u64 = 15_000;
+/// On Home with nothing to start, this often (a change of app in front looks again at once).
+const IDLE_CHECK_MS: u64 = 60_000;
 /// Elsewhere, this often, to know which ready apps are loaded.
 const AWAY_CHECK_MS: u64 = 30_000;
 /// Between two closes for memory: the kernel needs a moment to count the memory freed.
@@ -117,7 +124,9 @@ struct Saved {
     recent: Vec<String>,
     /// What starting each app took, MB (the drop in available memory once it had settled).
     sizes: BTreeMap<String, u64>,
-    /// Apps that came to the front when started in the background: never started again.
+    /// Apps that came to the front once when started in the background (or were opened then).
+    suspects: Vec<String>,
+    /// Apps that came to the front twice in a row when started in the background: never again.
     shows: Vec<String>,
 }
 
@@ -239,8 +248,6 @@ struct Loading {
     id: String,
     at: u64,
     before_kb: u64,
-    /// The app in front when it started (Home), to go back to should it come to the front.
-    from: String,
 }
 
 /// An app SAM lists as running.
@@ -462,6 +469,7 @@ impl Warmup {
             Some((app, since)) if app == front => *since,
             _ => {
                 self.front = Some((front.to_owned(), now));
+                self.check_next = 0;
                 now
             }
         };
@@ -482,7 +490,7 @@ impl Warmup {
     /// Reads LG's list, switches its preloading off but for Home, Live TV and the inputs, and
     /// closes what it started that nobody used.
     fn policy(&mut self, system: &impl System, now: u64, plan: &Plan, front: &str) {
-        self.policy_next = now + POLICY_EVERY_MS;
+        self.policy_next = now + POLICY_RETRY_MS;
         let Ok(reply) = system::luna(
             system,
             "com.webos.service.preloadmanager",
@@ -494,6 +502,7 @@ impl Warmup {
         let Some(list) = reply["applications"].as_array() else {
             return;
         };
+        self.policy_next = now + POLICY_EVERY_MS;
         self.lg = list.iter().take(128).filter_map(lg_entry).collect();
         let mut off = vec![];
         for app in self.lg.clone() {
@@ -615,11 +624,6 @@ impl Warmup {
             return;
         };
         self.note_running(system, &running, plan);
-        let front = self
-            .front
-            .as_ref()
-            .map(|(f, _)| f.clone())
-            .unwrap_or_default();
         self.misfit.retain(|_, until| *until > now);
         for (id, mode) in self.wanted(system, plan) {
             if running.iter().any(|r| r.id == id) || self.misfit.contains_key(&id) {
@@ -647,7 +651,6 @@ impl Warmup {
                         id,
                         at: now,
                         before_kb: memory.available_kb,
-                        from: front,
                     });
                     return;
                 }
@@ -659,10 +662,11 @@ impl Warmup {
                 }
             }
         }
+        self.check_next = now + IDLE_CHECK_MS;
     }
 
-    /// An app started in the background: back to Home if it came to the front, measured once it
-    /// settled, and closed again if it took memory over the limit.
+    /// An app started in the background: noted if it came to the front, measured once it settled,
+    /// and closed again if it took memory over the limit.
     fn settle(&mut self, system: &impl System, now: u64, front: &str, plan: &Plan) {
         let Some(loading) = &self.loading else {
             return;
@@ -670,21 +674,33 @@ impl Warmup {
         let id = loading.id.clone();
         let age = now.saturating_sub(loading.at);
         if front == id && age <= SHOWED_MS {
-            let from = loading.from.clone();
+            // Left in front: it may be you opening it just then. Twice in a row is not chance.
             self.loading = None;
             let saved = self.saved(system);
-            if !saved.shows.contains(&id) {
-                saved.shows.push(id.clone());
-                saved.shows.truncate(32);
+            let again = saved.suspects.contains(&id);
+            saved.suspects.retain(|s| *s != id);
+            if again {
+                if !saved.shows.contains(&id) {
+                    saved.shows.insert(0, id.clone());
+                    saved.shows.truncate(32);
+                }
+            } else {
+                saved.suspects.insert(0, id.clone());
+                saved.suspects.truncate(32);
             }
             self.save(system);
             safety::log(
                 system,
-                &format!("ready apps: {id} came to the front when started hidden: never again"),
+                &if again {
+                    format!(
+                        "ready apps: {id} came to the front again when started hidden: not started again"
+                    )
+                } else {
+                    format!(
+                        "ready apps: {id} came to the front as it started hidden (or was opened)"
+                    )
+                },
             );
-            if !from.is_empty() {
-                let _ = crate::home::Home::new(system).launch(&from);
-            }
             return;
         }
         if age < SETTLE_MS {
@@ -717,6 +733,12 @@ impl Warmup {
                 ),
             );
         } else {
+            let saved = self.saved(system);
+            if saved.suspects.contains(&id) {
+                // It stayed hidden this time: coming to the front was you opening it.
+                saved.suspects.retain(|s| *s != id);
+                self.save(system);
+            }
             self.loaded.insert(id, web);
         }
         self.note_running(system, &running, plan);

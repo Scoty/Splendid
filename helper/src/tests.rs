@@ -2241,22 +2241,67 @@ mod ready {
     }
 
     #[test]
-    fn an_app_that_comes_to_the_front_when_started_hidden_is_never_started_again() {
+    fn an_app_that_comes_to_the_front_twice_when_started_hidden_is_not_started_again() {
+        let jellyfin = "org.jellyfin.webos";
         let f = tv();
         f.running.borrow_mut().clear();
-        f.shows.borrow_mut().push("org.jellyfin.webos".into());
-        plan(&f, 1, &["org.jellyfin.webos", "netflix"]);
+        f.shows.borrow_mut().push(jellyfin.into());
+        plan(&f, 1, &[jellyfin, "netflix"]);
         let mut w = Warmup::default();
         run(&f, &mut w, 10);
         assert_eq!(starts(&f), vec!["org.jellyfin.webos full"]);
-        assert_eq!(*f.front.borrow(), "org.jellyfin.webos");
-        // Splendid (Home) is brought back at the next look, and the next app takes the place.
-        run(&f, &mut w, 5);
-        assert_eq!(*f.front.borrow(), HOME);
-        run(&f, &mut w, 60);
-        assert_eq!(starts(&f), vec!["org.jellyfin.webos full", "netflix full"]);
+        // Left in front: it may be someone opening it just then.
+        run(&f, &mut w, 10);
+        assert_eq!(*f.front.borrow(), jellyfin);
         let saved = system::json(&f, warmup::SAVED).unwrap();
-        assert_eq!(saved["shows"], json!(["org.jellyfin.webos"]));
+        assert_eq!(saved["suspects"], json!([jellyfin]));
+        assert_eq!(saved["shows"], json!([]));
+        // Closed, and back on Home: tried once more, and it comes to the front again.
+        f.running.borrow_mut().retain(|e| e["id"] != jellyfin);
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 10);
+        assert_eq!(starts(&f).len(), 2);
+        assert_eq!(*f.front.borrow(), jellyfin);
+        run(&f, &mut w, 5);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["suspects"], json!([]));
+        assert_eq!(saved["shows"], json!([jellyfin]));
+        // Not started again: the next app takes the place.
+        f.running.borrow_mut().retain(|e| e["id"] != jellyfin);
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 20);
+        assert_eq!(
+            starts(&f),
+            vec![
+                "org.jellyfin.webos full",
+                "org.jellyfin.webos full",
+                "netflix full"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_app_opened_as_it_started_hidden_stays_ready_once_it_stays_hidden() {
+        let jellyfin = "org.jellyfin.webos";
+        let f = tv();
+        f.running.borrow_mut().clear();
+        f.shows.borrow_mut().push(jellyfin.into());
+        plan(&f, 1, &[jellyfin]);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 15);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["suspects"], json!([jellyfin]));
+        // The next start stays behind Home: it was someone opening it, so it is forgotten.
+        f.shows.borrow_mut().clear();
+        f.running.borrow_mut().retain(|e| e["id"] != jellyfin);
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 35);
+        assert_eq!(starts(&f).len(), 2);
+        assert_eq!(*f.front.borrow(), HOME);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["suspects"], json!([]));
+        assert_eq!(saved["shows"], json!([]));
+        assert_eq!(running(&f), vec![jellyfin]);
     }
 
     #[test]
