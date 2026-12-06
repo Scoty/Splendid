@@ -522,3 +522,43 @@ async fn tv_round_trip() {
     assert!(app.store.devices().is_empty());
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clients_without_a_token_neither_hold_request_slots_nor_have_their_bodies_read() {
+    let (addr, _app, _data) = start().await;
+    // A JSON body that never comes: refused after the wrong-token wait, not read first.
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "POST /api/devices HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer nope-nope-nope-nope\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\n\r\n{{",
+        addr.port()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut reply = [0u8; 64];
+    let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut reply))
+        .await
+        .expect("answered without waiting for the body")
+        .unwrap();
+    assert!(String::from_utf8_lossy(&reply[..n]).starts_with("HTTP/1.1 401"));
+
+    // 100 wrong tokens at once don't keep the admin out: their waits are outside the 64 slots.
+    let mut strangers = vec![];
+    for _ in 0..100 {
+        strangers.push(tokio::spawn(http(
+            addr,
+            "GET",
+            "/api/devices",
+            &[("Authorization", "Bearer nope-nope-nope-nope")],
+            b"",
+        )));
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = std::time::Instant::now();
+    assert_eq!(
+        http(addr, "GET", "/api/devices", &[AUTH], b"").await.status,
+        200
+    );
+    assert!(started.elapsed() < Duration::from_millis(700));
+    for stranger in strangers {
+        assert_eq!(stranger.await.unwrap().status, 401);
+    }
+}

@@ -83,8 +83,10 @@ The server follows LG Dev Manager's LAN model:
 - **Same-origin changes.** Requests that change something (and WebSocket upgrades) are refused when
   their `Origin` is another site.
 - **Tokens.** One admin token for browsers, one token per TV. TV tokens are stored only as
-  SHA-256; all comparisons are constant-time and a wrong token waits a second. The browser's live
-  connection sends the token as a WebSocket subprotocol, never in a URL.
+  SHA-256; all comparisons are constant-time and a wrong token waits a second (at most 32 wait at
+  once). Tokens are checked before a request takes one of the 64 request slots and before its
+  body is read. The browser's live connection sends the token as a WebSocket subprotocol, never
+  in a URL.
 - **Signed commands.** The server signs every request with its Ed25519 key (kept in `/data`) over
   the TV's id, a random nonce the TV chose for this connection and a request id that only goes up.
   The TV checks it against the key it pinned at pairing and ignores anything else, so someone who
