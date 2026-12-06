@@ -130,6 +130,54 @@ fn pid_file() -> std::path::PathBuf {
     std::env::temp_dir().join("splendid-music.pid")
 }
 
+/// The mpg123 an earlier Splendid left running, if `pid_file` names one. Anyone can write to
+/// /tmp, and as Home the launcher runs as root, so the pid is trusted only when the file is a
+/// plain file with this process's owner and the process is this owner's own `mpg123 -R`.
+/// `proc` is /proc (a stand-in in tests); without one nothing is ever named.
+#[cfg(unix)]
+fn stale_player(pid_file: &std::path::Path, proc: &std::path::Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let me = std::fs::metadata(proc.join("self")).ok()?.uid();
+    let file = std::fs::symlink_metadata(pid_file).ok()?;
+    if !file.is_file() || file.uid() != me || file.len() > 32 {
+        return None;
+    }
+    let pid: u32 = std::fs::read_to_string(pid_file)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    if pid <= 1 {
+        return None;
+    }
+    let process = proc.join(pid.to_string());
+    if std::fs::metadata(&process).ok()?.uid() != me {
+        return None;
+    }
+    let cmdline = std::fs::read(process.join("cmdline")).ok()?;
+    let mut args = cmdline.split(|b| *b == 0).filter(|a| !a.is_empty());
+    let program = args.next()?;
+    let name = program.rsplit(|b| *b == b'/').next()?;
+    (name == b"mpg123" && args.any(|a| a == b"-R")).then_some(pid)
+}
+#[cfg(not(unix))]
+fn stale_player(_: &std::path::Path, _: &std::path::Path) -> Option<u32> {
+    None
+}
+
+/// Writes our player's pid without following a link someone planted at the path.
+fn write_pid_file(path: &std::path::Path, pid: u32) {
+    use std::io::Write;
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    if let Ok(mut file) = options.open(path) {
+        let _ = file.write_all(pid.to_string().as_bytes());
+    }
+}
+
 impl Engine {
     /// Start an album at `start` (in album order); the engine starts mpg123
     /// the first time.
@@ -168,9 +216,7 @@ impl Engine {
             return true;
         }
         // An mpg123 left by an earlier Splendid that did not close cleanly.
-        if let Ok(pid) = std::fs::read_to_string(pid_file())
-            && let Ok(pid) = pid.trim().parse::<i32>()
-        {
+        if let Some(pid) = stale_player(&pid_file(), std::path::Path::new("/proc")) {
             let _ = Command::new("kill").arg(pid.to_string()).status();
         }
         let output = if cfg!(target_os = "macos") {
@@ -190,7 +236,7 @@ impl Engine {
             }
             return false;
         };
-        let _ = std::fs::write(pid_file(), child.id().to_string());
+        write_pid_file(&pid_file(), child.id());
         let (tx, rx) = mpsc::channel();
         if let Some(stdout) = child.stdout.take() {
             std::thread::spawn(move || {
@@ -421,6 +467,41 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_our_own_stale_player_is_ever_stopped() {
+        let root = std::env::temp_dir().join(format!("splendid-music-pid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let proc = root.join("proc");
+        std::fs::create_dir_all(proc.join("self")).unwrap();
+        let process = |pid: u32, cmdline: &[u8]| {
+            std::fs::create_dir_all(proc.join(pid.to_string())).unwrap();
+            std::fs::write(proc.join(pid.to_string()).join("cmdline"), cmdline).unwrap();
+        };
+        process(4100, b"/usr/bin/mpg123\0-R\0-o\0pulse\0");
+        process(4200, b"/media/developer/apps/usr/palm/applications/uk.scoty.splendid/splendid-helper\0supervise\0");
+        process(4300, b"mpg123\0song.mp3\0");
+        let file = root.join("splendid-music.pid");
+
+        write_pid_file(&file, 4100);
+        assert_eq!(stale_player(&file, &proc), Some(4100));
+        for planted in [4200, 4300, 4400, 1] {
+            std::fs::write(&file, planted.to_string()).unwrap();
+            assert_eq!(stale_player(&file, &proc), None, "pid {planted}");
+        }
+
+        // A link planted at the path is neither trusted nor written through.
+        let target = root.join("target");
+        std::fs::write(&target, "4100").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        assert_eq!(stale_player(&file, &proc), None);
+        write_pid_file(&file, 4300);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "4100");
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn reads_mpg123_remote_lines() {
