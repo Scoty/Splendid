@@ -766,7 +766,10 @@ fn fetch_snapshot(
 /// Shrinks and blurs a snapshot until nothing in it can be made out.
 pub(crate) fn blur_snapshot(data: &[u8]) -> Option<Vec<u8>> {
     use image::imageops::FilterType;
-    let picture = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?;
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Jpeg);
+    reader.limits(crate::renderer::image_limits());
+    let picture = reader.decode().ok()?;
     let small = picture.resize_exact(48, 27, FilterType::Triangle).blur(1.5);
     let soft = small.resize_exact(480, 270, FilterType::Triangle).blur(8.);
     let mut out = Vec::new();

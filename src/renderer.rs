@@ -2892,8 +2892,19 @@ fn link(vertex: &str, fragment: &str, attributes: &[&CStr]) -> Result<GLuint, St
 
 /// Opens a picture by its content, not its extension: media serves some
 /// wide art as WebP under a .jpg name.
+/// Pictures come from media servers and the web, so decoding is bounded well below the image
+/// crate's defaults (512 MiB): a hostile or broken file cannot take the TV's memory.
 pub(crate) fn open_image(path: impl AsRef<Path>) -> image::ImageResult<image::DynamicImage> {
-    image::ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()
+    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(image_limits());
+    reader.decode()
+}
+
+/// 8K RGBA fits (7680 × 4320 × 4 = 132 MB); anything larger is refused.
+pub(crate) fn image_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(10_000);
+    limits.max_image_height = Some(10_000);
+    limits.max_alloc = Some(160 * 1024 * 1024);
+    limits
 }
