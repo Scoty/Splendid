@@ -9,6 +9,8 @@
 //! - takes Home back after a temporary escape, once another app is opened;
 //! - keeps LG's screen saver away while the launcher asks, and has the preload manager leave
 //!   Home alone while Splendid holds its place (see [`crate::webos`]);
+//! - keeps the last apps used ready in the background in place of LG's preload list, under a
+//!   memory limit, and closes them when the app in front needs the memory (see [`crate::warmup`]);
 //! - runs each new launcher at nice -10, when it could not do so itself;
 //! - purges everything if the package was uninstalled (the reaper);
 //! - publishes status and telemetry for Settings and the remote agent, and keeps the agent up.
@@ -104,6 +106,8 @@ pub struct Supervisor<'a, S: System> {
     preload_off: bool,
     /// It refused (logged once).
     preload_refused: bool,
+    /// Ready apps: the last apps used, kept loaded in the background (`inbox/warmup`).
+    warmup: crate::warmup::Warmup,
 }
 
 impl<'a, S: System> Supervisor<'a, S> {
@@ -151,6 +155,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             preload_next: 0,
             preload_off: false,
             preload_refused: false,
+            warmup: crate::warmup::Warmup::default(),
         }
     }
 
@@ -216,6 +221,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             self.grace_until = now + 10_000;
             // The preload manager forgets Home's switch at each switch-on.
             self.preload_next = 0;
+            self.warmup.woke();
         }
         self.last_tick = Some(now);
 
@@ -268,8 +274,11 @@ impl<'a, S: System> Supervisor<'a, S> {
         if now.saturating_sub(self.last_publish) >= 5_000 || self.last_publish == 0 {
             self.last_publish = now.max(1);
             self.publish();
-            self.track_played(now);
+            let users = self.launcher_users();
+            let front = self.track_played(now, &users);
+            self.keep_ready(now, &users, front);
         }
+        self.warmup.guard(system, now);
         self.keep_agent(now);
         Next::Continue
     }
@@ -582,6 +591,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             // Continue watching: forget the apps in front and the YouTube videos recorded.
             "forget-played" => {
                 self.played = crate::played::Tracker::default();
+                self.warmup.forget(system);
                 let _ = system::remove(system, crate::played::PLAYED);
                 let _ = system::remove(system, crate::youtube::VIDEOS);
                 self.stop_youtube();
@@ -723,6 +733,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         if self.preload_off {
             let _ = webos::preload_home(system, true);
         }
+        self.warmup.give_back(system);
         crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),
@@ -784,12 +795,25 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
     }
 
-    /// Continue watching: which app is in front (and, for YouTube, what it plays).
-    fn track_played(&mut self, now: u64) {
+    /// Ready apps (see [`crate::warmup`]): `front` is the app in front when it was just read.
+    fn keep_ready(&mut self, now: u64, users: &[u32], front: Option<String>) {
         let system = self.system;
-        if safety::inbox_text(system, crate::played::OFF, &self.launcher_users()).is_some() {
-            self.stop_youtube();
+        if !self.warmup.active(system, users) {
             return;
+        }
+        let front = front
+            .or_else(|| self.home().foreground().ok())
+            .unwrap_or_default();
+        self.warmup.step(system, now, &front);
+    }
+
+    /// Continue watching: which app is in front (and, for YouTube, what it plays). Returns the
+    /// app in front when it was read.
+    fn track_played(&mut self, now: u64, users: &[u32]) -> Option<String> {
+        let system = self.system;
+        if safety::inbox_text(system, crate::played::OFF, users).is_some() {
+            self.stop_youtube();
+            return None;
         }
         let front = self.home().foreground().unwrap_or_default();
         self.played.update(system, &front, system.now_s());
@@ -818,6 +842,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                 self.stop_youtube();
             }
         }
+        Some(front)
     }
 
     /// A healthy update: bring the installed players to this build's versions, in the background.

@@ -4120,6 +4120,9 @@ fn running_panel(out: &mut Scene, state: &State, assets: &Assets) {
     let subtitle = match apps {
         None => "Reading…".to_owned(),
         Some([]) => "Nothing else is running".to_owned(),
+        Some(apps) if apps.iter().any(|a| a.ready) => {
+            "Your last apps are kept ready · closing one frees its memory".to_owned()
+        }
         Some(_) if total > 0 => format!("{total} MB · closing an app frees its memory"),
         Some(_) => "Closing an app frees its memory".to_owned(),
     };
@@ -4192,11 +4195,18 @@ fn running_panel(out: &mut Scene, state: &State, assets: &Assets) {
     };
     for (i, app) in apps.iter().take(shown).enumerate() {
         let mut detail = app.mb.map(|mb| format!("{mb} MB")).unwrap_or_default();
-        if app.foreground {
+        let tag = if app.foreground {
+            Some("Last used")
+        } else if app.ready {
+            Some("Kept ready")
+        } else {
+            None
+        };
+        if let Some(tag) = tag {
             detail = if detail.is_empty() {
-                "Last used".into()
+                tag.into()
             } else {
-                format!("Last used · {detail}")
+                format!("{tag} · {detail}")
             };
         }
         row(i, Target::RunningApp(i), "close", &app.title, detail);

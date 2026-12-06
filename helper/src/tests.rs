@@ -31,6 +31,12 @@ struct Fixture {
     uptime: Cell<u64>,
     app_known: Cell<bool>,
     next_pid: Cell<u32>,
+    /// SAM's running list (`running`), changed by preload starts and closes.
+    running: RefCell<Vec<Value>>,
+    /// The preload manager's list (`getPreloadPolicy`).
+    policy: RefCell<Vec<Value>>,
+    /// Apps that come to the front even when started hidden.
+    shows: RefCell<Vec<String>>,
 }
 
 impl Fixture {
@@ -52,6 +58,9 @@ impl Fixture {
             uptime: Cell::new(30_000),
             app_known: Cell::new(true),
             next_pid: Cell::new(1000),
+            running: RefCell::new(vec![]),
+            policy: RefCell::new(vec![]),
+            shows: RefCell::new(vec![]),
         };
         for dir in [
             "/var/lib/webosbrew/init.d",
@@ -254,9 +263,33 @@ impl System for Fixture {
         }
         let reply = match method {
             "getForegroundAppInfo" => json!({"returnValue": true, "appId": *self.front.borrow()}),
+            "launch" if payload.get("preload").is_some() => {
+                let id = payload["id"].as_str().unwrap().to_owned();
+                if self.shows.borrow().contains(&id) {
+                    *self.front.borrow_mut() = id.clone();
+                }
+                let web = system::json(self, format!("/usr/palm/applications/{id}/appinfo.json"))
+                    .is_ok_and(|a| a["type"] == "web");
+                self.running
+                    .borrow_mut()
+                    .push(json!({"id": id, "appType": if web { "web" } else { "native_builtin" }}));
+                json!({"returnValue": true})
+            }
             "launch" => {
                 *self.front.borrow_mut() = payload["id"].as_str().unwrap().into();
                 json!({"returnValue": true})
+            }
+            "running" => json!({"returnValue": true, "running": *self.running.borrow()}),
+            "closeByAppId" | "killApp" => {
+                let id = payload["id"]
+                    .as_str()
+                    .or(payload["appId"].as_str())
+                    .unwrap();
+                self.running.borrow_mut().retain(|e| e["id"] != id);
+                json!({"returnValue": true})
+            }
+            "getPreloadPolicy" => {
+                json!({"returnValue": true, "applications": *self.policy.borrow()})
             }
             "getAppInfo" if payload["id"] == APP => {
                 json!({"returnValue": self.app_known.get(), "errorText": "Invalid appId"})
@@ -1888,4 +1921,416 @@ fn a_tv_without_panel_hours_is_not_asked_every_sample() {
     f.advance(600_000);
     sampler.sample(&f);
     assert_eq!(asked(&f), 2);
+}
+
+// ---------------------------------------------------------------- ready apps
+
+mod ready {
+    use super::*;
+    use crate::warmup::{self, Warmup};
+
+    const MB: u64 = 1024;
+    const TOTAL: u64 = 3000 * MB;
+
+    /// Used memory in % of a 3000 MB TV.
+    fn memory(f: &Fixture, used_pct: u64) {
+        let available = TOTAL - TOTAL * used_pct / 100;
+        f.put(
+            "/proc/meminfo",
+            format!("MemTotal: {TOTAL} kB\nMemFree: 100 kB\nMemAvailable: {available} kB\n")
+                .as_bytes(),
+        );
+    }
+
+    fn lg(id: &str, mode: &str, mb: u64) -> Value {
+        json!({"id": id, "isEnabled": true, "isAllowed": true, "preloadMode": mode,
+               "preloadType": "periodic", "requiredMemory": mb})
+    }
+
+    /// A C4-like TV: LG preloads its list, Home (Splendid) in front, 60 % of the memory used.
+    fn tv() -> Fixture {
+        let f = Fixture::new();
+        *f.policy.borrow_mut() = vec![
+            lg("netflix", "full", 150),
+            lg("youtube.leanback.v4", "partial", 200),
+            lg("amazon", "full", 180),
+            lg("com.webos.app.browser", "full", 250),
+            json!({"id": HOME, "isEnabled": true, "isAllowed": true, "preloadMode": "criu",
+                   "extPolicy": ["memory"]}),
+            lg("com.webos.app.livetv", "full", 60),
+            lg("com.webos.app.hdmi1", "full", 40),
+        ];
+        for id in [
+            "netflix",
+            "youtube.leanback.v4",
+            "amazon",
+            "com.webos.app.browser",
+            "com.webos.app.livetv",
+            "com.webos.app.hdmi1",
+        ] {
+            f.running
+                .borrow_mut()
+                .push(json!({"id": id, "appType": "native_builtin"}));
+        }
+        f.put_json(
+            "/usr/palm/applications/org.jellyfin.webos/appinfo.json",
+            json!({"id": "org.jellyfin.webos", "type": "web"}),
+        );
+        f.put_json(
+            "/usr/palm/applications/com.moonlight-stream.moonlight/appinfo.json",
+            json!({"id": "com.moonlight-stream.moonlight", "type": "native"}),
+        );
+        f.put_json(
+            "/usr/palm/applications/com.disney.disneyplus-prod/appinfo.json",
+            json!({"id": "com.disney.disneyplus-prod", "type": "web"}),
+        );
+        *f.front.borrow_mut() = HOME.into();
+        memory(&f, 60);
+        f
+    }
+
+    fn plan(f: &Fixture, apps: usize, favourites: &[&str]) {
+        f.put_json(
+            warmup::PLAN,
+            json!({"apps": apps, "limit": 80, "favourites": favourites}),
+        );
+    }
+
+    /// One look every 5 s and a memory check every second, for `seconds`.
+    fn run(f: &Fixture, w: &mut Warmup, seconds: u64) {
+        for i in 0..seconds {
+            let now = f.uptime.get();
+            if i % 5 == 0 && w.active(f, &[]) {
+                let front = f.front.borrow().clone();
+                w.step(f, now, &front);
+            }
+            w.guard(f, now);
+            f.advance(1_000);
+        }
+    }
+
+    fn running(f: &Fixture) -> Vec<String> {
+        f.running
+            .borrow()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn policy_calls(f: &Fixture, enabled: bool) -> Vec<String> {
+        luna_calls(f, "setPreloadPolicy")
+            .into_iter()
+            .filter(|c| c.contains(&format!("\"isEnabled\":{enabled}")))
+            .map(|c| {
+                let payload: Value = serde_json::from_str(c.rsplit_once(' ').unwrap().1).unwrap();
+                payload["application"]["id"].as_str().unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    fn starts(f: &Fixture) -> Vec<String> {
+        luna_calls(f, "launch")
+            .into_iter()
+            .filter(|c| c.contains("\"preload\""))
+            .map(|c| {
+                let payload: Value = serde_json::from_str(c.rsplit_once(' ').unwrap().1).unwrap();
+                format!(
+                    "{} {}",
+                    payload["id"].as_str().unwrap(),
+                    payload["preload"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn nothing_happens_until_the_launcher_asks() {
+        let f = tv();
+        let mut w = Warmup::default();
+        run(&f, &mut w, 60);
+        assert!(luna_calls(&f, "getPreloadPolicy").is_empty());
+        assert!(luna_calls(&f, "setPreloadPolicy").is_empty());
+        assert!(starts(&f).is_empty());
+        assert_eq!(running(&f).len(), 6);
+    }
+
+    #[test]
+    fn lgs_list_is_switched_off_but_for_home_live_tv_and_inputs_and_its_unused_apps_close() {
+        let f = tv();
+        plan(&f, 3, &["netflix", "amazon", "org.jellyfin.webos"]);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 1);
+        assert_eq!(
+            policy_calls(&f, false),
+            vec![
+                "netflix",
+                "youtube.leanback.v4",
+                "amazon",
+                "com.webos.app.browser"
+            ]
+        );
+        // The entry goes back as LG had it, only switched off.
+        assert!(luna_calls(&f, "setPreloadPolicy")[0].contains(
+            r#"{"application":{"id":"netflix","isAllowed":true,"isEnabled":false,"preloadMode":"full","preloadType":"periodic","requiredMemory":150}}"#
+        ));
+        // Ready (the favourites, nothing used yet) stay; LG's others go; Live TV and inputs stay.
+        assert_eq!(
+            running(&f),
+            vec![
+                "netflix",
+                "amazon",
+                "com.webos.app.livetv",
+                "com.webos.app.hdmi1"
+            ]
+        );
+        // LG switches its list on again at each switch-on: switched off again.
+        f.policy.borrow_mut()[1]["isEnabled"] = json!(true);
+        run(&f, &mut w, 65);
+        assert_eq!(
+            policy_calls(&f, false)
+                .iter()
+                .filter(|id| *id == "youtube.leanback.v4")
+                .count(),
+            2
+        );
+        // Off: LG gets its preloading back, as it had it.
+        plan(&f, 0, &[]);
+        run(&f, &mut w, 5);
+        let mut back = policy_calls(&f, true);
+        back.sort();
+        assert_eq!(
+            back,
+            vec![
+                "amazon",
+                "com.webos.app.browser",
+                "netflix",
+                "youtube.leanback.v4"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_last_apps_used_are_started_hidden_one_at_a_time_favourites_filling_in() {
+        let f = tv();
+        f.running.borrow_mut().clear();
+        plan(&f, 3, &["amazon", "org.jellyfin.webos", "netflix"]);
+        let mut w = Warmup::default();
+        // Used: Moonlight (cannot start hidden), then YouTube, each a while in front.
+        for app in ["com.moonlight-stream.moonlight", "youtube.leanback.v4"] {
+            *f.front.borrow_mut() = app.into();
+            run(&f, &mut w, 15);
+        }
+        assert!(
+            starts(&f).is_empty(),
+            "nothing starts while another app is in front"
+        );
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 4);
+        assert!(starts(&f).is_empty(), "Home settles first");
+        run(&f, &mut w, 6);
+        // YouTube (last used, in LG's own mode), then the favourites fill the places.
+        assert_eq!(starts(&f), vec!["youtube.leanback.v4 partial"]);
+        run(&f, &mut w, 30);
+        assert_eq!(
+            starts(&f),
+            vec!["youtube.leanback.v4 partial", "amazon full"]
+        );
+        run(&f, &mut w, 60);
+        assert_eq!(
+            starts(&f),
+            vec![
+                "youtube.leanback.v4 partial",
+                "amazon full",
+                "org.jellyfin.webos full"
+            ]
+        );
+        // Three are ready: Netflix, the fourth, is not started.
+        run(&f, &mut w, 120);
+        assert_eq!(starts(&f).len(), 3);
+        assert_eq!(*f.front.borrow(), HOME);
+        let status = system::json(&f, warmup::STATUS).unwrap();
+        assert_eq!(status["ready"].as_array().unwrap().len(), 3);
+        // The order is kept over a restart of the helper.
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(
+            saved["recent"],
+            json!(["youtube.leanback.v4", "com.moonlight-stream.moonlight"])
+        );
+    }
+
+    #[test]
+    fn an_app_starts_only_if_memory_stays_under_the_limit() {
+        let f = tv();
+        f.running.borrow_mut().clear();
+        plan(&f, 3, &["netflix"]);
+        // 75 % used: Netflix's 150 MB (5 %) would take it to 80 %, past the 2-point margin.
+        memory(&f, 75);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 60);
+        assert!(starts(&f).is_empty());
+        memory(&f, 70);
+        run(&f, &mut w, 30);
+        assert_eq!(starts(&f), vec!["netflix full"]);
+    }
+
+    #[test]
+    fn a_start_that_took_memory_over_the_limit_is_closed_and_left_alone() {
+        let f = tv();
+        f.running.borrow_mut().clear();
+        plan(&f, 1, &["netflix"]);
+        memory(&f, 70);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 10);
+        assert_eq!(starts(&f), vec!["netflix full"]);
+        // It took far more than LG said: 82 % once it settled.
+        memory(&f, 82);
+        run(&f, &mut w, 25);
+        assert!(!running(&f).contains(&"netflix".to_owned()));
+        memory(&f, 60);
+        run(&f, &mut w, 300);
+        assert_eq!(starts(&f).len(), 1, "left alone for half an hour");
+        // Its measured size (12 % of 3000 MB) is what counts next time.
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["sizes"]["netflix"], json!(360));
+    }
+
+    #[test]
+    fn ready_apps_close_least_wanted_first_when_the_app_in_front_needs_memory() {
+        let f = tv();
+        f.running.borrow_mut().clear();
+        plan(&f, 3, &["netflix", "amazon", "org.jellyfin.webos"]);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 120);
+        assert_eq!(starts(&f).len(), 3);
+        // Netflix opened from Home, then Disney+ (not ready) takes memory over the limit.
+        *f.front.borrow_mut() = "netflix".into();
+        run(&f, &mut w, 5);
+        *f.front.borrow_mut() = "com.disney.disneyplus-prod".into();
+        f.running
+            .borrow_mut()
+            .push(json!({"id": "com.disney.disneyplus-prod", "appType": "web"}));
+        memory(&f, 90);
+        run(&f, &mut w, 1);
+        // The least wanted first (Jellyfin, a web app, through WebAppMgr), one at a time.
+        assert_eq!(luna_calls(&f, "killApp").len(), 1);
+        assert!(!running(&f).contains(&"org.jellyfin.webos".to_owned()));
+        run(&f, &mut w, 1);
+        assert_eq!(
+            luna_calls(&f, "closeByAppId").len(),
+            0,
+            "a few seconds apart"
+        );
+        memory(&f, 81);
+        run(&f, &mut w, 4);
+        assert_eq!(running(&f), vec!["netflix", "com.disney.disneyplus-prod"]);
+        // Under the limit: nothing more closes, and the app in front is never closed.
+        memory(&f, 79);
+        run(&f, &mut w, 30);
+        assert_eq!(running(&f), vec!["netflix", "com.disney.disneyplus-prod"]);
+        // Nothing starts again until Home is back in front, under the limit.
+        let before = starts(&f).len();
+        run(&f, &mut w, 60);
+        assert_eq!(starts(&f).len(), before);
+        *f.front.borrow_mut() = HOME.into();
+        memory(&f, 60);
+        f.running
+            .borrow_mut()
+            .retain(|e| e["id"] != "com.disney.disneyplus-prod");
+        run(&f, &mut w, 30);
+        assert!(starts(&f).len() > before);
+    }
+
+    #[test]
+    fn an_app_that_comes_to_the_front_twice_when_started_hidden_is_not_started_again() {
+        let jellyfin = "org.jellyfin.webos";
+        let f = tv();
+        f.running.borrow_mut().clear();
+        f.shows.borrow_mut().push(jellyfin.into());
+        plan(&f, 1, &[jellyfin, "netflix"]);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 10);
+        assert_eq!(starts(&f), vec!["org.jellyfin.webos full"]);
+        // Left in front: it may be someone opening it just then.
+        run(&f, &mut w, 10);
+        assert_eq!(*f.front.borrow(), jellyfin);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["suspects"], json!([jellyfin]));
+        assert_eq!(saved["shows"], json!([]));
+        // Closed, and back on Home: tried once more, and it comes to the front again.
+        f.running.borrow_mut().retain(|e| e["id"] != jellyfin);
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 10);
+        assert_eq!(starts(&f).len(), 2);
+        assert_eq!(*f.front.borrow(), jellyfin);
+        run(&f, &mut w, 5);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["suspects"], json!([]));
+        assert_eq!(saved["shows"], json!([jellyfin]));
+        // Not started again: the next app takes the place.
+        f.running.borrow_mut().retain(|e| e["id"] != jellyfin);
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 20);
+        assert_eq!(
+            starts(&f),
+            vec![
+                "org.jellyfin.webos full",
+                "org.jellyfin.webos full",
+                "netflix full"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_app_opened_as_it_started_hidden_stays_ready_once_it_stays_hidden() {
+        let jellyfin = "org.jellyfin.webos";
+        let f = tv();
+        f.running.borrow_mut().clear();
+        f.shows.borrow_mut().push(jellyfin.into());
+        plan(&f, 1, &[jellyfin]);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 15);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["suspects"], json!([jellyfin]));
+        // The next start stays behind Home: it was someone opening it, so it is forgotten.
+        f.shows.borrow_mut().clear();
+        f.running.borrow_mut().retain(|e| e["id"] != jellyfin);
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 35);
+        assert_eq!(starts(&f).len(), 2);
+        assert_eq!(*f.front.borrow(), HOME);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["suspects"], json!([]));
+        assert_eq!(saved["shows"], json!([]));
+        assert_eq!(running(&f), vec![jellyfin]);
+    }
+
+    #[test]
+    fn safe_mode_gives_lg_its_list_back() {
+        let f = tv();
+        plan(&f, 3, &["netflix"]);
+        let mut w = Warmup::default();
+        run(&f, &mut w, 5);
+        assert!(!policy_calls(&f, false).is_empty());
+        safety::enter_safe_mode(&f, "test").unwrap();
+        run(&f, &mut w, 5);
+        assert!(!policy_calls(&f, true).is_empty());
+        assert!(!w.active(&f, &[]));
+    }
+
+    #[test]
+    fn the_supervisor_keeps_apps_ready() {
+        let f = tv();
+        plan(&f, 3, &["netflix"]);
+        let mut s = Supervisor::new(&f, DIR.into());
+        for _ in 0..30 {
+            s.tick(&[]);
+            f.advance(1_000);
+        }
+        assert_eq!(policy_calls(&f, false).len(), 4);
+        // Forgetting Continue watching's history forgets the apps used too.
+        system::write(&f, safety::REQUEST, b"forget-played\n", 0o644).unwrap();
+        s.tick(&[]);
+        let saved = system::json(&f, warmup::SAVED).unwrap();
+        assert_eq!(saved["recent"], json!([]));
+    }
 }

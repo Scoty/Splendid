@@ -18,6 +18,8 @@ pub struct RunningApp {
     pub foreground: bool,
     /// Web apps are ended through WebAppMgr: closeByAppId only sends them to the background.
     pub web: bool,
+    /// Kept ready by Splendid (Settings › System › TV controls › Keep apps ready).
+    pub ready: bool,
 }
 
 /// Never listed or closed: Splendid itself, LG's Home, inputs, Live TV and the system's own
@@ -163,6 +165,7 @@ pub fn running(
                 mb: None,
                 foreground: id == foreground,
                 web: entry["appType"] == "web",
+                ready: false,
             },
             pid_of(entry),
         ));
@@ -393,6 +396,7 @@ pub fn demo_running() -> Vec<RunningApp> {
         mb: Some(mb),
         foreground,
         web,
+        ready: id == "youtube.leanback.v4",
     })
     .collect()
 }

@@ -9,6 +9,7 @@
 //! - [`agent`]: the outbound connection to a Splendid server for remote debugging and control.
 //! - [`packages`]: Splendid Player and the web player, installed from Splendid's GitHub release.
 //! - [`webos`]: LG behaviour answered for Home: the screen-saver timer and the preload manager.
+//! - [`warmup`]: ready apps, the last apps used kept loaded in place of LG's preload list.
 //!
 //! No SDL, GL, image decoding or browser engine is linked here: the thing that restores LG Home
 //! must not depend on the thing that might have broken it.
@@ -21,6 +22,7 @@ pub mod safety;
 pub mod supervise;
 pub mod system;
 pub mod telemetry;
+pub mod warmup;
 pub mod webos;
 pub mod youtube;
 

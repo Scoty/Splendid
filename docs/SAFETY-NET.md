@@ -92,6 +92,17 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   (the preload manager forgets it when it restarts and at each switch-on) and gives LG's Home its
   preloading back with the place. A TV that refuses (a C5 on webOS 11.2 did) is logged once and
   asked again every 10 minutes.
+- **Ready apps** (Settings › System › TV controls › Keep apps ready, `helper/src/warmup.rs`). The
+  preload manager also keeps a firmware list of apps loaded, used or not (a C4: Netflix, YouTube,
+  Prime Video and the browser), and loads them again minutes after they close. With ready apps on
+  (the last 3 used, Home's first favourites filling in), the supervisor switches that list off
+  each minute and after a wake, but never for Home, Live TV or the inputs, and closes what LG
+  loaded that nobody opened. While Home is in front it loads the ready apps hidden, one at a time
+  (SAM's `launch` with `preload`, in LG's own mode), only while used memory stays under the limit
+  (80 % by default) with the app's measured size added. Over the limit, ready apps behind the app
+  in front close, least wanted first, and nothing loads again until Home is back under the limit.
+  An app that comes to the front when loaded hidden is never loaded again. Off, in safe mode or
+  when Splendid is removed, LG gets its list back.
 - **Priority.** The launcher runs at nice -10 for steadier frames on a TV whose load average sits
   near 30: it sets that itself as Home (as root); otherwise the supervisor sets it for each new
   launcher's threads.

@@ -264,6 +264,7 @@ fn effects(
                     eprintln!("{error}");
                     state.notify(state.preferences.language.t("savedError"));
                 }
+                ready_flag(state);
             }
             Effect::Root(change) => platform.send(Request::Root(change)),
             Effect::Tv(change) => platform.send(Request::Tv(change)),
@@ -1600,6 +1601,19 @@ fn continue_flag(state: &State) {
     }
 }
 
+/// Ready apps: the root helper keeps the last apps used loaded (helper/src/warmup.rs) as the
+/// launcher asks in its inbox. Written when it changes: a choice, the favourites, the app list.
+fn ready_flag(state: &State) {
+    let Some(inbox) = safety_link::run_dir(cfg!(feature = "webos")).map(|d| d.join("inbox")) else {
+        return;
+    };
+    let plan = home_care::ready_plan(state);
+    let path = inbox.join("warmup");
+    if inbox.is_dir() && std::fs::read(&path).ok().as_deref() != Some(plan.as_bytes()) {
+        let _ = storage::write_file(&path, plan);
+    }
+}
+
 /// What Splendid itself launched or played, for the row's order.
 fn note_played(state: &mut State, key: &str, preferences: &std::path::Path) {
     if !state.addon_on(addons::Addon::ContinueWatching) {
@@ -2341,6 +2355,7 @@ fn run() -> Result<(), String> {
         &home_service,
     );
     continue_flag(&state);
+    ready_flag(&state);
     startup_stage("preferences and workers");
 
     if webos {
@@ -2846,6 +2861,7 @@ fn run() -> Result<(), String> {
                         state.preferences.language,
                     );
                     state.set_inventory(inventory, warning);
+                    ready_flag(&state);
                     if initial_focus
                         && state.focus == Target::Nav(0)
                         && state.page == state::Page::Home

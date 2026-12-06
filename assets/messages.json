@@ -1259,6 +1259,13 @@
     "zh": "为主页选 6 个。选得更多，这一行就能左右滚动。",
     "pt": "Escolha 6 para o Início. Com mais, a fileira rola."
   },
+  "setupReadyNote": {
+    "en": "Your first {n} stay loaded, so they open at once, until your last {n} used take their place. It is LG's own preloading, improved, and why memory looks full.",
+    "de": "Deine ersten {n} bleiben geladen und öffnen sofort, bis deine {n} zuletzt genutzten sie ablösen. Das ist LGs eigenes Vorladen, verbessert, und darum wirkt der Speicher voll.",
+    "es": "Las {n} primeras quedan cargadas y se abren al instante, hasta que las {n} últimas que usaste ocupan su lugar. Es la precarga de LG, mejorada, y por eso la memoria parece llena.",
+    "zh": "前 {n} 个会保持加载，打开即用；之后换成你最近用过的 {n} 个。这是 LG 自带的预加载，只是更好用，也是内存看起来很满的原因。",
+    "pt": "Os {n} primeiros ficam carregados e abrem na hora, até os {n} últimos que você usou tomarem o lugar. É o pré-carregamento da LG, melhorado, e por isso a memória parece cheia."
+  },
   "setupChosen": {
     "en": "{n} chosen",
     "de": "{n} ausgewählt",

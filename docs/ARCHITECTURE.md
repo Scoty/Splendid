@@ -43,7 +43,9 @@
 - **TV controls** (`src/tv_controls.rs`): settings and power actions over luna, root actions via
   the Homebrew Channel's elevated `exec`.
 - **Home and apps** (`src/home_care.rs`, `src/tv_apps.rs`): the apps-in-memory panel, removing
-  apps, the remote's battery, pixel shift, the screen-saver hand-off and the idle power-off.
+  apps, the remote's battery, pixel shift, the screen-saver hand-off and the idle power-off. Ready
+  apps (the last apps used, kept loaded in place of LG's preload list) are the root helper's
+  (`helper/src/warmup.rs`); the launcher only writes the choice to `inbox/warmup`.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 

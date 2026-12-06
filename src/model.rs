@@ -326,6 +326,12 @@ pub struct Preferences {
     pub tv_saver_handoff: bool,
     /// Hours without the remote on Home before the TV turns itself off (0 = never).
     pub idle_off_hours: u8,
+    /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
+    /// in place of LG's preload list (0: LG's own list).
+    pub ready_apps: u8,
+    /// Ready apps load only while used memory stays under this % of the RAM, and close when the
+    /// app in front takes it over.
+    pub ready_limit: u8,
     /// The first-run setup is still to be done: Splendid started without a settings file, and
     /// the setup was neither finished nor skipped. A file saved before the setup existed reads
     /// as false, so an update never asks again.
@@ -384,6 +390,8 @@ impl Default for Preferences {
             pixel_shift: true,
             tv_saver_handoff: true,
             idle_off_hours: 0,
+            ready_apps: 3,
+            ready_limit: 80,
             setup_pending: false,
         }
     }
