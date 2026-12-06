@@ -1788,3 +1788,20 @@ fn launchers_that_die_between_two_scans_still_count_as_crashes() {
         "the crash ladder fired"
     );
 }
+
+#[test]
+fn a_bad_build_is_never_confirmed_and_a_refused_rollback_marks_nothing() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    // No snapshot yet: the requested rollback is refused and 0.1.0 is not marked bad.
+    f.put(safety::PID, std::process::id().to_string().as_bytes());
+    f.put(safety::REQUEST, b"rollback\n");
+    s.tick(&[]);
+    assert!(safety::bad_versions(&f).is_empty());
+    // A version remembered as bad runs healthily but never becomes last-known-good.
+    safety::mark_bad(&f, "0.1.0");
+    run_healthy(&f, &mut s, "0.1.0");
+    assert!(safety::confirmed_version(&f).is_none());
+    assert!(safety::lkg_version(&f).is_none());
+}

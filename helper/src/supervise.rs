@@ -474,6 +474,8 @@ impl<'a, S: System> Supervisor<'a, S> {
         if now.saturating_sub(since) >= safety::HEALTHY_MS
             && now >= self.confirm_retry_at
             && safety::confirmed_version(system).as_deref() != Some(beat.version.as_str())
+            // A build that crash-looped or was rolled back is never trusted again.
+            && !safety::bad_versions(system).contains(&beat.version)
         {
             if self.confirm(&beat.version) {
                 self.confirm_failures = 0;
@@ -584,11 +586,13 @@ impl<'a, S: System> Supervisor<'a, S> {
                     self.dismissed.push(pid);
                     let _ = system.signal(pid, true);
                 }
-                if let Some(v) = safety::installed_version(system, &self.app_dir) {
-                    safety::mark_bad(system, &v);
-                }
+                let installed = safety::installed_version(system, &self.app_dir);
                 match safety::rollback(system, &self.app_dir) {
                     Ok(good) => {
+                        // Only a build that was really replaced is remembered as bad.
+                        if let Some(v) = installed {
+                            safety::mark_bad(system, &v);
+                        }
                         system::toast(system, &format!("Restored Splendid {good}"));
                         let _ = self.home().launch(HOME);
                     }
