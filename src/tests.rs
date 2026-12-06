@@ -226,6 +226,7 @@ fn auto_input_visibility_requires_a_positive_connection_report() {
         port: "HDMI 1".into(),
         connected: None,
         signal: None,
+        cec: false,
     };
     assert!(!preferences.input_visible(&input));
     input.connected = Some(true);
@@ -239,6 +240,57 @@ fn auto_input_visibility_requires_a_positive_connection_report() {
         .insert(input.id.clone(), InputMode::On);
     input.connected = Some(false);
     assert!(preferences.input_visible(&input));
+}
+
+#[test]
+fn auto_keeps_a_sleeping_hdmi_cec_device_on_home() {
+    let preferences = Preferences::default();
+    // A Fire TV asleep: cable in, no picture.
+    let mut input = Input {
+        id: "com.webos.app.hdmi2".into(),
+        title: "HDMI 2".into(),
+        port: "HDMI 2".into(),
+        connected: Some(true),
+        signal: Some(false),
+        cec: false,
+    };
+    assert!(!preferences.input_visible(&input));
+    // It answers over HDMI-CEC, so switching to it wakes it.
+    input.cec = true;
+    assert!(preferences.input_visible(&input));
+    // Cable out: gone, whatever the last CEC list said.
+    input.connected = Some(false);
+    assert!(!preferences.input_visible(&input));
+    // Awake and sending a picture: shown with or without CEC.
+    input.cec = false;
+    input.connected = Some(true);
+    input.signal = Some(true);
+    assert!(preferences.input_visible(&input));
+    // A C4 with its Fire TV Stick asleep on HDMI 3 (eim replies, trimmed): CEC still lists
+    // it, powered off. HDMI 1 has a cable but no picture and no CEC device: hidden.
+    let raw = serde_json::json!([
+        {"id": "HDMI_1", "label": "HDMI 1", "port": 1, "connected": true,
+         "appId": "com.webos.app.hdmi1", "hdmiPlugIn": true, "hdmiSignalExist": false,
+         "subList": [], "subCount": 0},
+        {"id": "HDMI_2", "label": "HDMI 2", "port": 2, "connected": true,
+         "appId": "com.webos.app.hdmi2", "hdmiPlugIn": false, "hdmiSignalExist": false,
+         "subList": [], "subCount": 0},
+        {"id": "HDMI_3", "label": "Fire TV Stick", "port": 3, "connected": true,
+         "appId": "com.webos.app.hdmi3", "hdmiPlugIn": true, "hdmiSignalExist": false,
+         "subList": [{"id": "SIMPLINK", "portId": 3, "depth": 1, "osdName": "Fire TV Stick",
+                      "cecpDevType": 4, "cecPower": "Off"}], "subCount": 1}
+    ]);
+    let signals = crate::platform::parse_signals(&serde_json::json!({"returnValue": true,
+        "HDMI1": {"5v": "TRUE", "signal": "FALSE"}, "HDMI2": {"5v": "FALSE", "signal": "FALSE"},
+        "HDMI3": {"5v": "TRUE", "signal": "FALSE"}, "HDMI4": {"5v": "FALSE", "signal": "FALSE"}}));
+    let mut inputs = crate::platform::normalize_inputs(&raw).unwrap();
+    crate::model::apply_signals(&mut inputs, &signals);
+    let shown: Vec<&str> = inputs
+        .iter()
+        .filter(|i| preferences.input_visible(i))
+        .map(|i| i.title.as_str())
+        .collect();
+    assert_eq!(shown, ["Fire TV Stick"]);
 }
 
 #[test]
@@ -1367,6 +1419,7 @@ fn custom_input_names_keep_the_label_port_and_status_as_detail() {
         port: "HDMI 2".into(),
         connected: Some(true),
         signal: None,
+        cec: true,
     };
     let language = preferences.language;
     let status = |preferences: &Preferences| {
@@ -4041,4 +4094,173 @@ fn downloads_are_saved_whole_or_not_at_all() {
         "nothing left behind"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn only_a_first_start_without_settings_asks_for_the_setup() {
+    let directory =
+        std::env::temp_dir().join(format!("splendid-setup-test-{}", std::process::id()));
+    let path = directory.join("preferences.json");
+    let _ = std::fs::remove_dir_all(&directory);
+    // No settings file: a fresh install.
+    assert!(storage::load(&path).unwrap().setup_pending);
+    // A file saved before the setup existed has no such key: an update, never asked.
+    let mut saved = serde_json::to_value(Preferences::default()).unwrap();
+    saved.as_object_mut().unwrap().remove("setup_pending");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(!storage::load(&path).unwrap().setup_pending);
+    // A setup still to finish stays pending across a restart.
+    let pending = Preferences {
+        setup_pending: true,
+        ..Preferences::default()
+    };
+    storage::save(&path, &pending).unwrap();
+    assert!(storage::load(&path).unwrap().setup_pending);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn setup_steps_save_each_choice_and_finish_on_home() {
+    let mut state = State::new(Preferences {
+        setup_pending: true,
+        ..Preferences::default()
+    });
+    state.set_inventory(demo_inventory(), None);
+    state.open_setup(false);
+    let step = |state: &State| state.setup.as_ref().map(|s| s.step.index());
+    assert_eq!(step(&state), Some(0));
+    assert_eq!(state.focus, Target::SetupNext);
+    // Welcome: the language, then Get started.
+    state.focus = Target::SetupChoice(1);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.language, crate::i18n::Language::ALL[1]);
+    state.focus = Target::SetupChoice(0);
+    state.activate();
+    state.focus = Target::SetupNext;
+    assert!(state.activate().is_empty());
+    // Greeting: focus starts on the current style; Down reaches Continue.
+    assert_eq!(step(&state), Some(1));
+    assert_eq!(state.focus, Target::SetupChoice(0));
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::SetupChoice(1));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.greeting_style,
+        crate::weather_phrases::GreetingStyle::Rude
+    );
+    // The name, typed on the keyboard, comes back to its row.
+    state.focus = Target::SetupName;
+    assert!(state.activate().is_empty());
+    assert!(state.text_input_active());
+    state.text("Ana");
+    assert_eq!(state.finish_text_input(), vec![Effect::Save]);
+    assert_eq!(state.preferences.greeting_name, "Ana");
+    assert_eq!(state.focus, Target::SetupName);
+    assert!(state.setup.is_some());
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::SetupNext);
+    state.activate();
+    // Clock.
+    assert_eq!(step(&state), Some(2));
+    assert_eq!(state.focus, Target::SetupChoice(0));
+    state.focus = Target::SetupChoice(1);
+    state.activate();
+    assert!(state.preferences.hour_24);
+    state.focus = Target::SetupNext;
+    state.activate();
+    // Weather: the search field first, then the unit.
+    assert_eq!(step(&state), Some(3));
+    assert_eq!(state.focus, Target::SetupQuery);
+    state.focus = Target::SetupUnit(1);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.temperature_unit,
+        crate::weather::Unit::Fahrenheit
+    );
+    state.focus = Target::SetupNext;
+    state.activate();
+    // Favorites: Home's six are chosen; a seventh is added at the end.
+    assert_eq!(step(&state), Some(4));
+    assert_eq!(state.focus, Target::SetupApp(0));
+    let before = state.setup_chosen();
+    assert_eq!(before.len(), 6);
+    let extra = state
+        .setup_apps()
+        .iter()
+        .position(|app| !before.contains(&app.id))
+        .unwrap();
+    let extra_id = state.setup_apps()[extra].id.clone();
+    state.preferences.hidden.push(extra_id.clone());
+    state.focus = Target::SetupApp(extra);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    let chosen = state.setup_chosen();
+    assert_eq!(chosen.len(), 7);
+    assert_eq!(chosen.last(), Some(&extra_id));
+    assert!(!state.preferences.hidden.contains(&extra_id));
+    // Chosen again: taken off.
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.setup_chosen(), before);
+    state.activate();
+    // Done: saved, not asked again, back on Home.
+    state.focus = Target::SetupNext;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.setup.is_none());
+    assert!(state.setup_closing.is_some());
+    assert!(!state.preferences.setup_pending);
+    assert_eq!(state.page, Page::Home);
+    assert!(matches!(state.focus, Target::App(_)));
+}
+
+#[test]
+fn first_setup_cannot_be_backed_out_of_but_can_be_skipped() {
+    let mut state = ready();
+    state.preferences.setup_pending = true;
+    state.open_setup(false);
+    // Back on the first step stays: the setup is the only thing on screen.
+    assert!(state.back().is_empty());
+    assert!(state.setup.is_some());
+    state.focus = Target::SetupNext;
+    state.activate();
+    assert!(state.back().is_empty());
+    assert_eq!(state.setup.as_ref().unwrap().step.index(), 0);
+    // Skip ends it for good.
+    state.focus = Target::SetupSkip;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.setup.is_none());
+    assert!(!state.preferences.setup_pending);
+}
+
+#[test]
+fn settings_runs_the_setup_again_and_back_returns_to_its_row() {
+    let mut state = ready();
+    state.open(2);
+    state.focus = Target::Sidebar(0);
+    state.activate();
+    assert!(
+        controls(&state)
+            .iter()
+            .any(|c| c.target == Target::Setting(crate::state::RUN_SETUP_ROW))
+    );
+    state.focus = Target::Setting(crate::state::RUN_SETUP_ROW);
+    assert!(state.activate().is_empty());
+    assert!(state.setup.is_some());
+    assert!(!state.preferences.setup_pending);
+    assert!(
+        controls(&state)
+            .iter()
+            .all(|c| !matches!(c.target, Target::Setting(_) | Target::Nav(_)))
+    );
+    assert_eq!(state.back(), vec![Effect::Save]);
+    assert!(state.setup.is_none());
+    assert_eq!(state.page, Page::Settings);
+    assert_eq!(state.focus, Target::Setting(crate::state::RUN_SETUP_ROW));
+}
+
+#[test]
+fn the_tv_settings_circle_says_tv_settings() {
+    let state = ready();
+    let circles = view::header_circle_targets(&state);
+    assert_eq!(circles[0].0, Target::TvSettings);
+    assert_eq!(circles[0].2, "TV settings");
 }

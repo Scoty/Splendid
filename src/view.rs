@@ -30,6 +30,8 @@ mod movie_view;
 mod player_view;
 #[path = "settings_art.rs"]
 mod settings_art;
+#[path = "setup_view.rs"]
+mod setup_view;
 #[path = "smart_home_settings_view.rs"]
 mod smart_home_settings_view;
 #[path = "stacks_view.rs"]
@@ -974,6 +976,9 @@ pub fn scene_with_pill(
     if state.widget_detail.is_some() {
         widgets_view::detail(&mut out, state, assets);
     }
+    if state.setup.is_some() || state.setup_closing.is_some() {
+        setup_view::setup_page(&mut out, state, assets, now);
+    }
     if state.playback.is_some() {
         player_view::draw(&mut out, state, assets);
         out.body_range = 0..0;
@@ -1201,7 +1206,7 @@ pub(crate) fn header_circle_targets(state: &State) -> Vec<(Target, String, Strin
     let mut items = vec![(
         Target::TvSettings,
         "settings".to_owned(),
-        state.preferences.language.t("settings").to_owned(),
+        state.preferences.language.t("tvSettings").to_owned(),
     )];
     for input in state
         .inventory
@@ -3001,6 +3006,13 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                     } else {
                         state.preferences.greeting_name.as_str()
                     }),
+                    true,
+                ),
+                (
+                    crate::state::RUN_SETUP_ROW,
+                    "runSetup",
+                    "sparkles",
+                    None,
                     true,
                 ),
             ]

@@ -125,6 +125,19 @@ vector icons/logos and text. The wallpaper/header are unmasked; no blur texture 
 TV editing uses the system keyboard through SDL-webOS. Desktop editing uses the custom panel.
 System text events update app/location queries; Done/Back stops editing and restores focus.
 
+### First-run setup
+
+Splendid opens a short setup over Home when it starts without a settings file (a fresh install):
+language, the greeting (Classic or Rude, and an optional name), the 12- or 24-hour clock, the
+weather place and unit, and the favorite apps. Each choice is saved as it is made. Done or
+**Skip setup** clears `setup_pending` in `preferences.json`, so it never opens again by itself; a
+file saved before the setup existed has no such key and reads as done, so an update never asks.
+Back steps back; on the first step it does nothing on a first start and returns to Settings when
+the setup was opened from **Settings › General › Run setup again**. Favorites start from Home's
+current six; picking more makes the Home row scroll, as before. Scripted desktop runs
+(`--script`) start on Home; the `setup` action opens the setup:
+`pnpm dev --preferences /tmp/p.json --script 'setup,enter' --screenshot .build/setup.png`.
+
 ## Splash images
 
 `pnpm assets` renders one 1920×1080 PNG per background into `.build/assets/splash/` from the shaded

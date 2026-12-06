@@ -915,10 +915,12 @@ pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {
         }
         let port = format!("HDMI {number}");
         let label = title(entry.get("label").and_then(Value::as_str), &port);
+        let cec = cec_name(entry);
         inputs.push(Input {
             id: id.into(),
+            cec: cec.is_some(),
             // What answers over HDMI-CEC (SIMPLINK) names the input better than LG's label.
-            title: cec_name(entry).unwrap_or(label),
+            title: cec.unwrap_or(label),
             port,
             // Some firmware reports `connected: true` for every existing port;
             // `hdmiPlugIn` is the actual cable state where it is provided.

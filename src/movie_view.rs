@@ -80,7 +80,7 @@ pub(super) struct Button<'a> {
     pub primary: bool,
     pub size: f32,
 }
-fn button_width(assets: &Assets, b: &Button) -> f32 {
+pub(super) fn button_width(assets: &Assets, b: &Button) -> f32 {
     let style = body(assets, b.size, if b.primary { 700 } else { 600 });
     let icon = if b.icon.is_some() { 26. + 12. } else { 0. };
     let label = if b.label.is_empty() {

@@ -1111,5 +1111,159 @@
     "es": "Splendid lo volverá a intentar sola.",
     "zh": "Splendid 会自动重试。",
     "pt": "A Splendid vai tentar de novo sozinha."
+  },
+  "setupWelcome": {
+    "en": "Welcome to Splendid",
+    "de": "Willkommen bei Splendid",
+    "es": "Bienvenido a Splendid",
+    "zh": "欢迎使用 Splendid",
+    "pt": "Boas-vindas ao Splendid"
+  },
+  "setupWelcomeHint": {
+    "en": "A few quick choices and Home is yours. You can change them all later in Settings.",
+    "de": "Ein paar kurze Entscheidungen, und Start gehört dir. Alles lässt sich später in den Einstellungen ändern.",
+    "es": "Unas pocas elecciones y el Inicio será tuyo. Puedes cambiarlas luego en Ajustes.",
+    "zh": "做几个简单的选择，主页就是你的了。之后都可以在设置中更改。",
+    "pt": "Algumas escolhas rápidas e o Início fica do seu jeito. Você pode mudar tudo depois em Ajustes."
+  },
+  "setupStart": {
+    "en": "Get started",
+    "de": "Los geht’s",
+    "es": "Empezar",
+    "zh": "开始",
+    "pt": "Começar"
+  },
+  "setupSkip": {
+    "en": "Skip setup",
+    "de": "Überspringen",
+    "es": "Omitir",
+    "zh": "跳过",
+    "pt": "Pular"
+  },
+  "setupContinue": {
+    "en": "Continue",
+    "de": "Weiter",
+    "es": "Continuar",
+    "zh": "继续",
+    "pt": "Continuar"
+  },
+  "setupStep": {
+    "en": "Step {n} of {total}",
+    "de": "Schritt {n} von {total}",
+    "es": "Paso {n} de {total}",
+    "zh": "第 {n} 步，共 {total} 步",
+    "pt": "Etapa {n} de {total}"
+  },
+  "setupGreetingTitle": {
+    "en": "Pick a greeting",
+    "de": "Wähle eine Begrüßung",
+    "es": "Elige un saludo",
+    "zh": "选择问候语",
+    "pt": "Escolha uma saudação"
+  },
+  "setupGreetingHint": {
+    "en": "The headline on Home. Rude follows the weather, and swears.",
+    "de": "Die Schlagzeile auf Start. Rude richtet sich nach dem Wetter und flucht, auf Englisch.",
+    "es": "El titular del Inicio. Rude sigue al tiempo y suelta palabrotas, en inglés.",
+    "zh": "主页上的大标题。Rude 跟着天气走，还会说英文粗话。",
+    "pt": "O título do Início. Rude acompanha o tempo e fala palavrões, em inglês."
+  },
+  "setupName": {
+    "en": "Your name",
+    "de": "Dein Name",
+    "es": "Tu nombre",
+    "zh": "你的名字",
+    "pt": "Seu nome"
+  },
+  "setupNameHint": {
+    "en": "Optional",
+    "de": "Optional",
+    "es": "Opcional",
+    "zh": "可选",
+    "pt": "Opcional"
+  },
+  "setupClockTitle": {
+    "en": "Choose a clock",
+    "de": "Wähle eine Uhr",
+    "es": "Elige un reloj",
+    "zh": "选择时钟格式",
+    "pt": "Escolha um relógio"
+  },
+  "setupClockHint": {
+    "en": "How the time looks on Home.",
+    "de": "So zeigt Start die Uhrzeit.",
+    "es": "Cómo se ve la hora en el Inicio.",
+    "zh": "主页上时间的显示方式。",
+    "pt": "Como a hora aparece no Início."
+  },
+  "setupWeatherTitle": {
+    "en": "Where are you?",
+    "de": "Wo bist du?",
+    "es": "¿Dónde estás?",
+    "zh": "你在哪里？",
+    "pt": "Onde você está?"
+  },
+  "setupWeatherHint": {
+    "en": "For the weather on Home. Search for your city or postcode.",
+    "de": "Für das Wetter auf Start. Suche nach deiner Stadt oder Postleitzahl.",
+    "es": "Para el tiempo en el Inicio. Busca tu ciudad o código postal.",
+    "zh": "用于主页上的天气。搜索你的城市或邮政编码。",
+    "pt": "Para o tempo no Início. Busque sua cidade ou CEP."
+  },
+  "setupNoPlace": {
+    "en": "No place yet. You can skip this and add one later.",
+    "de": "Noch kein Ort. Du kannst das überspringen und später einen hinzufügen.",
+    "es": "Aún no hay lugar. Puedes saltarlo y añadir uno más tarde.",
+    "zh": "尚未选择地点。可以跳过，稍后再添加。",
+    "pt": "Nenhum local ainda. Você pode pular e adicionar um depois."
+  },
+  "setupFavoritesTitle": {
+    "en": "Choose your favorite apps",
+    "de": "Wähle deine Lieblings-Apps",
+    "es": "Elige tus aplicaciones favoritas",
+    "zh": "选择你喜爱的应用",
+    "pt": "Escolha seus apps favoritos"
+  },
+  "setupFavoritesHint": {
+    "en": "Pick 6 for Home. Pick more and the row scrolls.",
+    "de": "Wähle 6 für Start. Bei mehr scrollt die Reihe.",
+    "es": "Elige 6 para el Inicio. Si eliges más, la fila se desplaza.",
+    "zh": "为主页选 6 个。选得更多，这一行就能左右滚动。",
+    "pt": "Escolha 6 para o Início. Com mais, a fileira rola."
+  },
+  "setupChosen": {
+    "en": "{n} chosen",
+    "de": "{n} ausgewählt",
+    "es": "{n} elegidas",
+    "zh": "已选 {n} 个",
+    "pt": "{n} escolhidos"
+  },
+  "setupLoadingApps": {
+    "en": "Looking for your apps…",
+    "de": "Apps werden gesucht…",
+    "es": "Buscando tus aplicaciones…",
+    "zh": "正在查找你的应用…",
+    "pt": "Procurando seus apps…"
+  },
+  "setupNoApps": {
+    "en": "No apps found yet. You can pick favorites later in Apps.",
+    "de": "Noch keine Apps gefunden. Favoriten kannst du später unter Apps wählen.",
+    "es": "Aún no hay aplicaciones. Puedes elegir favoritas luego en Aplicaciones.",
+    "zh": "还没有找到应用。之后可以在“应用”中挑选。",
+    "pt": "Nenhum app encontrado ainda. Você pode escolher favoritos depois em Apps."
+  },
+  "setupSaved": {
+    "en": "All set. Run setup again any time in Settings › General.",
+    "de": "Fertig. Die Einrichtung startest du jederzeit erneut unter Einstellungen › General.",
+    "es": "Listo. Puedes repetir la configuración en Ajustes › General.",
+    "zh": "设置完成。可随时在 设置 › General 中重新运行。",
+    "pt": "Tudo pronto. Refaça a configuração quando quiser em Ajustes › General."
+  },
+  "runSetup": {
+    "en": "Run setup again",
+    "de": "Einrichtung erneut starten",
+    "es": "Repetir la configuración",
+    "zh": "重新运行设置",
+    "pt": "Refazer a configuração"
   }
 }

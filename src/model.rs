@@ -80,6 +80,9 @@ pub struct Input {
     /// The source is sending a picture (eim getHDMISignalInfo); a sleeping
     /// device keeps the cable's 5 V but stops the signal.
     pub signal: Option<bool>,
+    /// A device answers on the port over HDMI-CEC (eim's SIMPLINK `subList`). It can be
+    /// asleep: switching to the input wakes it, so Auto keeps the input on Home.
+    pub cec: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -323,6 +326,10 @@ pub struct Preferences {
     pub tv_saver_handoff: bool,
     /// Hours without the remote on Home before the TV turns itself off (0 = never).
     pub idle_off_hours: u8,
+    /// The first-run setup is still to be done: Splendid started without a settings file, and
+    /// the setup was neither finished nor skipped. A file saved before the setup existed reads
+    /// as false, so an update never asks again.
+    pub setup_pending: bool,
 }
 
 impl Default for Preferences {
@@ -377,6 +384,7 @@ impl Default for Preferences {
             pixel_shift: true,
             tv_saver_handoff: true,
             idle_off_hours: 0,
+            setup_pending: false,
         }
     }
 }
@@ -418,9 +426,14 @@ impl Preferences {
         match self.input_modes.get(&input.id).copied().unwrap_or_default() {
             InputMode::On => true,
             InputMode::Off => false,
-            // Auto: shown while the device sends a picture; without a
-            // signal report, while the cable is plugged in.
-            InputMode::Auto => input.signal.unwrap_or(input.connected == Some(true)),
+            // Auto: shown while the device sends a picture, or while a device that
+            // HDMI-CEC can wake answers on it (a Fire TV or console asleep sends no
+            // picture); without a signal report, while the cable is plugged in.
+            InputMode::Auto => {
+                input.signal == Some(true)
+                    || (input.cec && input.connected != Some(false))
+                    || (input.signal.is_none() && input.connected == Some(true))
+            }
         }
     }
 
@@ -572,6 +585,7 @@ pub fn demo_inventory() -> Inventory {
                 port: "HDMI 1".into(),
                 connected: Some(true),
                 signal: None,
+                cec: false,
             },
             Input {
                 id: "com.webos.app.hdmi2".into(),
@@ -579,6 +593,7 @@ pub fn demo_inventory() -> Inventory {
                 port: "HDMI 2".into(),
                 connected: Some(true),
                 signal: None,
+                cec: false,
             },
             Input {
                 id: "com.webos.app.hdmi3".into(),
@@ -586,6 +601,7 @@ pub fn demo_inventory() -> Inventory {
                 port: "HDMI 3".into(),
                 connected: Some(false),
                 signal: None,
+                cec: false,
             },
         ],
     };
