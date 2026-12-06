@@ -308,6 +308,7 @@ async fn device(State(app): State<Shared>, headers: HeaderMap, Path(id): Path<St
     }
     let mut state = app.hub.snapshot(&id);
     state["history"] = app.hub.history(&id);
+    state["historyDay"] = app.hub.history_day(&id);
     Json(state).into_response()
 }
 

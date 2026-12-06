@@ -22,6 +22,60 @@ const LOG_BUFFER_BYTES: usize = 1024 * 1024;
 /// A status larger than this is replaced by a note.
 const STATUS_BYTES: usize = 64 * 1024;
 const HISTORY: usize = 720; // one hour at 5 s
+const DAY: usize = 1440; // one day at one minute
+
+/// The Performance charts' series, in the order [`series`] gives them.
+const SERIES: [&str; 10] = [
+    "cpu", "user", "sys", "io", "mem", "cache", "temp", "mhz", "rx", "tx",
+];
+
+fn series(t: &Telemetry) -> [Option<f32>; 10] {
+    let cache = match (t.mem_cache_mb, t.mem_total_mb) {
+        (Some(cache), Some(total)) if total > 0 => Some(cache as f32 / total as f32 * 100.),
+        _ => None,
+    };
+    [
+        t.cpu_percent,
+        t.cpu_user_percent,
+        t.cpu_system_percent,
+        t.cpu_iowait_percent,
+        t.mem_used_percent(),
+        cache,
+        t.temperature_c,
+        t.cpu_mhz.map(|m| m as f32),
+        t.net_rx_kbps,
+        t.net_tx_kbps,
+    ]
+}
+
+/// A minute of samples, averaged for the day chart.
+#[derive(Clone, Copy, Default)]
+pub struct Minute {
+    minute: u64,
+    sum: [f64; 10],
+    count: [u32; 10],
+}
+
+impl Minute {
+    fn add(&mut self, values: [Option<f32>; 10]) {
+        for (i, value) in values.into_iter().enumerate() {
+            if let Some(v) = value.filter(|v| v.is_finite()) {
+                self.sum[i] += f64::from(v);
+                self.count[i] += 1;
+            }
+        }
+    }
+
+    fn json(&self) -> Value {
+        let mut point = serde_json::Map::new();
+        point.insert("t".into(), json!(self.minute * 60));
+        for (i, name) in SERIES.iter().enumerate() {
+            let mean = (self.count[i] > 0).then(|| self.sum[i] / f64::from(self.count[i]));
+            point.insert((*name).into(), json!(mean));
+        }
+        Value::Object(point)
+    }
+}
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +86,9 @@ pub struct DeviceState {
     pub telemetry: Option<Telemetry>,
     #[serde(skip)]
     pub history: VecDeque<(u64, Telemetry)>,
+    /// The last day, a point a minute.
+    #[serde(skip)]
+    pub day: VecDeque<Minute>,
     #[serde(skip)]
     pub logs: HashMap<LogSource, VecDeque<String>>,
     pub last_seen: Option<u64>,
@@ -192,7 +249,21 @@ impl Hub {
                 state.status = Some(status.clone());
                 ("status", status)
             }
-            AgentMessage::Telemetry { telemetry } => {
+            AgentMessage::Telemetry { mut telemetry } => {
+                telemetry.bound();
+                let minute = now / 60;
+                if state.day.back().is_none_or(|m| m.minute != minute) {
+                    state.day.push_back(Minute {
+                        minute,
+                        ..Default::default()
+                    });
+                    while state.day.len() > DAY {
+                        state.day.pop_front();
+                    }
+                }
+                if let Some(last) = state.day.back_mut() {
+                    last.add(series(&telemetry));
+                }
                 state.history.push_back((now, telemetry.clone()));
                 while state.history.len() > HISTORY {
                     state.history.pop_front();
@@ -287,11 +358,31 @@ impl Hub {
             .map(|s| {
                 s.history
                     .iter()
-                    .map(|(t, tel)| json!({"t": t, "cpu": tel.cpu_percent, "mem": tel.mem_used_percent(), "temp": tel.temperature_c}))
+                    .map(|(t, tel)| {
+                        let mut point = serde_json::Map::new();
+                        point.insert("t".into(), json!(t));
+                        for (name, value) in SERIES.iter().zip(series(tel)) {
+                            point.insert((*name).into(), json!(value));
+                        }
+                        point.insert("cores".into(), json!(tel.core_percent));
+                        Value::Object(point)
+                    })
                     .collect()
             })
             .unwrap_or_default();
         Value::Array(points)
+    }
+
+    /// The last day, a point (the mean) a minute.
+    pub fn history_day(&self, device: &str) -> Value {
+        let inner = self.inner.lock().unwrap();
+        Value::Array(
+            inner
+                .states
+                .get(device)
+                .map(|s| s.day.iter().map(Minute::json).collect())
+                .unwrap_or_default(),
+        )
     }
 
     pub fn logs(&self, device: &str, source: LogSource) -> Vec<String> {
@@ -376,6 +467,27 @@ mod tests {
     }
 
     #[test]
+    fn the_day_chart_averages_each_minute() {
+        let mut minute = Minute {
+            minute: 10,
+            ..Default::default()
+        };
+        for cpu in [10., 30.] {
+            minute.add(series(&Telemetry {
+                cpu_percent: Some(cpu),
+                mem_total_mb: Some(1000),
+                mem_cache_mb: Some(250),
+                ..Default::default()
+            }));
+        }
+        let point = minute.json();
+        assert_eq!(point["t"], 600);
+        assert_eq!(point["cpu"], 20.0);
+        assert_eq!(point["cache"], 25.0);
+        assert_eq!(point["temp"], Value::Null);
+    }
+
+    #[test]
     fn logs_and_history_are_bounded() {
         let hub = test_hub();
         hub.connect("tv", &test_hello());
@@ -400,6 +512,8 @@ mod tests {
             );
         }
         assert_eq!(hub.history("tv").as_array().unwrap().len(), HISTORY);
+        // All in the same minute: one point of the day.
+        assert!(hub.history_day("tv").as_array().unwrap().len() <= 2);
         // Huge lines are cut, and a buffer never holds more than its byte budget.
         let hub = test_hub();
         hub.connect("tv", &test_hello());
