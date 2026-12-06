@@ -33,6 +33,7 @@ use store::Store;
 const INDEX: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!("../web/app.js");
 const SETTINGS_SCRIPT: &str = include_str!("../web/settings.js");
+const METRICS_SCRIPT: &str = include_str!("../web/metrics.js");
 const STYLE: &str = include_str!("../web/app.css");
 
 struct App {
@@ -666,6 +667,10 @@ fn router(app: Shared) -> Router {
         .route(
             "/settings.js",
             get(|| async { page("text/javascript; charset=utf-8", SETTINGS_SCRIPT) }),
+        )
+        .route(
+            "/metrics.js",
+            get(|| async { page("text/javascript; charset=utf-8", METRICS_SCRIPT) }),
         )
         .route(
             "/app.css",

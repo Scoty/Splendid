@@ -1,4 +1,4 @@
-// Splendid server page: the device page's tabs, and the Settings tab. The settings come from the
+// Splendid server page: the device page's tabs (Metrics is in metrics.js), and the Settings tab. The settings come from the
 // TV itself (get-settings: the shared schema and every value), so a TV and this server can run
 // different builds; each change is sent at once with set-settings and shows on the TV at once.
 // Uses app.js's helpers (h, api, toast, fail, ask, state).
@@ -6,6 +6,7 @@
 
 const TABS = [
   ['control', 'Control'],
+  ['metrics', 'Metrics'],
   ['settings', 'Settings'],
 ];
 
@@ -47,6 +48,8 @@ function showTab(id, tab) {
     if (panel) panel.hidden = key !== tab;
   }
   if (tab === 'settings') loadSettings(id);
+  if (tab === 'metrics') metricsOpen(id);
+  else metricsClose();
 }
 
 // ---- Settings ---------------------------------------------------------------------------------

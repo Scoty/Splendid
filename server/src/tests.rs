@@ -193,7 +193,7 @@ async fn browser_guards() {
     );
     assert!(!page.headers.contains("unsafe-inline"));
     // The page's scripts are served from here (the policy allows no other).
-    for script in ["/app.js", "/settings.js"] {
+    for script in ["/app.js", "/settings.js", "/metrics.js"] {
         let got = http(addr, "GET", script, &[], b"").await;
         assert_eq!(got.status, 200, "{script}");
         assert!(got.headers.contains("text/javascript"), "{script}");
