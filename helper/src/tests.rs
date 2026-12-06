@@ -1671,3 +1671,49 @@ fn preferences_reach_the_server_page_without_sign_in_secrets() {
     assert_eq!(saved["plex"]["account_token"], "");
     assert_eq!(saved["youtube"]["client_secret"], "new-secret");
 }
+
+#[test]
+fn inbox_files_from_other_users_are_ignored() {
+    // Files can be given another owner only as root (as on the TV); elsewhere this has nothing
+    // to show.
+    if unsafe { libc::geteuid() } != 0 {
+        eprintln!("skipped: needs root to give files another owner");
+        return;
+    }
+    let chown = |f: &Fixture, path: &str, uid: u32| {
+        let c = std::ffi::CString::new(f.p(path).to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::lchown(c.as_ptr(), uid, uid) }, 0);
+    };
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    let pid = f.launcher();
+    f.beat(pid, "0.1.0");
+    s.tick(&[]);
+
+    // A request from another app's user is dropped, not obeyed.
+    f.put(safety::REQUEST, b"stock\n");
+    chown(&f, safety::REQUEST, 5000);
+    s.tick(&[]);
+    assert!(!system::exists(&f, safety::REQUEST));
+    assert!(safety::safe_mode(&f).is_none());
+    assert!(Home::new(&f).mounted());
+
+    // A beat or hold-saver another user forged for the launcher's pid is not believed.
+    assert!(safety::read_beat(&f).is_some());
+    chown(&f, safety::BEAT, 5000);
+    assert!(safety::read_beat(&f).is_none());
+    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
+    assert_eq!(safety::read_pid(&f, safety::HOLD_SAVER), Some(pid));
+    chown(&f, safety::HOLD_SAVER, 5000);
+    assert_eq!(safety::read_pid(&f, safety::HOLD_SAVER), None);
+
+    // A launcher running as its own user may write for itself.
+    chown(&f, &format!("/proc/{pid}"), 5000);
+    assert!(safety::read_beat(&f).is_some());
+    f.put(safety::REQUEST, b"stock\n");
+    chown(&f, safety::REQUEST, 5000);
+    s.tick(&[]);
+    assert!(safety::safe_mode(&f).is_some());
+}

@@ -455,8 +455,11 @@ pub fn run(system: &impl System) -> Result<()> {
             recorder.save(system, true);
             return Ok(());
         }
-        if let Some(code) = system::text(system, CODE) {
+        if system::exists(system, CODE) {
+            let code =
+                crate::safety::inbox_text(system, CODE, &crate::safety::launcher_users(system));
             let _ = system::remove(system, CODE);
+            let code = code.unwrap_or_default();
             let code: String = code.chars().filter(char::is_ascii_digit).collect();
             if valid_code(&code) {
                 match pair(&http, &code) {

@@ -16,7 +16,7 @@ use crate::{
     APP, EXE, HELPER, Result,
     home::{self, HOME, Home},
     keys::Gesture,
-    safety::{self, Beat, Escalation},
+    safety::{self, Escalation},
     system::{self, System},
     telemetry::Sampler,
     webos::{self, Preload},
@@ -46,6 +46,9 @@ pub struct Supervisor<'a, S: System> {
     last_tick: Option<u64>,
     boot_reset: bool,
     known: Vec<u32>,
+    /// The user each known launcher runs as, kept until it is gone: its `bye` counts only when
+    /// root or that user wrote it.
+    users: Vec<(u32, u32)>,
     /// The last launcher that went away ended normally (it left its pid in `inbox/bye`).
     clean_exit: bool,
     /// Launchers the supervisor itself stopped (giving Home to LG, a requested rollback): their
@@ -106,6 +109,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             last_tick: None,
             boot_reset: false,
             known: vec![],
+            users: vec![],
             clean_exit: false,
             dismissed: vec![],
             confirm_retry_at: 0,
@@ -223,9 +227,13 @@ impl<'a, S: System> Supervisor<'a, S> {
                 }
             }
         }
-        if let Some(request) = system::text(system, safety::REQUEST) {
+        if system::exists(system, safety::REQUEST) {
+            let request = safety::inbox_text(system, safety::REQUEST, &self.launcher_users());
             let _ = system::remove(system, safety::REQUEST);
-            self.handle_request(&request);
+            match request {
+                Some(request) => self.handle_request(&request),
+                None => safety::log(system, "request from another user ignored"),
+            }
         }
 
         self.track_starts(now);
@@ -261,13 +269,24 @@ impl<'a, S: System> Supervisor<'a, S> {
             .collect()
     }
 
+    /// The users the running launchers run as: besides root, only they may ask in the inbox.
+    fn launcher_users(&self) -> Vec<u32> {
+        self.launcher_pids()
+            .into_iter()
+            .filter_map(|pid| system::owner(self.system, format!("/proc/{pid}")))
+            .collect()
+    }
+
     /// Counts the starts that follow a bad end. A launcher that SAM, a signal or the user closed
     /// says goodbye on its way out; one that crashed, was killed or stalled does not.
     fn track_starts(&mut self, now: u64) {
         let pids = self.launcher_pids();
         if self.known.iter().any(|pid| !pids.contains(pid)) {
-            let bye =
-                system::text(self.system, safety::BYE).and_then(|t| t.trim().parse::<u32>().ok());
+            let root = system::owner(self.system, crate::RUN);
+            let bye = system::text_and_owner(self.system, safety::BYE).and_then(|(text, owner)| {
+                let pid = text.parse::<u32>().ok()?;
+                (Some(owner) == root || self.users.contains(&(pid, owner))).then_some(pid)
+            });
             self.clean_exit = self
                 .known
                 .iter()
@@ -276,8 +295,12 @@ impl<'a, S: System> Supervisor<'a, S> {
             let _ = system::remove(self.system, safety::BYE);
         }
         self.dismissed.retain(|pid| pids.contains(pid));
+        self.users.retain(|(pid, _)| pids.contains(pid));
         for pid in &pids {
             if !self.known.contains(pid) {
+                if let Some(uid) = system::owner(self.system, format!("/proc/{pid}")) {
+                    self.users.push((*pid, uid));
+                }
                 self.raise_priority(*pid);
                 if std::mem::take(&mut self.clean_exit) {
                     continue;
@@ -295,8 +318,7 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// build before an update (or the bad build before a rollback): it is never trusted then.
     fn running_version(&self) -> Option<String> {
         let live = self.launcher_pids();
-        system::text(self.system, safety::BEAT)
-            .and_then(|t| Beat::parse(&t))
+        safety::read_beat(self.system)
             .filter(|b| live.contains(&b.pid))
             .map(|b| b.version)
             .or_else(|| safety::installed_version(self.system, &self.app_dir))
@@ -377,7 +399,7 @@ impl<'a, S: System> Supervisor<'a, S> {
 
     fn watch_beat(&mut self, now: u64) {
         let system = self.system;
-        let Some(beat) = system::text(system, safety::BEAT).and_then(|t| Beat::parse(&t)) else {
+        let Some(beat) = safety::read_beat(system) else {
             self.healthy_since = None;
             return;
         };
@@ -700,7 +722,7 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// Continue watching: which app is in front (and, for YouTube, what it plays).
     fn track_played(&mut self, now: u64) {
         let system = self.system;
-        if system::exists(system, crate::played::OFF) {
+        if safety::inbox_text(system, crate::played::OFF, &self.launcher_users()).is_some() {
             self.stop_youtube();
             return;
         }
@@ -867,13 +889,10 @@ impl<'a, S: System> Supervisor<'a, S> {
             return;
         }
         let system = self.system;
-        let Some(pid) =
-            system::text(system, safety::HOLD_SAVER).and_then(|t| t.trim().parse::<u32>().ok())
-        else {
+        let Some(pid) = safety::read_pid(system, safety::HOLD_SAVER) else {
             return;
         };
-        let beating = system::text(system, safety::BEAT)
-            .and_then(|t| Beat::parse(&t))
+        let beating = safety::read_beat(system)
             .is_some_and(|b| b.pid == pid && now.saturating_sub(b.at) <= safety::STALE_MS);
         if !beating || !self.known.contains(&pid) {
             return;
@@ -976,8 +995,7 @@ pub(crate) fn runs_as_home(system: &impl System, pid: u32) -> bool {
 /// Whether launcher `pid` announced that it takes SIGUSR1 as "relaunched". Older builds (after a
 /// rollback, say) do not: they are left unregistered, as before, rather than ended by the signal.
 pub(crate) fn takes_relaunch_signal(system: &impl System, pid: u32) -> bool {
-    system::text(system, safety::RELAUNCH_SIGNAL).and_then(|t| t.trim().parse::<u32>().ok())
-        == Some(pid)
+    safety::read_pid(system, safety::RELAUNCH_SIGNAL) == Some(pid)
 }
 
 /// A relaunch event in SAM's registration stream (lifecycle v1 `message`, v2 `event`).
@@ -1011,9 +1029,7 @@ fn register_home(pid: u32) -> std::io::Result<Child> {
             .lines()
             .map_while(|l| l.ok())
         {
-            let beating = system::text(&system, safety::BEAT)
-                .and_then(|t| Beat::parse(&t))
-                .is_some_and(|b| b.pid == pid);
+            let beating = safety::read_beat(&system).is_some_and(|b| b.pid == pid);
             if is_relaunch(&line)
                 && beating
                 && runs_as_home(&system, pid)

@@ -118,6 +118,54 @@ impl Beat {
     }
 }
 
+// The inbox is world-writable (1777) so the launcher can write it when it runs jailed, not as
+// root. So a file there counts only when root wrote it (the run directory's owner) or the user
+// the launcher it speaks for runs as: anyone else on the TV can create files there too.
+
+/// Whether a file owned by `owner` may speak for process `pid`: root or `pid`'s own user.
+pub fn written_by(system: &impl System, owner: u32, pid: u32) -> bool {
+    system::owner(system, RUN) == Some(owner)
+        || system::owner(system, format!("/proc/{pid}")) == Some(owner)
+}
+
+/// The launcher's heartbeat, when root or the process it names wrote it.
+pub fn read_beat(system: &impl System) -> Option<Beat> {
+    let (text, owner) = system::text_and_owner(system, BEAT)?;
+    let beat = Beat::parse(&text)?;
+    written_by(system, owner, beat.pid).then_some(beat)
+}
+
+/// A pid left in the inbox (`hold-saver`, `relaunch`), when root or that process wrote it.
+pub fn read_pid(system: &impl System, path: &str) -> Option<u32> {
+    let (text, owner) = system::text_and_owner(system, path)?;
+    let pid = text.parse().ok()?;
+    written_by(system, owner, pid).then_some(pid)
+}
+
+/// The users the running launchers run as.
+pub fn launcher_users(system: &impl System) -> Vec<u32> {
+    let Some(dir) = crate::app_dir(system) else {
+        return vec![];
+    };
+    let exe = system.path(Path::new(&format!("{dir}/{EXE}")));
+    system::processes(system)
+        .into_iter()
+        .filter(|(_, _, path)| {
+            path.as_deref().is_some_and(|p| {
+                Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)")) == exe
+            })
+        })
+        .filter_map(|(pid, ..)| system::owner(system, format!("/proc/{pid}")))
+        .collect()
+}
+
+/// An inbox file that names no process (a request, the YouTube code), when root or one of
+/// `users` wrote it.
+pub fn inbox_text(system: &impl System, path: &str, users: &[u32]) -> Option<String> {
+    let (text, owner) = system::text_and_owner(system, path)?;
+    (system::owner(system, RUN) == Some(owner) || users.contains(&owner)).then_some(text)
+}
+
 pub fn valid_version(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 32
