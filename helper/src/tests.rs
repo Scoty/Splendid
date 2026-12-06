@@ -1212,6 +1212,7 @@ fn status_and_telemetry_are_published_for_the_launcher() {
         b"MemTotal: 2048000 kB\nMemAvailable: 1024000 kB\n",
     );
     f.put("/proc/lg/pm/temperature", b"55\n");
+    fs::create_dir_all(f.p("/mnt/lg/appstore")).unwrap();
     let mut s = supervisor(&f);
     s.tick(&[]);
     let status = system::json(&f, safety::STATUS).unwrap();
@@ -1221,6 +1222,13 @@ fn status_and_telemetry_are_published_for_the_launcher() {
     assert_eq!(telemetry["memTotalMb"], 2000);
     assert_eq!(telemetry["temperatureC"], 55.0);
     assert_eq!(telemetry["panelHours"], 4769.0);
+    // App storage comes from the filesystem the app partition is on (here the test's own).
+    assert!(
+        telemetry["storageTotalMb"]
+            .as_u64()
+            .is_some_and(|mb| mb > 0)
+    );
+    assert_eq!(telemetry["temperatureMaxC"], 55.0);
 }
 
 #[test]
