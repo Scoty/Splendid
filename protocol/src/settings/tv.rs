@@ -21,12 +21,85 @@ pub trait Luna {
 /// The two names of LG's settings service (webOS 2 has only the first).
 const SERVICES: [&str; 2] = ["com.webos.settingsservice", "com.webos.service.settings"];
 
-/// LG's settings for on-screen promotions (GlassHouse D.7; harmless switches).
-pub const PROMOTION_KEYS: [(&str, &str); 3] = [
+/// LG's settings for on-screen promotions (GlassHouse D.7; harmless switches). Live Promotion
+/// is ads over the picture while Live Plus is on. A TV has some of them.
+pub const PROMOTION_KEYS: [(&str, &str); 4] = [
     ("general", "homePromotion"),
     ("general", "screenSaverAd"),
     ("other", "contentRecommendation"),
+    ("option", "livePromotion"),
 ];
+
+/// LG's Smart Tips: suggestions over apps, and in its own Settings.
+pub const SMART_TIP_KEYS: [(&str, &str); 2] =
+    [("general", "aiNudge"), ("general", "aiSettingsNudge")];
+
+/// Each of `keys` the TV has, with its value: one call per category.
+fn present(
+    luna: &impl Luna,
+    keys: &[(&'static str, &'static str)],
+) -> Vec<((&'static str, &'static str), Value)> {
+    let mut categories: Vec<&str> = keys.iter().map(|(c, _)| *c).collect();
+    categories.sort_unstable();
+    categories.dedup();
+    let mut out = vec![];
+    for category in categories {
+        let wanted: Vec<&str> = keys
+            .iter()
+            .filter(|(c, _)| *c == category)
+            .map(|(_, k)| *k)
+            .collect();
+        let Some(found) = settings_get(luna, category, &wanted) else {
+            continue;
+        };
+        for key in keys.iter().filter(|(c, _)| *c == category) {
+            if let Some(value) = found.get(key.1).filter(|v| !v.is_null()) {
+                out.push((*key, value.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// A switch made of several LG keys: on while any key the TV has is on.
+fn read_switch(luna: &impl Luna, keys: &[(&'static str, &'static str)]) -> Option<Value> {
+    let found = present(luna, keys);
+    (!found.is_empty()).then(|| {
+        Value::Bool(
+            found
+                .iter()
+                .any(|(_, v)| !v.as_str().is_some_and(|w| w.eq_ignore_ascii_case("off"))),
+        )
+    })
+}
+
+/// Writes `on`/`off` to each of `keys` the TV has (writing a key it lacks may add it).
+fn write_switch(
+    luna: &impl Luna,
+    keys: &[(&'static str, &'static str)],
+    value: &Value,
+) -> Result<(), String> {
+    let word = if value.as_bool() == Some(true) {
+        "on"
+    } else {
+        "off"
+    };
+    let found = present(luna, keys);
+    if found.is_empty() {
+        return Err("This TV doesn't have this setting".into());
+    }
+    let mut errors = vec![];
+    for ((category, key), _) in &found {
+        if let Err(e) = settings_set(luna, category, json!({ *key: word })) {
+            errors.push(e);
+        }
+    }
+    if errors.len() == found.len() {
+        Err(errors.remove(0))
+    } else {
+        Ok(())
+    }
+}
 
 /// The Homebrew Channel's own switch for blocking TV software updates.
 pub const BLOCK_UPDATES: &str = "/var/luna/preferences/webosbrew_block_updates";
@@ -156,19 +229,14 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
             }
         }
     }
-    if special.contains(&"tv.promotions") {
-        let found: Vec<String> = PROMOTION_KEYS
-            .iter()
-            .filter_map(|(category, key)| {
-                settings_get(luna, category, &[key])
-                    .and_then(|s| s.get(*key).and_then(Value::as_str).map(str::to_owned))
-            })
-            .collect();
-        if !found.is_empty() {
-            out.values.insert(
-                "tv.promotions",
-                Value::Bool(!found.iter().all(|v| v == "off")),
-            );
+    for (id, keys) in [
+        ("tv.promotions", &PROMOTION_KEYS[..]),
+        ("tv.smart_tips", &SMART_TIP_KEYS[..]),
+    ] {
+        if special.contains(&id)
+            && let Some(value) = read_switch(luna, keys)
+        {
+            out.values.insert(id, value);
         }
     }
     if special.iter().any(|id| *id == "tv.block_updates" || *id == "tv.panel_hours")
@@ -208,24 +276,8 @@ pub fn write(luna: &impl Luna, setting: &Setting, value: &Value) -> Result<(), S
             },
             _,
         ) => settings_set(luna, category, json!({ key: encode(form, value) })),
-        (Store::Special, "tv.promotions") => {
-            let word = if value.as_bool() == Some(true) {
-                "on"
-            } else {
-                "off"
-            };
-            let mut errors = vec![];
-            for (category, key) in PROMOTION_KEYS {
-                if let Err(e) = settings_set(luna, category, json!({ key: word })) {
-                    errors.push(e);
-                }
-            }
-            if errors.len() == PROMOTION_KEYS.len() {
-                Err(errors.remove(0))
-            } else {
-                Ok(())
-            }
-        }
+        (Store::Special, "tv.promotions") => write_switch(luna, &PROMOTION_KEYS, value),
+        (Store::Special, "tv.smart_tips") => write_switch(luna, &SMART_TIP_KEYS, value),
         (Store::Special, "tv.block_updates") => luna
             .root_shell(&if value.as_bool() == Some(true) {
                 format!("[ \"$(id -u)\" = 0 ] && touch {BLOCK_UPDATES}")
@@ -369,5 +421,7 @@ mod tests {
         write(&fake, find("tv.restart").unwrap(), &Value::Null).unwrap();
         assert!(fake.shell.borrow().last().unwrap().contains("/sbin/reboot"));
         assert!(write(&fake, find("general.hour_24").unwrap(), &json!(true)).is_err());
+        // Smart Tips: this TV has neither key, so nothing is written.
+        assert!(write(&fake, find("tv.smart_tips").unwrap(), &json!(false)).is_err());
     }
 }

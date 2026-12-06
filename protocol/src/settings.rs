@@ -1080,7 +1080,15 @@ pub const SETTINGS: &[Setting] = &[
         Store::Special,
     )
     .group("SYSTEM")
-    .desc("Home promotions, screen saver ads and recommendations"),
+    .desc("Home and Live TV promotions, screen saver ads and recommendations"),
+    s(
+        "tv.smart_tips",
+        TvControls,
+        "Smart Tips",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("LG's suggestions over apps and in its Settings"),
     s(
         "tv.quick_start",
         TvControls,

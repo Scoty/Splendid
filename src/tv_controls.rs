@@ -106,6 +106,7 @@ pub fn demo() -> TvState {
         ("tv.logo_luminance", Value::from("low")),
         ("tv.panel_hours", Value::from("4769 h")),
         ("tv.promotions", Value::from(false)),
+        ("tv.smart_tips", Value::from(false)),
         ("tv.quick_start", Value::from(true)),
         ("tv.block_updates", Value::from(true)),
     ]
