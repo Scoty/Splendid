@@ -2538,11 +2538,27 @@ fn run() -> Result<(), String> {
         pill_width,
         options.time.unwrap_or_else(OffsetDateTime::now_utc),
     );
+    // The monotonic clock stops while the TV sleeps (Quick Start+); the wall clock does not.
+    let mut clocks = (Instant::now(), std::time::SystemTime::now());
     while running {
+        // Waking the TV counts as use: the idle power-off starts counting again, rather than
+        // going on from before standby.
+        let now = (Instant::now(), std::time::SystemTime::now());
+        let slept = now
+            .1
+            .duration_since(clocks.1)
+            .unwrap_or_default()
+            .saturating_sub(now.0.duration_since(clocks.0));
+        if slept > Duration::from_secs(10) {
+            state.input_seen();
+        }
+        clocks = now;
         while let Some(event) = lifecycle.poll() {
             match event {
+                // Home pressed while Splendid is in front: that is use too.
                 lifecycle::Event::Relaunch => {
                     window.raise();
+                    state.input_seen();
                     state.dirty = true;
                 }
                 lifecycle::Event::Close => running = false,
