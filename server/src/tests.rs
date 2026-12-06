@@ -712,6 +712,38 @@ async fn pairing_from_the_tv() {
         1
     );
 
+    // The TV takes a request back.
+    let opened = http(
+        addr,
+        "POST",
+        "/api/pair",
+        &[json_type],
+        ask("Gone").as_bytes(),
+    )
+    .await;
+    let opened: splendid_protocol::pairing::PairOpened =
+        serde_json::from_slice(&opened.body).unwrap();
+    let state_path = format!("/api/pair/{}", opened.id);
+    assert_eq!(
+        http(addr, "DELETE", &state_path, &[AUTH], b"").await.status,
+        401
+    );
+    let secret = format!("Bearer {}", opened.secret);
+    assert_eq!(
+        http(
+            addr,
+            "DELETE",
+            &state_path,
+            &[("Authorization", &secret)],
+            b""
+        )
+        .await
+        .status,
+        200
+    );
+    let listed = http(addr, "GET", "/api/pair", &[AUTH], b"").await.json();
+    assert_eq!(listed["requests"], json!([]));
+
     // One address cannot fill the list.
     for n in 0..pairing::MAX_PER_ADDRESS {
         let r = http(

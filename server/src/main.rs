@@ -180,8 +180,8 @@ fn token_allowed(app: &App, request: &Request) -> bool {
         // A TV that found the server asks what it is, then asks to connect: no token yet.
         "/api/hello" => *method == Method::GET,
         "/api/pair" if *method == Method::POST => true,
-        // It picks up the outcome with its request's secret.
-        _ if *method == Method::GET && pair_id(path).is_some() => {
+        // It picks up the outcome (or takes the request back) with its request's secret.
+        _ if matches!(*method, Method::GET | Method::DELETE) && pair_id(path).is_some() => {
             pair_id(path).is_some_and(|id| app.pairings.secret_ok(id, given))
         }
         _ if path.starts_with("/api/builds/") && *request.method() == Method::GET => {
@@ -702,6 +702,22 @@ async fn pair_state(
     }
 }
 
+/// The TV that asked stopped asking (Back on the TV): the request leaves the page.
+async fn withdraw_pair(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !app.pairings.withdraw(&id, bearer(&headers).unwrap_or("")) {
+        return error(
+            StatusCode::NOT_FOUND,
+            "No such request: ask again from the TV",
+        );
+    }
+    app.hub.notify("pairing", json!({"status": "withdrawn"}));
+    Json(json!({"withdrawn": id})).into_response()
+}
+
 async fn pair_requests(State(app): State<Shared>, headers: HeaderMap) -> Response {
     if let Err(r) = admin(&app, &headers).await {
         return *r;
@@ -825,7 +841,7 @@ fn router(app: Shared) -> Router {
                 .post(ask_to_pair)
                 .layer(DefaultBodyLimit::max(4 * 1024)),
         )
-        .route("/api/pair/{id}", get(pair_state))
+        .route("/api/pair/{id}", get(pair_state).delete(withdraw_pair))
         .route("/api/pair/{id}/approve", post(approve_pair))
         .route("/api/pair/{id}/deny", post(deny_pair))
         .route("/api/scan", get(scan_network))

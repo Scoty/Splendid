@@ -142,6 +142,19 @@ impl Pairings {
         Some(state)
     }
 
+    /// The TV that asked takes its request back (it stopped asking on the TV).
+    pub fn withdraw(&self, id: &str, secret: &str) -> bool {
+        let mut map = self.lock();
+        if !map
+            .get(id)
+            .is_some_and(|r| crate::store::same(secret, &r.secret))
+        {
+            return false;
+        }
+        map.remove(id);
+        true
+    }
+
     /// The requests still waiting, for the page.
     pub fn list(&self) -> Vec<Value> {
         let map = self.lock();
@@ -249,6 +262,11 @@ mod tests {
         assert!(!p.secret_ok(&id, &secret));
         assert_eq!(p.poll(&id, &secret), None);
         assert!(p.list().is_empty());
+        let (id, secret) = p.open(tv, KEY, &ask("LG TV")).unwrap();
+        assert!(!p.withdraw(&id, "wrong"));
+        assert!(p.withdraw(&id, &secret));
+        assert!(p.list().is_empty());
+        assert!(!p.withdraw(&id, &secret));
     }
 
     #[test]
