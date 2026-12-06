@@ -981,14 +981,15 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Playback, Continue
-    // watching, then the launcher actions.
+    // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy, Playback,
+    // Continue watching, then the launcher actions.
     assert_eq!(state.focus, Target::Setting(11));
     for target in [
         12,
         13,
         crate::state::TV_STATUS_ROW,
         crate::state::REMOTE_BUTTONS_ROW,
+        crate::state::PRIVACY_ROW,
         14,
         15,
         3,
@@ -4449,7 +4450,7 @@ fn system_rows_never_overlap_the_root_features() {
         }
     }
     // The last row is reachable with the remote.
-    for _ in 0..16 {
+    for _ in 0..18 {
         state.direction(Direction::Down, &controls(&state));
     }
     assert_eq!(state.focus, Target::Setting(10));
@@ -4637,4 +4638,72 @@ fn remote_buttons_status_is_read_only_while_the_page_is_open() {
     assert_eq!(status.mechanism, "native");
     assert_eq!(status.held, ["guide"]);
     let _ = std::fs::remove_dir_all(run);
+}
+
+#[test]
+fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::Setting(crate::state::PRIVACY_ROW);
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    assert!(shows(&state, "As LG has it"));
+    // Opening the page reads "On now" from the TV.
+    assert_eq!(state.activate(), vec![Effect::Tv(None)]);
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Privacy);
+    assert_eq!(crate::privacy::rows().len(), crate::privacy::ROWS);
+    let drawn = controls(&state)
+        .iter()
+        .filter(|c| matches!(c.target, Target::PrivacyRow(_)))
+        .count();
+    assert_eq!(drawn, crate::privacy::ROWS);
+    assert!(shows(&state, "WHAT LG COLLECTS") && shows(&state, "ON THIS TV"));
+    // Not read yet, then what the TV said.
+    assert!(shows(&state, "…"));
+    state.tv = Some(crate::tv_controls::demo());
+    assert!(shows(
+        &state,
+        "Viewing information, ad tracking · ACR running"
+    ));
+
+    // OK keeps viewing information off, and OK again gives it back to LG's menus.
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.privacy.viewing, "off");
+    assert!(shows(&state, "Kept off"));
+    // The helper's note for a kind kept off replaces its description.
+    state.privacy_status = Some(crate::privacy::HelperStatus {
+        held: vec!["viewing".into()],
+        notes: [(
+            "viewing".to_owned(),
+            "The TV took the change but kept it on".to_owned(),
+        )]
+        .into(),
+    });
+    assert!(shows(&state, "The TV took the change but kept it on"));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.privacy.viewing, "lg");
+    assert!(!shows(&state, "The TV took the change but kept it on"));
+
+    // The remote reaches "On now"; OK there reads it again.
+    for _ in 0..crate::privacy::ROWS + 2 {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.focus, Target::PrivacyRow(crate::privacy::ROWS - 1));
+    assert_eq!(state.activate(), vec![Effect::Tv(None)]);
+    state.focus = Target::PrivacyRow(3);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    state.back();
+    assert_eq!(state.focus, Target::Setting(crate::state::PRIVACY_ROW));
+    assert!(shows(&state, "1 kept off"));
+    // A hand-edited value that is no choice is LG's.
+    let mut p: crate::model::Preferences =
+        serde_json::from_value(serde_json::json!({"privacy": {"ads": "maybe"}})).unwrap();
+    p.sanitize();
+    assert_eq!(p.privacy.ads, "lg");
 }

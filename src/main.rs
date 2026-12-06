@@ -25,6 +25,7 @@ mod playback;
 mod player;
 mod player_backend;
 mod plex;
+mod privacy;
 mod raster;
 mod ratings;
 mod remote_buttons;
@@ -1995,6 +1996,7 @@ fn run() -> Result<(), String> {
     heartbeat.tick(0);
     let mut telemetry_reader = safety_link::TelemetryReader::default();
     let mut remote_at: Option<Instant> = None;
+    let mut privacy_at: Option<Instant> = None;
     let mut telemetry_at: Option<Instant> = None;
     let mut safety_at: Option<Instant> = None;
     let mut remote_settings = shared_settings::Remote::default();
@@ -3108,6 +3110,7 @@ fn run() -> Result<(), String> {
             visible,
         );
         remote_buttons::tick(&mut state, run_dir.as_deref(), &mut remote_at);
+        privacy::tick(&mut state, run_dir.as_deref(), &mut privacy_at);
         if safety_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
             safety_at = Some(Instant::now());
             let status = safety_link::read_status(run_dir.as_deref());

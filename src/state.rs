@@ -41,6 +41,8 @@ pub const RUN_SETUP_ROW: usize = 16;
 pub const TV_STATUS_ROW: usize = 17;
 /// Settings › System › Remote buttons.
 pub const REMOTE_BUTTONS_ROW: usize = 18;
+/// Settings › System › Privacy.
+pub const PRIVACY_ROW: usize = 19;
 /// Rows of Settings › System › Splendid as Home.
 pub const HOME_ROWS: usize = 5;
 pub const APPEARANCE_SECTION: usize = 6;
@@ -133,6 +135,8 @@ pub enum Target {
     RemoteRow(usize),
     /// A choice in a remote button's list (index in `remote_buttons::choices`).
     RemotePick(usize),
+    /// Settings › System › Privacy row (index in `privacy::rows`).
+    PrivacyRow(usize),
     /// The apps-in-memory panel (Back on Home): close one, or all of them.
     RunningApp(usize),
     RunningAll,
@@ -293,6 +297,8 @@ pub enum SettingsLevel {
     RemoteButtons,
     /// What one remote button opens (its row in `remote_buttons::rows`).
     RemotePick(usize),
+    /// Settings › System › Privacy.
+    Privacy,
     /// Settings › System › Playback (player, skip segments, ratings).
     Playback,
     /// Settings › System › Continue watching.
@@ -685,6 +691,8 @@ pub struct State {
     pub telemetry: Option<splendid_protocol::Telemetry>,
     /// What the root helper last found about the remote's buttons (while their page is open).
     pub remote_status: Option<crate::remote_buttons::HelperStatus>,
+    /// What the root helper last did about privacy (while its page is open).
+    pub privacy_status: Option<crate::privacy::HelperStatus>,
     pub telemetry_cpu: std::collections::VecDeque<f64>,
     /// The safety net's state as published by the helper (`None` without root/helper).
     pub safety: Option<crate::safety_link::SafetyStatus>,
@@ -883,6 +891,7 @@ impl State {
             safe_start: false,
             telemetry: None,
             remote_status: None,
+            privacy_status: None,
             telemetry_cpu: std::collections::VecDeque::new(),
             safety: None,
             tv: None,
@@ -2128,6 +2137,7 @@ impl State {
                 SettingsLevel::TvStatus => Target::TvStatusRow(0),
                 SettingsLevel::RemoteButtons => Target::RemoteRow(0),
                 SettingsLevel::RemotePick(_) => Target::RemotePick(0),
+                SettingsLevel::Privacy => Target::PrivacyRow(0),
                 SettingsLevel::Playback => Target::PlaybackRow(0),
                 SettingsLevel::Watching => Target::WatchingRow(0),
                 SettingsLevel::YouTubeLink => Target::YouTubeCancel,
@@ -2266,6 +2276,7 @@ impl State {
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
                                 | SettingsLevel::RemotePick(_)
+                                | SettingsLevel::Privacy
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -2302,6 +2313,7 @@ impl State {
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
                                 | SettingsLevel::RemotePick(_)
+                                | SettingsLevel::Privacy
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -3001,6 +3013,7 @@ impl State {
                     Target::TvRow(i) => Some((i, crate::home_care::tv_page_rows())),
                     Target::TvStatusRow(i) => Some((i, crate::tv_status::ROWS)),
                     Target::RemoteRow(i) => Some((i, crate::remote_buttons::rows().len())),
+                    Target::PrivacyRow(i) => Some((i, crate::privacy::ROWS)),
                     Target::RemotePick(i) => Some((
                         i,
                         match self.settings_level {
@@ -3045,6 +3058,7 @@ impl State {
                         Target::TvStatusRow(_) => Target::TvStatusRow(n),
                         Target::RemoteRow(_) => Target::RemoteRow(n),
                         Target::RemotePick(_) => Target::RemotePick(n),
+                        Target::PrivacyRow(_) => Target::PrivacyRow(n),
                         Target::PlaybackRow(_) => Target::PlaybackRow(n),
                         Target::WatchingRow(_) => Target::WatchingRow(n),
                         Target::StackOpt(_) => Target::StackOpt(n),
@@ -4153,6 +4167,7 @@ impl State {
             Target::TvRow(index) => return self.tv_row_activate(index),
             // The TV status rows only read out; OK does nothing.
             Target::TvStatusRow(_) => return vec![],
+            Target::PrivacyRow(row) => return crate::privacy::activate(self, row),
             Target::RemoteRow(row) => {
                 let Some(setting) = crate::remote_buttons::rows().get(row).copied() else {
                     return vec![];
@@ -4975,6 +4990,11 @@ impl State {
                         self.settings_push(SettingsLevel::RemoteButtons, Target::RemoteRow(0));
                         return vec![];
                     }
+                    PRIVACY_ROW => {
+                        self.settings_push(SettingsLevel::Privacy, Target::PrivacyRow(0));
+                        // "On now" is read from the TV each time the page opens.
+                        return vec![Effect::Tv(None)];
+                    }
                     14 => {
                         self.settings_push(SettingsLevel::Playback, Target::PlaybackRow(0));
                         return vec![];
@@ -5407,6 +5427,9 @@ impl State {
                 }
                 SettingsLevel::RemotePick(row) => {
                     self.settings_pop(SettingsLevel::RemoteButtons, Target::RemoteRow(row))
+                }
+                SettingsLevel::Privacy => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(PRIVACY_ROW))
                 }
                 SettingsLevel::Playback => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(14))
