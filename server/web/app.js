@@ -10,7 +10,15 @@ const state = {
   follow: null,
   source: 'launcher',
   socket: null,
+  // TVs that asked to connect from the TV, waiting for approval here.
+  requests: [],
+  // LG TVs found on the network (null until the first search this visit).
+  network: null,
+  scanning: false,
 };
+
+// Where the TV asks to connect from (the launcher's own wording).
+const TV_PATH = 'Settings › System › Splendid as Home › Splendid server';
 
 function storage(fn, fallback) {
   try {
@@ -194,8 +202,13 @@ function connect() {
 }
 
 function onEvent({ device, type, data }) {
+  if (type === 'pairing') return loadRequests(data && data.status === 'approved');
   const d = state.devices.get(device) || { id: device, online: false };
   if (type === 'online') d.online = data;
+  // A TV that just connected: its address marks it in "TVs on your network".
+  if (type === 'online' && data && document.getElementById('network')) {
+    refreshDevicesSoon();
+  }
   if (type === 'hello') d.hello = data;
   if (type === 'status') d.status = data;
   if (type === 'telemetry') {
@@ -255,12 +268,190 @@ async function showDevices() {
         { class: 'actions mb-24' },
         h('button', { class: 'primary', onclick: addDevice }, 'Add a TV'),
       ),
+      h('div', { id: 'requests' }),
       list,
     ),
+    h('section', { class: 'enter mt-40', id: 'network' }),
     h('section', { class: 'enter mt-40' }, builds()),
   );
   renderDeviceCards();
+  loadRequests();
+  renderNetwork();
+  if (state.network === null) scanNetwork();
   loadBuilds();
+}
+
+// ---- TVs asking to connect --------------------------------------------------------------------
+
+async function loadRequests(devicesChanged) {
+  if (!document.getElementById('requests')) return;
+  try {
+    state.requests = (await api('GET', '/api/pair')).requests;
+    if (devicesChanged) await loadDevices();
+  } catch (error) {
+    return fail(error);
+  }
+  renderRequests();
+  renderNetwork();
+}
+
+async function loadDevices() {
+  const { devices } = await api('GET', '/api/devices');
+  for (const d of devices) state.devices.set(d.id, Object.assign(state.devices.get(d.id) || {}, d));
+  renderDeviceCards();
+}
+
+let devicesTimer = null;
+function refreshDevicesSoon() {
+  clearTimeout(devicesTimer);
+  devicesTimer = setTimeout(() => {
+    loadDevices()
+      .then(renderNetwork)
+      .catch(() => {});
+  }, 500);
+}
+
+let requestsTimer = null;
+function renderRequests() {
+  const box = document.getElementById('requests');
+  if (!box) return;
+  const now = Date.now() / 1000;
+  const waiting = state.requests.filter((r) => r.expires > now);
+  // A request leaves the page when it expires on the server.
+  clearTimeout(requestsTimer);
+  if (waiting.length) {
+    const next = Math.min(...waiting.map((r) => r.expires));
+    requestsTimer = setTimeout(renderRequests, (next - now) * 1000 + 500);
+  }
+  if (!waiting.length) return box.replaceChildren();
+  box.replaceChildren(
+    h('h2', {}, 'Waiting to connect'),
+    h('p', { class: 'lead' }, 'Approve a TV only if it shows the same code. Not yours? Deny it.'),
+    h('div', { class: 'grid mb-24' }, waiting.map(requestCard)),
+  );
+}
+
+function requestCard(r) {
+  const name = h('input', {
+    value: r.name,
+    'aria-label': 'TV name',
+    maxlength: '64',
+    placeholder: 'Living room',
+  });
+  const approve = h('button', { class: 'primary' }, 'Approve');
+  const deny = h('button', {}, 'Deny');
+  const decide = async (yes) => {
+    approve.disabled = deny.disabled = true;
+    const path = '/api/pair/' + encodeURIComponent(r.id) + (yes ? '/approve' : '/deny');
+    try {
+      const done = await api('POST', path, yes ? { name: name.value } : {});
+      toast(yes ? done.name + ' can connect now' : 'Request denied');
+    } catch (error) {
+      fail(error);
+    }
+    loadRequests(yes);
+  };
+  approve.onclick = () => decide(true);
+  deny.onclick = () => decide(false);
+  return h(
+    'div',
+    { class: 'card' },
+    h('div', { class: 'tv-name' }, h('span', { class: 'dot wait' }), r.name),
+    h(
+      'div',
+      { class: 'sub' },
+      [r.model, r.webos && 'webOS ' + r.webos, r.address].filter(Boolean).join(' · '),
+    ),
+    h('div', { class: 'code', 'aria-label': 'Code ' + r.code.split('').join(' ') }, r.code),
+    h('label', {}, 'Name', name),
+    h('div', { class: 'actions mt-14' }, approve, deny),
+  );
+}
+
+// ---- TVs on the network -----------------------------------------------------------------------
+
+async function scanNetwork() {
+  if (state.scanning) return;
+  state.scanning = true;
+  renderNetwork();
+  try {
+    state.network = (await api('GET', '/api/scan')).tvs;
+  } catch (error) {
+    state.network = state.network || [];
+    fail(error);
+  }
+  state.scanning = false;
+  renderNetwork();
+}
+
+function renderNetwork() {
+  const box = document.getElementById('network');
+  if (!box) return;
+  const tvs = state.network || [];
+  const asking = new Set(state.requests.map((r) => r.address));
+  const look = h(
+    'button',
+    { onclick: scanNetwork, disabled: state.scanning },
+    state.scanning ? 'Looking…' : 'Look again',
+  );
+  let list;
+  if (!tvs.length) {
+    list = h(
+      'div',
+      { class: 'empty' },
+      state.scanning
+        ? 'Looking for LG TVs…'
+        : 'No LG TVs answered. A TV answers only when it is on and on the same network as ' +
+            'this server (in Docker, use the host network).',
+    );
+  } else {
+    list = h(
+      'div',
+      { class: 'list' },
+      tvs.map((tv) => networkRow(tv, asking.has(tv.address))),
+    );
+  }
+  box.replaceChildren(
+    h('div', { class: 'heading' }, h('h2', {}, 'TVs on your network'), look),
+    h(
+      'p',
+      { class: 'lead' },
+      'To add one, open ' +
+        TV_PATH +
+        ' on that TV: it finds this server and asks to connect, and you approve it here.',
+    ),
+    list,
+  );
+}
+
+function networkRow(tv, asking) {
+  // Matched by the address its agent connects from (kept live as TVs connect).
+  const device =
+    [...state.devices.values()].find((d) => d.name && d.address === tv.address) ||
+    (tv.device && state.devices.get(tv.device));
+  let status;
+  if (device) {
+    status = h(
+      'a',
+      { class: 'pill ok', href: '#/tv/' + encodeURIComponent(device.id) },
+      'Connected as ' + (device.name || tv.deviceName),
+    );
+  } else if (asking || tv.waiting) {
+    status = h('span', { class: 'pill warn' }, 'Asking to connect');
+  } else {
+    status = h('span', { class: 'pill' }, 'Not connected');
+  }
+  return h(
+    'div',
+    { class: 'row' },
+    h(
+      'div',
+      {},
+      h('div', { class: 'row-title' }, tv.name || 'LG TV'),
+      h('div', { class: 'sub' }, [tv.model, tv.address].filter(Boolean).join(' · ')),
+    ),
+    status,
+  );
 }
 
 function deviceCard(d) {
@@ -303,7 +494,7 @@ function renderDeviceCards() {
   const devices = [...state.devices.values()].filter((d) => d.name);
   if (!devices.length) {
     list.replaceChildren(
-      h('div', { class: 'empty' }, 'No TVs yet. Add one, then run the command it shows on the TV.'),
+      h('div', { class: 'empty' }, 'No TVs yet. On a TV, open ' + TV_PATH + ' to ask to connect.'),
     );
     return;
   }
@@ -316,7 +507,20 @@ function addDevice() {
     'div',
     {},
     h('h3', {}, 'Add a TV'),
-    h('p', {}, 'Give it a name. You will get a one-time command to run on the TV over SSH.'),
+    h(
+      'p',
+      {},
+      'On the TV, open ' +
+        TV_PATH +
+        '. It finds this server and asks to connect; the request appears on this page with a ' +
+        'code, and you approve it here.',
+    ),
+    h(
+      'p',
+      {},
+      'Or name it here for a one-time command to run on the TV over SSH (when the TV cannot ' +
+        'find this server, for example on another network).',
+    ),
     h(
       'form',
       {
