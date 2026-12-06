@@ -99,7 +99,7 @@ await fs.copyFile(path.join(out, 'assets/splash/black.png'), path.join(stage, 's
 // The safety net: root helper (takeover, supervisor, remote agent) and the pure-shell boot hook
 // and recovery CLI. The helper copies them to /var/lib/splendid/bin when Home takeover is enabled.
 const helper = await fs.readFile(
-  path.join(root, 'target/armv7-unknown-linux-gnueabi/release/splendid-helper'),
+  path.join(root, 'target/helper/armv7-unknown-linux-gnueabi/release/splendid-helper'),
 );
 if (helper.subarray(0, 4).toString('hex') !== '7f454c46' || helper.readUInt16LE(18) !== 40) {
   throw new Error('Packaging requires the ARM splendid-helper from build-webos.sh.');
