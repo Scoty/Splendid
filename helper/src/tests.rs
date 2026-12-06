@@ -564,6 +564,44 @@ fn a_tampered_snapshot_is_never_restored() {
 }
 
 #[test]
+fn a_snapshot_with_links_or_unlisted_files_is_never_restored() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    f.install("0.2.0", b"launcher-0.2.0");
+    let lkg_exe = format!("{}/{EXE}", safety::LKG_DIR);
+
+    // A listed file swapped for a link to a same-content file someone else can rewrite later.
+    f.put("/tmp/planted", b"launcher-0.1.0");
+    fs::remove_file(f.p(&lkg_exe)).unwrap();
+    std::os::unix::fs::symlink(f.p("/tmp/planted"), f.p(&lkg_exe)).unwrap();
+    assert!(safety::verify_lkg(&f).is_err());
+    assert!(safety::rollback(&f, DIR).is_err());
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.2.0");
+    fs::remove_file(f.p(&lkg_exe)).unwrap();
+    f.put(&lkg_exe, b"launcher-0.1.0");
+    assert_eq!(safety::verify_lkg(&f).unwrap(), "0.1.0");
+
+    // A file the manifest doesn't list.
+    let extra = format!("{}/lib/libextra.so", safety::LKG_DIR);
+    f.put(&extra, b"preloaded");
+    assert!(safety::verify_lkg(&f).unwrap_err().contains("libextra.so"));
+    assert!(safety::rollback(&f, DIR).is_err());
+    assert!(!system::exists(&f, format!("{DIR}/lib/libextra.so")));
+    fs::remove_file(f.p(&extra)).unwrap();
+
+    // A snapshot file others could write is restored without group or other write.
+    fs::set_permissions(f.p(&lkg_exe), fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(safety::rollback(&f, DIR).unwrap(), "0.1.0");
+    let restored = fs::metadata(f.p(&format!("{DIR}/{EXE}"))).unwrap();
+    assert_eq!(restored.permissions().mode() & 0o777, 0o755);
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.1.0");
+    assert!(!system::exists(&f, format!("{DIR}/.splendid-lkg.json")));
+}
+
+#[test]
 fn home_launchers_and_relaunches_are_recognised() {
     let f = Fixture::new();
     enabled(&f);

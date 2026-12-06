@@ -242,9 +242,26 @@ fn critical(relative: &Path) -> bool {
         || name == "splendidctl"
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
-    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(format!("{:x}", Sha256::digest(&bytes)))
+/// SHA-256 and size of a plain file, opened without following a link.
+fn sha256_file(path: &Path) -> Result<(String, u64)> {
+    use std::io::Read;
+    let mut file = system::open_read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err(format!("{}: not a plain file", path.display()));
+    }
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    let mut size = 0;
+    loop {
+        let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+        size += n as u64;
+    }
+    Ok((format!("{:x}", hasher.finalize()), size))
 }
 
 /// Files above this size are hard-linked into a snapshot instead of copied (fonts, wallpapers,
@@ -252,44 +269,82 @@ fn sha256_file(path: &Path) -> Result<String> {
 /// the snapshot fail verification: rollback then refuses and Home goes back to LG instead.
 const LINK_ABOVE: u64 = 4 * 1024 * 1024;
 
-/// Copies a directory tree. With `hardlink`, large non-critical files are linked.
+/// Makes a new directory that nobody else can write. It must not exist yet, so a directory or
+/// link someone planted at the path fails the copy instead of receiving it.
+fn new_dir(path: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o755);
+    builder
+        .create(path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Copies one plain file into a new file with no group or other write, so nobody else can open
+/// it for writing once it is there.
+fn copy_file(source: &Path, target: &Path) -> Result<()> {
+    let mut input = system::open_read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let metadata = input.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err(format!("{}: not a plain file", source.display()));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(metadata.permissions().mode() & 0o755);
+    }
+    let mut output = options
+        .open(target)
+        .map_err(|e| format!("{}: {e}", target.display()))?;
+    std::io::copy(&mut input, &mut output).map_err(|e| format!("{}: {e}", source.display()))?;
+    Ok(())
+}
+
+/// Copies a directory tree into `to`, which must not exist. Only plain files and directories are
+/// copied: a link, FIFO or device anywhere in the tree fails the copy (Splendid's package has
+/// none). With `hardlink`, large non-critical files are linked instead of copied.
 fn copy_tree(from: &Path, to: &Path, hardlink: bool) -> Result<()> {
-    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    new_dir(to)?;
     for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let source = entry.path();
         let target = to.join(entry.file_name());
         let kind = entry.file_type().map_err(|e| e.to_string())?;
-        if kind.is_symlink() {
-            let link = fs::read_link(&source).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(link, &target).map_err(|e| e.to_string())?;
-        } else if kind.is_dir() {
+        if kind.is_dir() {
             copy_tree(&source, &target, hardlink)?;
+        } else if !kind.is_file() {
+            return Err(format!("{}: not a plain file", source.display()));
         } else if !(hardlink
-            && fs::metadata(&source).is_ok_and(|m| m.len() > LINK_ABOVE)
+            && fs::symlink_metadata(&source).is_ok_and(|m| m.is_file() && m.len() > LINK_ABOVE)
             && fs::hard_link(&source, &target).is_ok())
         {
-            fs::copy(&source, &target).map_err(|e| format!("{}: {e}", source.display()))?;
+            copy_file(&source, &target)?;
         }
     }
     Ok(())
 }
 
+/// Every plain file under `dir`, relative to `base`. Anything else but a directory is an error.
 fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let relative = entry
+            .path()
+            .strip_prefix(base)
+            .map_err(|e| e.to_string())?
+            .to_path_buf();
         if kind.is_dir() {
             walk(base, &entry.path(), out)?;
         } else if kind.is_file() {
-            out.push(
-                entry
-                    .path()
-                    .strip_prefix(base)
-                    .map_err(|e| e.to_string())?
-                    .to_path_buf(),
-            );
+            out.push(relative);
+        } else {
+            return Err(format!(
+                "Snapshot has a link or special file: {}",
+                relative.display()
+            ));
         }
     }
     Ok(())
@@ -305,11 +360,10 @@ fn manifest(dir: &Path) -> Result<Value> {
         if relative.to_string_lossy() == ".splendid-lkg.json" {
             continue;
         }
-        let path = dir.join(&relative);
-        let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        let (sha256, size) = sha256_file(&dir.join(&relative))?;
         entries.insert(
             relative.to_string_lossy().into_owned(),
-            json!({ "size": size, "sha256": sha256_file(&path)?, "critical": critical(&relative) }),
+            json!({ "size": size, "sha256": sha256, "critical": critical(&relative) }),
         );
     }
     Ok(Value::Object(entries))
@@ -320,6 +374,9 @@ pub fn snapshot(system: &impl System, app_dir: &str, version: &str) -> Result<()
     let source = system.path(Path::new(app_dir));
     let target = system.path(Path::new(LKG_DIR));
     let staging = target.with_file_name("lkg.new");
+    if let Some(parent) = staging.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
     let _ = fs::remove_dir_all(&staging);
     copy_tree(&source, &staging, true)?;
     let files = manifest(&staging)?;
@@ -341,11 +398,20 @@ pub fn snapshot(system: &impl System, app_dir: &str, version: &str) -> Result<()
     )
 }
 
-/// Checks a snapshot against its manifest. Returns its version.
-pub fn verify_lkg(system: &impl System) -> Result<String> {
-    let dir = system.path(Path::new(LKG_DIR));
-    let manifest_bytes =
-        fs::read(dir.join(".splendid-lkg.json")).map_err(|_| "No last-known-good build")?;
+/// Checks a snapshot tree against the manifest hash pinned in root's state: every file the
+/// manifest lists must match its size and SHA-256, and the tree must hold nothing else: no
+/// unlisted file, link or special file. Returns its version.
+fn verify_tree(system: &impl System, dir: &Path) -> Result<String> {
+    let manifest_bytes = system::open_read(&dir.join(".splendid-lkg.json"))
+        .ok()
+        .filter(|file| file.metadata().is_ok_and(|m| m.is_file()))
+        .and_then(|file| {
+            let mut bytes = vec![];
+            std::io::Read::read_to_end(&mut std::io::Read::take(file, 8 * 1024 * 1024), &mut bytes)
+                .ok()?;
+            Some(bytes)
+        })
+        .ok_or("No last-known-good build")?;
     let pinned = system::json(system, LKG_META).map_err(|_| "No last-known-good build")?;
     if pinned["manifest"].as_str()
         != Some(format!("{:x}", Sha256::digest(&manifest_bytes)).as_str())
@@ -359,17 +425,27 @@ pub fn verify_lkg(system: &impl System) -> Result<String> {
         .ok_or("Invalid last-known-good metadata")?
         .to_owned();
     let expected = meta["files"].as_object().ok_or("Invalid manifest")?;
+    let mut found = vec![];
+    walk(dir, dir, &mut found)?;
+    for relative in &found {
+        let name = relative.to_string_lossy();
+        if name != ".splendid-lkg.json" && !expected.contains_key(name.as_ref()) {
+            return Err(format!("Snapshot has a file it should not: {name}"));
+        }
+    }
     for (relative, entry) in expected {
         let path = dir.join(relative);
-        let size = fs::metadata(&path)
-            .map_err(|_| format!("Snapshot file missing: {relative}"))?
-            .len();
+        if !found
+            .iter()
+            .any(|f| f.to_string_lossy() == relative.as_str())
+        {
+            return Err(format!("Snapshot file missing: {relative}"));
+        }
+        let (hash, size) = sha256_file(&path)?;
         if Some(size) != entry["size"].as_u64() {
             return Err(format!("Snapshot file changed: {relative}"));
         }
-        if let Some(hash) = entry["sha256"].as_str()
-            && sha256_file(&path)? != hash
-        {
+        if entry["sha256"].as_str() != Some(hash.as_str()) {
             return Err(format!("Snapshot file corrupted: {relative}"));
         }
     }
@@ -379,18 +455,36 @@ pub fn verify_lkg(system: &impl System) -> Result<String> {
     Ok(version)
 }
 
+/// Checks the snapshot against its manifest. Returns its version.
+pub fn verify_lkg(system: &impl System) -> Result<String> {
+    verify_tree(system, &system.path(Path::new(LKG_DIR)))
+}
+
 /// Puts the last-known-good build back in place of the installed one. The launcher must have
-/// been stopped. The swap is two renames in the same directory.
+/// been stopped. The snapshot is copied into a new directory only root can write, and that copy
+/// is what gets checked and installed, so nothing can change between the check and the swap. The
+/// swap is two renames in the same directory.
 pub fn rollback(system: &impl System, app_dir: &str) -> Result<String> {
-    let version = verify_lkg(system)?;
+    verify_lkg(system)?;
     let app = system.path(Path::new(app_dir));
     let fresh = app.with_file_name(format!("{APP}.splendid-rollback"));
     let old = app.with_file_name(format!("{APP}.splendid-bad"));
     let _ = fs::remove_dir_all(&fresh);
     let _ = fs::remove_dir_all(&old);
     // A real copy: the restored files get their own inodes.
-    copy_tree(&system.path(Path::new(LKG_DIR)), &fresh, false)?;
-    let _ = fs::remove_file(fresh.join(".splendid-lkg.json"));
+    let version = copy_tree(&system.path(Path::new(LKG_DIR)), &fresh, false)
+        .and_then(|()| verify_tree(system, &fresh))
+        .and_then(|version| {
+            fs::remove_file(fresh.join(".splendid-lkg.json")).map_err(|e| e.to_string())?;
+            Ok(version)
+        });
+    let version = match version {
+        Ok(version) => version,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&fresh);
+            return Err(error);
+        }
+    };
     fs::rename(&app, &old).map_err(|e| format!("Rollback: {e}"))?;
     if let Err(error) = fs::rename(&fresh, &app) {
         // Put the original back rather than leave no app at all.
