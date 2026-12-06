@@ -16,6 +16,7 @@
 //! must not depend on the thing that might have broken it.
 pub mod adblock;
 pub mod agent;
+pub mod game;
 pub mod home;
 pub mod keys;
 pub mod metrics;

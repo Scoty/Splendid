@@ -91,6 +91,9 @@ pub fn get(system: &impl System) -> Result<Value> {
     if !privacy.is_empty() {
         notes.insert("privacy".into(), Value::from(privacy.join(" · ")));
     }
+    if let Some(note) = crate::game::page_note(system) {
+        notes.insert("game".into(), Value::from(note));
+    }
     Ok(json!({
         "schema": settings::schema(),
         "values": values,

@@ -136,6 +136,7 @@ pub struct Supervisor<'a, S: System> {
     privacy: crate::privacy::Keeper,
     /// LG's ad servers blocked through the hosts file, where the person asked.
     adblock: crate::adblock::Keeper,
+    game: crate::game::Keeper,
     /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
     /// it was started from there, as the boot hook and `enable` do.
     helper: Option<(u64, u64)>,
@@ -203,6 +204,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                 keeper
             },
             adblock: crate::adblock::Keeper::default(),
+            game: crate::game::Keeper::default(),
             helper: system::file_id(system, installed_helper())
                 .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
             replace_failed: false,
@@ -336,6 +338,10 @@ impl<'a, S: System> Supervisor<'a, S> {
             if self.watch.on(system) {
                 let seen = front.clone().or_else(|| self.home().foreground().ok());
                 self.watch.update(system, seen.as_deref());
+            }
+            if self.game.needs_front(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.game.step(system, seen.as_deref());
             }
             self.keep_ready(now, &users, front);
             let mounted = self.home().mounted();
@@ -949,6 +955,8 @@ impl<'a, S: System> Supervisor<'a, S> {
         self.remote_keys.give_back(system);
         self.privacy.give_back(system);
         self.adblock.give_back(system);
+        let front = self.home().foreground().ok();
+        self.game.give_back(system, front.as_deref());
         crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),

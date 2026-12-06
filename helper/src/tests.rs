@@ -3650,3 +3650,169 @@ mod adblock {
         assert!(f.calls().is_empty(), "{:?}", f.calls());
     }
 }
+
+mod game {
+    use super::*;
+    use crate::game::{JOURNAL, Keeper, MOONLIGHT, STATUS, game_mode};
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+
+    fn moonlight(f: &Fixture, on: bool) {
+        f.put_json(PREFS, json!({"game": {"moonlight": on}}));
+    }
+    fn mode_now(f: &Fixture, mode: &str) {
+        f.reply(
+            "getSystemSettings",
+            Ok(json!({"returnValue": true, "settings": {"pictureMode": mode}})),
+        );
+    }
+    fn offers(f: &Fixture, modes: &[&str]) {
+        let list: Vec<Value> = modes.iter().map(|m| json!({"value": m})).collect();
+        f.reply(
+            "getSystemSettingDesc",
+            Ok(json!({"returnValue": true, "results": [
+                {"key": "pictureMode", "values": {"arrayExt": list}}
+            ]})),
+        );
+    }
+    fn writes(f: &Fixture) -> Vec<String> {
+        f.calls()
+            .into_iter()
+            .filter(|c| c.contains("setSystemSettings"))
+            .collect()
+    }
+
+    #[test]
+    fn moonlight_plays_in_game_optimizer_and_the_mode_comes_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        moonlight(&f, true);
+        let mut keeper = Keeper::default();
+        assert!(keeper.needs_front(&f));
+        keeper.step(&f, Some(crate::APP));
+        assert!(
+            f.calls().is_empty(),
+            "nothing asked while another app plays"
+        );
+
+        mode_now(&f, "cinema");
+        offers(&f, &["cinema", "game", "expert1"]);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        assert_eq!(writes(&f).len(), 1);
+        assert!(writes(&f)[0].contains(r#""pictureMode":"game""#));
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(journal, json!({"was": "cinema", "set": "game"}));
+        let status = crate::game::read_status(&f).unwrap();
+        assert!(status.on);
+        assert_eq!(status.was.as_deref(), Some("cinema"));
+        assert!(crate::game::page_note(&f).is_some());
+
+        // Still playing, then an HDMI input: nothing written (that input has its own mode).
+        let before = f.calls().len();
+        keeper.step(&f, Some(MOONLIGHT));
+        keeper.step(&f, Some("com.webos.app.hdmi2"));
+        assert_eq!(f.calls().len(), before);
+        assert!(system::exists(&f, JOURNAL));
+
+        // An app again: the old mode back, the journal and status gone.
+        mode_now(&f, "game");
+        keeper.step(&f, Some(crate::APP));
+        assert_eq!(writes(&f).len(), 2);
+        assert!(writes(&f)[1].contains(r#""pictureMode":"cinema""#));
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn a_mode_chosen_meanwhile_stays_and_off_gives_back_at_once() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        moonlight(&f, true);
+        let mut keeper = Keeper::default();
+        mode_now(&f, "standard");
+        offers(&f, &["standard", "game"]);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        // The person picks Vivid in LG's menu while streaming: kept.
+        mode_now(&f, "vivid");
+        keeper.step(&f, Some(crate::APP));
+        assert_eq!(writes(&f).len(), 1);
+        assert!(!system::exists(&f, JOURNAL));
+
+        // Switched off while Moonlight plays: the mode comes back straight away.
+        mode_now(&f, "standard");
+        offers(&f, &["standard", "game"]);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        moonlight(&f, false);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(
+            writes(&f)
+                .last()
+                .unwrap()
+                .contains(r#""pictureMode":"standard""#)
+        );
+        assert!(!system::exists(&f, JOURNAL));
+        // And not again while it stays in front.
+        let before = writes(&f).len();
+        keeper.step(&f, Some(MOONLIGHT));
+        assert_eq!(writes(&f).len(), before);
+    }
+
+    #[test]
+    fn a_tv_without_game_optimizer_for_apps_is_left_alone() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        moonlight(&f, true);
+        let mut keeper = Keeper::default();
+        mode_now(&f, "standard");
+        offers(&f, &["standard", "vivid", "cinema"]);
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(writes(&f).is_empty());
+        assert!(!system::exists(&f, JOURNAL));
+        let status = crate::game::read_status(&f).unwrap();
+        assert!(status.error.unwrap().contains("no Game Optimizer"));
+        // Not asked again while Moonlight stays in front.
+        let before = f.calls().len();
+        keeper.step(&f, Some(MOONLIGHT));
+        assert_eq!(f.calls().len(), before);
+        // Already in a game mode: nothing to do or put back.
+        keeper.step(&f, Some(crate::APP));
+        assert!(!system::exists(&f, STATUS));
+        mode_now(&f, "hdrGame");
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(writes(&f).is_empty());
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(crate::game::read_status(&f).unwrap().on);
+    }
+
+    #[test]
+    fn the_game_mode_matches_the_picture_and_off_costs_nothing() {
+        assert_eq!(game_mode("standard"), "game");
+        assert_eq!(game_mode("hdrStandard"), "hdrGame");
+        assert_eq!(game_mode("dolbyHdrCinema"), "dolbyHdrGame");
+        let f = Fixture::new();
+        moonlight(&f, false);
+        let mut keeper = Keeper::default();
+        assert!(!keeper.needs_front(&f));
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(f.calls().is_empty());
+    }
+
+    #[test]
+    fn removal_never_changes_an_inputs_own_mode() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::STATE);
+        f.put_json(JOURNAL, json!({"was": "cinema", "set": "game"}));
+        let mut keeper = Keeper::default();
+        keeper.give_back(&f, Some("com.webos.app.hdmi1"));
+        assert!(writes(&f).is_empty());
+        assert!(!system::exists(&f, JOURNAL));
+        f.put_json(JOURNAL, json!({"was": "cinema", "set": "game"}));
+        mode_now(&f, "game");
+        keeper.give_back(&f, Some(crate::APP));
+        assert!(writes(&f)[0].contains(r#""pictureMode":"cinema""#));
+    }
+}
