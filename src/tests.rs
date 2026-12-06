@@ -3999,3 +3999,46 @@ fn still_timers_do_not_spin_the_loop_and_moving_ones_are_drawn() {
     assert!(state.animating());
     assert!(state.dirty);
 }
+
+#[test]
+fn episode_stills_are_named_by_their_picture_not_their_place() {
+    let a = crate::media::still_name(7, "http://192.0.2.20:8096/Items/41/Images/Primary?tag=x");
+    let b = crate::media::still_name(7, "http://192.0.2.20:8096/Items/42/Images/Primary?tag=y");
+    assert_ne!(a, b);
+    assert_eq!(
+        a,
+        crate::media::still_name(7, "http://192.0.2.20:8096/Items/41/Images/Primary?tag=x")
+    );
+    assert!(a.starts_with("7-e"));
+}
+
+#[test]
+fn downloads_are_saved_whole_or_not_at_all() {
+    let dir = std::env::temp_dir().join(format!("splendid-download-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // A server that stops after half the picture.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n");
+        let _ = stream.write_all(&[0xff; 500]);
+    });
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(5)))
+        .build()
+        .into();
+    let got = crate::media::download_as(&agent, &dir, "poster", &format!("http://{address}/p"));
+    server.join().unwrap();
+    assert!(got.is_none());
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "nothing left behind"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -88,10 +88,14 @@ pub(crate) fn season_stills(agent: &ureq::Agent, cache: &std::path::Path, detail
         .and_then(|i| detail.episodes.get(i))
         .map(|e| e.season)
         .or_else(|| detail.seasons.first().copied());
-    for (index, episode) in detail.episodes.iter_mut().enumerate() {
+    for episode in detail.episodes.iter_mut() {
         if Some(episode.season) == season && !episode.thumb_url.is_empty() {
-            episode.thumb =
-                download_as(agent, cache, &format!("{id}-e{index}"), &episode.thumb_url);
+            episode.thumb = download_as(
+                agent,
+                cache,
+                &still_name(id, &episode.thumb_url),
+                &episode.thumb_url,
+            );
         }
     }
 }
@@ -119,8 +123,29 @@ pub(crate) fn download_as(
         .limit(4 * 1024 * 1024)
         .read_to_vec()
         .ok()?;
-    std::fs::write(&path, bytes).ok()?;
+    // Whole or not at all: a file cut short (a power cut, a full disk) never takes the name.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let part = cache.join(format!(
+        ".{name}.{}-{}.part",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    if std::fs::write(&part, bytes)
+        .and_then(|()| std::fs::rename(&part, &path))
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&part);
+        return None;
+    }
     Some(path.to_string_lossy().into_owned())
+}
+
+/// Cache name of an episode still: by the picture's address, not its place in the list, so a
+/// newly added episode never shifts the others' pictures.
+pub(crate) fn still_name(id: i64, url: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(url.as_bytes());
+    format!("{id}-e{}", hex::encode(&digest[..8]))
 }
 
 /// One page of a Library grid.
@@ -166,7 +191,7 @@ fn thumb_service() -> &'static ThumbService {
                 let done = list
                     .into_iter()
                     .filter_map(|(i, url)| {
-                        download_as(&agent, &cache, &format!("{id}-e{i}"), &url)
+                        download_as(&agent, &cache, &still_name(id, &url), &url)
                             .map(|path| (i, path))
                     })
                     .collect();
