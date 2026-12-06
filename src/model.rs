@@ -310,6 +310,8 @@ pub struct Privacy {
     pub ads: String,
     pub reports: String,
     pub logs: String,
+    /// LG's ad servers blocked through the hosts file (helper/src/adblock.rs).
+    pub blocker: bool,
 }
 
 impl Default for Privacy {
@@ -320,6 +322,7 @@ impl Default for Privacy {
             ads: lg(),
             reports: lg(),
             logs: lg(),
+            blocker: false,
         }
     }
 }

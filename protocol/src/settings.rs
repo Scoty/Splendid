@@ -101,7 +101,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::Privacy,
         title: "Privacy",
         path: "Settings › System › Privacy",
-        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads",
+        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; ad blocker",
     },
 ];
 
@@ -1169,6 +1169,16 @@ pub const SETTINGS: &[Setting] = &[
         pref("/privacy/logs", Raw::Text("lg")),
     )
     .desc("LG's debug and crash log uploads, not in LG's menus")
+    .root(),
+    s(
+        "privacy.blocker",
+        Privacy,
+        "Block LG's ad servers",
+        TOGGLE,
+        pref("/privacy/blocker", Raw::Flag(false)),
+    )
+    .group("AD BLOCKER")
+    .desc("LG's ad, tracking and ACR servers, for every app, through the TV's hosts file")
     .root(),
     s(
         "privacy.status",

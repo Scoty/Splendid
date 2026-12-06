@@ -4641,6 +4641,23 @@ fn remote_buttons_status_is_read_only_while_the_page_is_open() {
 }
 
 #[test]
+fn privacy_status_reads_the_blocker_alone_too() {
+    let run = std::env::temp_dir().join(format!("splendid-privacy-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&run);
+    std::fs::create_dir_all(&run).unwrap();
+    assert_eq!(crate::privacy::HelperStatus::read(&run), None);
+    std::fs::write(run.join("adblock.json"), r#"{"on":true,"names":57}"#).unwrap();
+    let status = crate::privacy::HelperStatus::read(&run).unwrap();
+    assert!(status.held.is_empty());
+    assert_eq!(status.blocker.unwrap().names, 57);
+    std::fs::write(run.join("privacy.json"), r#"{"held":["ads"]}"#).unwrap();
+    let status = crate::privacy::HelperStatus::read(&run).unwrap();
+    assert_eq!(status.held, ["ads"]);
+    assert!(status.blocker.unwrap().on);
+    let _ = std::fs::remove_dir_all(run);
+}
+
+#[test]
 fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     let mut state = ready();
     state.open(2);
@@ -4684,6 +4701,7 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
             "The TV took the change but kept it on".to_owned(),
         )]
         .into(),
+        blocker: None,
     });
     assert!(shows(&state, "The TV took the change but kept it on"));
     assert_eq!(state.activate(), vec![Effect::Save]);
@@ -4696,6 +4714,39 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     }
     assert_eq!(state.focus, Target::PrivacyRow(crate::privacy::ROWS - 1));
     assert_eq!(state.activate(), vec![Effect::Tv(None)]);
+
+    // The ad blocker is off until asked for; its note follows the helper's status.
+    assert!(shows(&state, "AD BLOCKER"));
+    state.focus = Target::PrivacyRow(4);
+    assert!(!state.preferences.privacy.blocker);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.privacy.blocker);
+    assert_eq!(crate::privacy::row_value(&state), "Ad blocker on");
+    state.privacy_status = Some(crate::privacy::HelperStatus {
+        blocker: Some(crate::privacy::BlockerStatus {
+            on: true,
+            names: 57,
+            error: None,
+        }),
+        ..Default::default()
+    });
+    assert!(shows(
+        &state,
+        "Blocking 57 names · apps already open may take a minute"
+    ));
+    state
+        .privacy_status
+        .as_mut()
+        .unwrap()
+        .blocker
+        .as_mut()
+        .unwrap()
+        .error = Some("no mount".into());
+    assert!(shows(&state, "Couldn't block: no mount"));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.privacy.blocker);
+    assert!(!shows(&state, "Couldn't block: no mount"));
+
     state.focus = Target::PrivacyRow(3);
     assert_eq!(state.activate(), vec![Effect::Save]);
     state.back();
