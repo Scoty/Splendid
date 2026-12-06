@@ -1,6 +1,8 @@
 use super::settings_art::{self, Art};
 use super::*;
 use crate::state::SettingsLevel;
+#[path = "tv_status_view.rs"]
+mod tv_status;
 #[path = "widgets_settings_view.rs"]
 mod widgets_settings;
 // Unified living-room geometry. All panel/component spacing uses the 8px scale.
@@ -2655,6 +2657,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::Addons => addons_page(out, state, assets),
         SettingsLevel::HomeTakeover => home_page(out, state, assets),
         SettingsLevel::Tv => tv_page(out, state, assets),
+        SettingsLevel::TvStatus => tv_status::render(out, state, assets),
         SettingsLevel::Playback => playback_page(out, state, assets),
         SettingsLevel::Watching => watching_page(out, state, assets),
         SettingsLevel::YouTubeLink => youtube_link(out, state, assets),

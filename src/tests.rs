@@ -981,10 +981,10 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, Playback, Continue watching, then the launcher
-    // actions.
+    // Add-ons, Splendid as Home, TV controls, TV status, Playback, Continue watching, then the
+    // launcher actions.
     assert_eq!(state.focus, Target::Setting(11));
-    for target in [12, 13, 14, 15, 3] {
+    for target in [12, 13, crate::state::TV_STATUS_ROW, 14, 15, 3] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(target));
     }
@@ -4445,4 +4445,55 @@ fn system_rows_never_overlap_the_root_features() {
         state.direction(Direction::Down, &controls(&state));
     }
     assert_eq!(state.focus, Target::Setting(10));
+}
+
+#[test]
+fn tv_status_page_lists_every_row_and_returns_to_its_row() {
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::Setting(crate::state::TV_STATUS_ROW);
+    state.telemetry = Some(splendid_protocol::Telemetry {
+        cpu_percent: Some(28.),
+        temperature_c: Some(60.),
+        core_percent: Some(vec![Some(20.), None]),
+        ..Default::default()
+    });
+    // The System row says how the TV is doing.
+    let row_value = |state: &State| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == "CPU 28% · 60°C"))
+    };
+    assert!(row_value(&state));
+    assert!(state.activate().is_empty());
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::TvStatus);
+    assert_eq!(state.focus, Target::TvStatusRow(0));
+    let rows = controls(&state)
+        .iter()
+        .filter(|c| matches!(c.target, Target::TvStatusRow(_)))
+        .count();
+    assert_eq!(rows, crate::tv_status::ROWS);
+    // The remote walks the rows and stops at the last; OK changes nothing.
+    for _ in 0..crate::tv_status::ROWS + 2 {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.focus, Target::TvStatusRow(crate::tv_status::ROWS - 1));
+    assert!(state.activate().is_empty());
+    // Not animated: nothing asks for a redraw every frame.
+    assert_eq!(scene(&state).settings_sidebar_key, 0);
+    state.back();
+    assert_eq!(state.focus, Target::Setting(crate::state::TV_STATUS_ROW));
+    // With the add-on off, the page says where to turn it on.
+    state
+        .preferences
+        .addons
+        .insert(crate::addons::Addon::Telemetry.id().into(), false);
+    assert!(state.activate().is_empty());
+    assert!(scene(&state).draw.iter().any(|d| matches!(
+        d,
+        crate::renderer::Draw::Text(text, ..) if text.contains("Settings › System › Add-ons")
+    )));
 }

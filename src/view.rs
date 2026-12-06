@@ -3133,6 +3133,10 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 None => "Needs root",
             };
             let playback = crate::playback::summary(&state.preferences.playback);
+            let status = crate::tv_status::summary(
+                state.addon_on(crate::addons::Addon::Telemetry),
+                state.telemetry.as_ref(),
+            );
             let watching = if !state.addon_on(crate::addons::Addon::ContinueWatching) {
                 "Off"
             } else if state.preferences.youtube.linked() {
@@ -3144,6 +3148,13 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 (11, "Add-ons", "puzzle", Some(addons.as_str()), true),
                 (12, "Splendid as Home", "shield", Some(home), true),
                 (13, "TV controls", "tv", None, true),
+                (
+                    crate::state::TV_STATUS_ROW,
+                    "TV status",
+                    "cpu",
+                    Some(status.as_str()),
+                    true,
+                ),
                 (
                     14,
                     "Playback",

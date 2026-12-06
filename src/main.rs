@@ -42,6 +42,7 @@ mod state;
 mod storage;
 mod tv_apps;
 mod tv_controls;
+mod tv_status;
 mod typography;
 mod ui_sound;
 mod vector;

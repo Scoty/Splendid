@@ -37,6 +37,8 @@ pub const SMART_REVEAL_TOP: f32 = 186.;
 pub const SYSTEM_SECTION: usize = 5;
 /// Settings › General › Run setup again.
 pub const RUN_SETUP_ROW: usize = 16;
+/// Settings › System › TV status.
+pub const TV_STATUS_ROW: usize = 17;
 /// Rows of Settings › System › Splendid as Home.
 pub const HOME_ROWS: usize = 5;
 pub const APPEARANCE_SECTION: usize = 6;
@@ -123,6 +125,8 @@ pub enum Target {
     HomeRow(usize),
     /// Settings › System › TV controls row (index in `home_care::tv_page`).
     TvRow(usize),
+    /// Settings › System › TV status row (index in `tv_status::rows`).
+    TvStatusRow(usize),
     /// The apps-in-memory panel (Back on Home): close one, or all of them.
     RunningApp(usize),
     RunningAll,
@@ -277,6 +281,8 @@ pub enum SettingsLevel {
     HomeTakeover,
     /// Settings › System › TV controls.
     Tv,
+    /// Settings › System › TV status (CPU, memory, temperature, storage, network).
+    TvStatus,
     /// Settings › System › Playback (player, skip segments, ratings).
     Playback,
     /// Settings › System › Continue watching.
@@ -2106,6 +2112,7 @@ impl State {
                 SettingsLevel::Addons => Target::AddonRow(0),
                 SettingsLevel::HomeTakeover => Target::HomeRow(0),
                 SettingsLevel::Tv => Target::TvRow(0),
+                SettingsLevel::TvStatus => Target::TvStatusRow(0),
                 SettingsLevel::Playback => Target::PlaybackRow(0),
                 SettingsLevel::Watching => Target::WatchingRow(0),
                 SettingsLevel::YouTubeLink => Target::YouTubeCancel,
@@ -2241,6 +2248,7 @@ impl State {
                                 | SettingsLevel::Addons
                                 | SettingsLevel::HomeTakeover
                                 | SettingsLevel::Tv
+                                | SettingsLevel::TvStatus
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -2274,6 +2282,7 @@ impl State {
                                 | SettingsLevel::Addons
                                 | SettingsLevel::HomeTakeover
                                 | SettingsLevel::Tv
+                                | SettingsLevel::TvStatus
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -2971,6 +2980,7 @@ impl State {
                     )),
                     Target::HomeRow(i) => Some((i, HOME_ROWS)),
                     Target::TvRow(i) => Some((i, crate::home_care::tv_page_rows())),
+                    Target::TvStatusRow(i) => Some((i, crate::tv_status::ROWS)),
                     Target::PlaybackRow(i) => Some((i, crate::playback::Row::ALL.len())),
                     Target::WatchingRow(i) => Some((i, crate::continue_watching::SETTINGS_ROWS)),
                     Target::StackOpt(i) => Some((
@@ -3003,6 +3013,7 @@ impl State {
                         Target::AddonRow(_) => Target::AddonRow(n),
                         Target::HomeRow(_) => Target::HomeRow(n),
                         Target::TvRow(_) => Target::TvRow(n),
+                        Target::TvStatusRow(_) => Target::TvStatusRow(n),
                         Target::PlaybackRow(_) => Target::PlaybackRow(n),
                         Target::WatchingRow(_) => Target::WatchingRow(n),
                         Target::StackOpt(_) => Target::StackOpt(n),
@@ -4109,6 +4120,8 @@ impl State {
                 return vec![Effect::Save];
             }
             Target::TvRow(index) => return self.tv_row_activate(index),
+            // The TV status rows only read out; OK does nothing.
+            Target::TvStatusRow(_) => return vec![],
             Target::StackSource(index) => {
                 let Some(source) = crate::stacks::SOURCES.get(index) else {
                     return vec![];
@@ -4884,6 +4897,10 @@ impl State {
                         self.settings_push(SettingsLevel::Tv, Target::TvRow(0));
                         return vec![Effect::Tv(None)];
                     }
+                    TV_STATUS_ROW => {
+                        self.settings_push(SettingsLevel::TvStatus, Target::TvStatusRow(0));
+                        return vec![];
+                    }
                     14 => {
                         self.settings_push(SettingsLevel::Playback, Target::PlaybackRow(0));
                         return vec![];
@@ -5308,6 +5325,9 @@ impl State {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(12))
                 }
                 SettingsLevel::Tv => self.settings_pop(SettingsLevel::Section, Target::Setting(13)),
+                SettingsLevel::TvStatus => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(TV_STATUS_ROW))
+                }
                 SettingsLevel::Playback => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(14))
                 }
