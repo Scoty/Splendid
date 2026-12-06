@@ -11,12 +11,18 @@ use std::{collections::HashSet, sync::mpsc, thread};
 pub const APP_ID: &str = "uk.scoty.splendid";
 pub const HOME_ID: &str = "com.webos.app.home";
 
+/// The staged Home's marker: the helper writes `splendid` (helper/src/home.rs), older notes
+/// said the app id; either one means Splendid is Home now.
+pub(crate) fn is_home_marker(marker: &str) -> bool {
+    matches!(marker.trim(), "splendid" | APP_ID)
+}
+
 pub fn redirect_to_home() -> Result<bool, String> {
     // The root-only integration mounts this marker with its native Home
     // manifest. A normal tile launch then opens that same instance instead of
     // starting a second renderer writing the same preferences.
     if std::fs::read_to_string("/usr/palm/applications/com.webos.app.home/.splendid-home")
-        .is_ok_and(|marker| marker.trim() == APP_ID)
+        .is_ok_and(|marker| is_home_marker(&marker))
     {
         thread::spawn(|| {
             call(

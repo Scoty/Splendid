@@ -3853,3 +3853,12 @@ fn moving_a_server_row_before_its_cards_arrive_does_not_crash() {
     assert_eq!(state.preferences.stacks.len(), 2);
     assert_eq!(state.stack_items.len(), 2);
 }
+
+#[test]
+fn the_staged_home_marker_is_recognised() {
+    // What helper/src/home.rs writes into the staged Home.
+    assert!(crate::platform::is_home_marker("splendid\n"));
+    assert!(crate::platform::is_home_marker("uk.scoty.splendid"));
+    assert!(!crate::platform::is_home_marker(""));
+    assert!(!crate::platform::is_home_marker("com.webos.app.home"));
+}
