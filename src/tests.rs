@@ -17,8 +17,8 @@ fn scene(state: &State) -> view::Scene {
     let assets = view::Assets {
         root: PathBuf::new(),
         version: "test".into(),
-        metrics: BTreeMap::new(),
-        catalog_metrics: BTreeMap::new(),
+        metrics: Default::default(),
+        catalog_metrics: Default::default(),
         active_heading: std::cell::Cell::new(crate::typography::HeadingFont::default()),
         active_text: std::cell::Cell::new(crate::typography::TextFont::default()),
         heading_pct: std::cell::Cell::new(state.preferences.heading_size_pct),
@@ -1758,8 +1758,8 @@ fn motion_tabs_preserve_two_layers_on_first_frame_and_retarget_without_stacking(
     let assets = view::Assets {
         root: PathBuf::new(),
         version: "test".into(),
-        metrics: BTreeMap::new(),
-        catalog_metrics: BTreeMap::new(),
+        metrics: Default::default(),
+        catalog_metrics: Default::default(),
         active_heading: std::cell::Cell::new(crate::typography::HeadingFont::default()),
         active_text: std::cell::Cell::new(crate::typography::TextFont::default()),
         heading_pct: std::cell::Cell::new(100),
@@ -4314,6 +4314,43 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
                 .iter()
                 .all(|c| format!("{:?}", c.target).starts_with("Setup")),
             "step {step}"
+        );
+    }
+}
+
+#[test]
+fn the_picture_decoded_while_the_window_opens_is_the_one_the_first_frame_draws_and_frosts() {
+    use crate::renderer::Draw;
+    let assets = view::Assets {
+        root: PathBuf::new(),
+        version: "test".into(),
+        metrics: Default::default(),
+        catalog_metrics: Default::default(),
+        active_heading: std::cell::Cell::new(crate::typography::HeadingFont::default()),
+        active_text: std::cell::Cell::new(crate::typography::TextFont::default()),
+        heading_pct: std::cell::Cell::new(100),
+        text_pct: std::cell::Cell::new(100),
+        artwork: crate::app_artwork::Service::new(false),
+    };
+    let video = crate::addons::Addon::VideoWallpaper.id();
+    for (background, video_on) in [("forest", false), ("video", true), ("video", false)] {
+        let mut preferences = Preferences {
+            background: background.into(),
+            ..Preferences::default()
+        };
+        preferences.addons.insert(video.into(), video_on);
+        let state = State::new(preferences);
+        let path = view::first_background(&state, &assets).unwrap();
+        let draws = scene(&state).draw;
+        let drawn = |wanted: &str| {
+            draws.iter().any(
+                |draw| matches!(draw, Draw::Image(p, ..) | Draw::TintedImage(p, ..) if p == wanted),
+            )
+        };
+        assert!(drawn(&path), "{background}: {path} is not drawn");
+        assert!(
+            drawn(&format!("{path}#frost")),
+            "{background}: {path} is not frosted"
         );
     }
 }

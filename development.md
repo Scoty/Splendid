@@ -344,7 +344,10 @@ XDG_RUNTIME_DIR=/tmp/xdg RUST_BACKTRACE=1 /usr/bin/jailer \
 ```
 
 Startup prints accepted launch parameters, SDL driver, actual sample count, cumulative stage
-timings, first-frame latency and vector-text cache size. Timings begin inside the executable and
+timings, first-frame latency and vector-text cache size. The renderer stage also says how many of
+the three shader programs came from the program cache (`gl-program-*.bin` beside
+`preferences.json`, filed under the GL driver's strings and the shader sources; deleting them only
+costs one slower start). `SPLENDID_STARTUP_LOG=1` prints the same stage timings on a desktop. Timings begin inside the executable and
 exclude SAM/jailer process-launch overhead. The IPK is unpacked at install, not every launch.
 A previous vector-font startup on the development TV presented its first frame in 399 ms;
 new rendering paths still need their own hardware comparisons. SDL helper `getAppInfo` or

@@ -45,11 +45,81 @@ const MAIN_TOP: f32 = 108.8;
 const FACE_HEIGHT: f32 = 154.4;
 const GRID_PITCH: f32 = 296.4;
 
+/// Glyph advances per font file, then per character.
+pub type FontMetrics = BTreeMap<String, BTreeMap<char, f32>>;
+
+/// Font metrics read and parsed on a thread of their own, from the start: 1.6 MB of JSON that
+/// took most of a C4's first 100 ms, while nothing needs them before the first layout, after the
+/// window and GL context are up. The first use waits for them.
+pub struct Metrics {
+    parsed: std::cell::OnceCell<FontMetrics>,
+    pending: Cell<Option<std::thread::JoinHandle<Option<FontMetrics>>>>,
+}
+
+impl Metrics {
+    fn read_aside(path: PathBuf) -> Self {
+        let read = move || {
+            std::fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|json| serde_json::from_slice(&json).map_err(|error| error.to_string()))
+                .unwrap_or_else(|error| {
+                    eprintln!("Font metrics {}: {error}", path.display());
+                    FontMetrics::new()
+                })
+        };
+        // Shared, so the reading can still happen here should no thread start.
+        let read = std::sync::Arc::new(std::sync::Mutex::new(Some(read)));
+        fn take(
+            read: &std::sync::Mutex<Option<impl FnOnce() -> FontMetrics>>,
+        ) -> Option<FontMetrics> {
+            read.lock().ok()?.take().map(|read| read())
+        }
+        let aside = read.clone();
+        match std::thread::Builder::new()
+            .name("splendid-metrics".into())
+            .spawn(move || take(&aside))
+        {
+            Ok(handle) => Self {
+                parsed: std::cell::OnceCell::new(),
+                pending: Cell::new(Some(handle)),
+            },
+            Err(_) => take(&read).unwrap_or_default().into(),
+        }
+    }
+}
+
+impl std::ops::Deref for Metrics {
+    type Target = FontMetrics;
+    fn deref(&self) -> &FontMetrics {
+        self.parsed.get_or_init(|| {
+            self.pending
+                .take()
+                .and_then(|handle| handle.join().ok().flatten())
+                .unwrap_or_default()
+        })
+    }
+}
+
+impl From<FontMetrics> for Metrics {
+    fn from(metrics: FontMetrics) -> Self {
+        Self {
+            parsed: metrics.into(),
+            pending: Cell::new(None),
+        }
+    }
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        FontMetrics::new().into()
+    }
+}
+
 pub struct Assets {
     pub root: PathBuf,
     pub version: String,
-    pub metrics: BTreeMap<String, BTreeMap<char, f32>>,
-    pub catalog_metrics: BTreeMap<String, BTreeMap<char, f32>>,
+    pub metrics: Metrics,
+    pub catalog_metrics: Metrics,
     pub active_heading: Cell<HeadingFont>,
     pub active_text: Cell<TextFont>,
     pub heading_pct: Cell<u8>,
@@ -63,11 +133,16 @@ impl Assets {
                 .map_err(|e| format!("Native assets are missing: {e}. Run pnpm assets."))
         };
         let version = String::from_utf8(load("version.txt")?).map_err(|e| e.to_string())?;
-        let metrics =
-            serde_json::from_slice(&load("font-metrics.json")?).map_err(|e| e.to_string())?;
-        let catalog_metrics = match load("font-catalog-metrics.json") {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
-            Err(_) => BTreeMap::new(),
+        let metrics = root.join("font-metrics.json");
+        if !metrics.is_file() {
+            return Err("Native assets are missing: font-metrics.json. Run pnpm assets.".into());
+        }
+        let metrics = Metrics::read_aside(metrics);
+        let catalog = root.join("font-catalog-metrics.json");
+        let catalog_metrics = if catalog.is_file() {
+            Metrics::read_aside(catalog)
+        } else {
+            Metrics::default()
         };
         Ok(Self {
             root,
@@ -615,6 +690,18 @@ pub fn navigation_for(assets: &Assets, language: Language, show_smart: bool) -> 
         surface: Rect::new((1920. - width) / 2., NAV_TOP, width, NAV_HEIGHT),
         items,
     }
+}
+
+/// The full-screen picture the first frame draws and frosts: the wallpaper, or the video
+/// wallpaper's still (the clip itself starts later). Decoded while the window opens. `None` where
+/// a 4K copy of the wallpaper exists, as a 4K interface draws that one instead.
+pub fn first_background(state: &State, assets: &Assets) -> Option<String> {
+    let background = state.effective_background();
+    if background == "video" {
+        return Some(video_still_path(assets, state.preferences.video_index));
+    }
+    let large = assets.root.join(format!("wallpapers/{background}@2x.jpg"));
+    (!large.is_file()).then(|| assets.path(format!("wallpapers/{background}.jpg")))
 }
 
 /// Full-resolution first frame of a wallpaper clip, shown while it loads.
@@ -5742,8 +5829,8 @@ mod tabular_layout_tests {
         let assets = Assets {
             root: PathBuf::new(),
             version: "test".into(),
-            metrics: BTreeMap::new(),
-            catalog_metrics: maps,
+            metrics: Metrics::default(),
+            catalog_metrics: maps.into(),
             active_heading: std::cell::Cell::new(crate::typography::HeadingFont::default()),
             active_text: std::cell::Cell::new(crate::typography::TextFont::default()),
             heading_pct: std::cell::Cell::new(100),

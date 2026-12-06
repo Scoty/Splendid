@@ -1885,8 +1885,10 @@ fn run() -> Result<(), String> {
     let startup = Instant::now();
     let mut options = Options::parse()?;
     let webos = cfg!(feature = "webos");
+    // On the TV, and on a desktop with SPLENDID_STARTUP_LOG set (to compare starts).
+    let startup_log = webos || std::env::var_os("SPLENDID_STARTUP_LOG").is_some();
     let startup_stage = |stage: &str| {
-        if webos {
+        if startup_log {
             eprintln!(
                 "Splendid startup: {stage} after {} ms",
                 startup.elapsed().as_millis()
@@ -2356,6 +2358,13 @@ fn run() -> Result<(), String> {
     );
     continue_flag(&state);
     ready_flag(&state);
+    // The first frame's wallpaper and its frost decode from now on, on a thread of their own,
+    // while SDL opens the window and the GL context: the first frame only uploads them. Drawn
+    // inline, the picture was decoded twice there (once for itself, once for the frost).
+    let mut stills = renderer::StillLoader::new();
+    if let Some(path) = view::first_background(&state, &assets) {
+        stills.prefetch(path);
+    }
     startup_stage("preferences and workers");
 
     if webos {
@@ -2370,8 +2379,10 @@ fn run() -> Result<(), String> {
             drivers.join(", ")
         ));
     }
-    let ui_sound = ui_sound::UiSound::new(&sdl);
-    let sounds_on = |state: &State| state.preferences.ui_sounds && ui_sound.is_some();
+    // UI sound opens after the first frame, and only while UI sounds are on: Home needs no
+    // audio to appear, and opening PulseAudio takes its time (longest at boot). It closes while
+    // Home is hidden, as an open device streams silence (three busy threads behind every app).
+    let mut ui_sound = ui_sound::Lazy::default();
     let video = sdl.video().map_err(|error| {
         format!(
             "SDL video initialization: {error}; drivers: {}; XDG_RUNTIME_DIR={:?}; WAYLAND_DISPLAY={:?}",
@@ -2470,14 +2481,22 @@ fn run() -> Result<(), String> {
     if let Err(error) = video.gl_set_swap_interval(1) {
         eprintln!("VSync: {error}");
     }
-    let mut renderer = renderer::Renderer::new(&assets.root.join("font.ttf"), webos)?;
+    let mut renderer = renderer::Renderer::new(
+        &assets.root.join("font.ttf"),
+        webos,
+        stills,
+        preferences_path.parent(),
+    )?;
     renderer.set_fonts(
         state.preferences.heading_font,
         state.preferences.text_font,
         state.preferences.heading_size_pct,
         state.preferences.text_size_pct,
     );
-    startup_stage("renderer");
+    startup_stage(&format!(
+        "renderer ({} of 3 shaders from the cache, {:.0} ms)",
+        renderer.info.programs_cached, renderer.info.programs_ms
+    ));
     // SDL window resizing preserves the context and focus. The logical canvas
     // stays fixed at 1920x1080, regardless of EGL surface resolution.
     let mut applied_surface = requested;
@@ -3337,6 +3356,7 @@ fn run() -> Result<(), String> {
                 } if window_id == window.id() => match win_event {
                     WindowEvent::Hidden | WindowEvent::Minimized => {
                         visible = false;
+                        ui_sound.close();
                         press = None;
                         drag = None;
                         if matches!(state.overlay, Some(Overlay::SystemKeyboard)) {
@@ -3464,9 +3484,9 @@ fn run() -> Result<(), String> {
                         }
                         _ => {}
                     }
-                    if sounds_on(&state)
+                    if state.preferences.ui_sounds
                         && (state.focus != focus_before || state.page != page_before)
-                        && let Some(sound) = &ui_sound
+                        && let Some(sound) = ui_sound.get()
                     {
                         sound.tick();
                     }
@@ -3481,8 +3501,8 @@ fn run() -> Result<(), String> {
                         && held.target == state.focus
                     {
                         pending = state.activate();
-                        if sounds_on(&state)
-                            && let Some(sound) = &ui_sound
+                        if state.preferences.ui_sounds
+                            && let Some(sound) = ui_sound.get()
                         {
                             sound.select();
                         }
@@ -4208,6 +4228,8 @@ fn run() -> Result<(), String> {
                     }
                 }
                 presented += 1;
+                // After a frame is up, never before: see `ui_sound` above.
+                ui_sound.open_if(&sdl, state.preferences.ui_sounds);
                 if let Some(limit) = prof_slow {
                     let now = Instant::now();
                     if let Some(previous) = slow_at {

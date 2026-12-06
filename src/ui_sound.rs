@@ -29,8 +29,7 @@ fn tone(high: f32, low: f32, decay_ms: f32, gain: f32) -> Vec<i16> {
 }
 
 impl UiSound {
-    pub fn new(sdl: &sdl2::Sdl) -> Option<Self> {
-        let audio = sdl.audio().ok()?;
+    fn new(audio: &sdl2::AudioSubsystem) -> Option<Self> {
         let spec = AudioSpecDesired {
             freq: Some(RATE),
             channels: Some(1),
@@ -38,8 +37,6 @@ impl UiSound {
         };
         let queue = audio.open_queue::<i16, _>(None, &spec).ok()?;
         queue.resume();
-        // The subsystem must outlive the device; it is reference counted by SDL.
-        std::mem::forget(audio);
         Some(Self {
             queue,
             tick: tone(2100., 420., 9., 0.10),
@@ -59,5 +56,46 @@ impl UiSound {
 
     pub fn select(&self) {
         self.play(&self.select);
+    }
+}
+
+/// The sound device, open only while it can be heard. Opening it is left until a frame is up
+/// (PulseAudio takes its time, longest at boot, and Home needs no sound to appear), and it closes
+/// while Home is hidden: an open device streams silence for ever, which kept SDL's audio thread
+/// and two PulseAudio threads busy behind every app.
+#[derive(Default)]
+pub struct Lazy {
+    /// The device, then the subsystem it needs: dropped in that order, which ends SDL's audio
+    /// threads and PulseAudio's.
+    open: Option<(UiSound, sdl2::AudioSubsystem)>,
+    /// Opening failed since Home was last shown: not tried again until it is shown anew.
+    failed: bool,
+}
+
+impl Lazy {
+    pub fn get(&self) -> Option<&UiSound> {
+        self.open.as_ref().map(|(sound, _)| sound)
+    }
+
+    /// Opens the device if `wanted` (UI sounds on), else closes it.
+    pub fn open_if(&mut self, sdl: &sdl2::Sdl, wanted: bool) {
+        if !wanted {
+            self.open = None;
+            return;
+        }
+        if self.open.is_some() || self.failed {
+            return;
+        }
+        self.open = sdl
+            .audio()
+            .ok()
+            .and_then(|audio| Some((UiSound::new(&audio)?, audio)));
+        self.failed = self.open.is_none();
+    }
+
+    /// Home is hidden: nothing can be heard until it is shown again.
+    pub fn close(&mut self) {
+        self.open = None;
+        self.failed = false;
     }
 }

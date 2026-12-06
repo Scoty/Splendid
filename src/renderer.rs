@@ -24,7 +24,7 @@ type DecodedStill = Option<(image::RgbaImage, Option<image::RgbaImage>)>;
 /// Decodes wallpaper-clip stills and camera snapshots off the GL thread, so a
 /// clip swap or a fresh snapshot never stalls a frame on a large JPEG; the GL
 /// thread only uploads the pixels.
-struct StillLoader {
+pub struct StillLoader {
     /// Path, and whether a frost copy is wanted too.
     requests: mpsc::Sender<(String, bool)>,
     replies: mpsc::Receiver<(String, DecodedStill)>,
@@ -33,7 +33,7 @@ struct StillLoader {
     pinned: HashSet<String>,
 }
 impl StillLoader {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let (requests, jobs) = mpsc::channel::<(String, bool)>();
         let (done, replies) = mpsc::channel();
         // If the thread cannot start, sends fail and stills decode inline.
@@ -61,6 +61,15 @@ impl StillLoader {
             replies,
             pending: HashSet::new(),
             pinned: HashSet::new(),
+        }
+    }
+
+    /// Starts decoding a full-screen picture and its frost now, before the renderer exists:
+    /// the first frame's wallpaper decodes while the window and GL context open, and the
+    /// first frame only uploads it.
+    pub fn prefetch(&mut self, path: String) {
+        if !self.pending.contains(&path) && self.requests.send((path.clone(), true)).is_ok() {
+            self.pending.insert(path);
         }
     }
 }
@@ -298,6 +307,10 @@ pub struct GraphicsInfo {
     pub max_texture_size: u32,
     pub max_viewport: [i32; 2],
     pub fragment_highp: bool,
+    /// Of the three shader programs, how many came from the program cache, and the time all
+    /// three took (compiling them is most of a TV start's renderer stage).
+    pub programs_cached: usize,
+    pub programs_ms: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -445,7 +458,13 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(font: &Path, gles: bool) -> Result<Self, String> {
+    /// `programs`: a folder to keep linked shader programs in between starts.
+    pub fn new(
+        font: &Path,
+        gles: bool,
+        stills: StillLoader,
+        programs: Option<&Path>,
+    ) -> Result<Self, String> {
         let directory = font.parent().ok_or("Invalid font path")?;
         let mut fonts = HashMap::new();
         // Open only the common face. Metrics and outlines stay lazy even when
@@ -482,12 +501,14 @@ impl Renderer {
         } else {
             "#version 150\n#define varying in\n#define texture2D texture\nout vec4 out_color;\n#define gl_FragColor out_color\n#define PAINT_PRECISION\n".into()
         };
-        let program = link(
+        let mut cache = ProgramCache::new(programs);
+        let started = Instant::now();
+        let program = cache.link(
             &(vertex_prefix.clone() + include_str!("shaders/paint.vert")),
             &(fragment_prefix.clone() + include_str!("shaders/paint.frag")),
             &[c"a_position", c"a_uv", c"a_color", c"a_shape", c"a_params"],
         )?;
-        let vector_program = match link(
+        let vector_program = match cache.link(
             &(vertex_prefix.clone() + include_str!("shaders/vector.vert")),
             &(fragment_prefix.clone() + include_str!("shaders/vector.frag")),
             &[c"a_position", c"a_offset", c"a_color", c"a_coverage"],
@@ -498,7 +519,7 @@ impl Renderer {
                 return Err(error);
             }
         };
-        let text_program = match link(
+        let text_program = match cache.link(
             &(vertex_prefix + include_str!("shaders/text.vert")),
             &(fragment_prefix + include_str!("shaders/vector.frag")),
             &[c"a_position", c"a_offset", c"a_origin", c"a_coverage"],
@@ -512,6 +533,7 @@ impl Renderer {
                 return Err(error);
             }
         };
+        cache.prune();
         let mut buffer = 0;
         let mut vao = 0;
         unsafe {
@@ -554,7 +576,7 @@ impl Renderer {
             glyphs: HashMap::new(),
             text_runs: HashMap::new(),
             textures: HashMap::new(),
-            stills: StillLoader::new(),
+            stills,
             posters: PosterLoader::new(),
             vectors: HashMap::new(),
             artwork_variants: HashMap::new(),
@@ -572,6 +594,8 @@ impl Renderer {
                 max_texture_size: max_texture_size.max(0) as u32,
                 max_viewport,
                 fragment_highp,
+                programs_cached: cache.loaded,
+                programs_ms: started.elapsed().as_secs_f64() * 1000.,
             },
             prof_skip: std::env::var("SPLENDID_PROF_SKIP")
                 .ok()
@@ -2910,6 +2934,191 @@ fn link(vertex: &str, fragment: &str, attributes: &[&CStr]) -> Result<GLuint, St
             ));
         }
         Ok(program)
+    }
+}
+
+/// Linked shader programs kept between starts (`glGetProgramBinary`). A TV's GL driver compiles
+/// every shader again at each start, which on a C4 is most of the 200-350 ms before the first
+/// frame can be drawn; given back the binary it made last time, it skips that. A binary is filed
+/// under a hash of the driver's strings and the program's sources, so a driver update or a
+/// changed shader misses and links afresh; a binary the driver refuses is deleted.
+struct ProgramCache {
+    /// The settings folder: binaries sit beside preferences.json as `gl-program-<hash>.bin`
+    /// (no folder of their own: as Home, root would own it and the app could not write there).
+    folder: Option<PathBuf>,
+    /// Vendor, renderer and version: the binary format belongs to this exact driver.
+    driver: String,
+    loaded: usize,
+    /// This start's files: any other `gl-program-*.bin` is from an older shader or driver.
+    files: Vec<PathBuf>,
+}
+
+const PROGRAM_MAGIC: &[u8; 4] = b"SPG1";
+/// Mali binaries are tens of KB; anything this large is not ours.
+const PROGRAM_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+impl ProgramCache {
+    fn new(folder: Option<&Path>) -> Self {
+        let mut formats = 0;
+        // Valid only where program binaries exist (GLES 3, OES_get_program_binary, GL 4.1):
+        // elsewhere the query fails and leaves 0.
+        unsafe {
+            gl::GetIntegerv(gl::NUM_PROGRAM_BINARY_FORMATS, &mut formats);
+            clear_gl_errors();
+        }
+        let usable =
+            formats > 0 && gl::GetProgramBinary::is_loaded() && gl::ProgramBinary::is_loaded();
+        Self {
+            folder: folder.filter(|_| usable).map(Path::to_path_buf),
+            driver: [gl::VENDOR, gl::RENDERER, gl::VERSION]
+                .map(gl_string)
+                .join("\n"),
+            loaded: 0,
+            files: Vec::new(),
+        }
+    }
+
+    /// Deletes binaries no program of this start uses.
+    fn prune(&self) {
+        let Some(Ok(entries)) = self.folder.as_ref().map(std::fs::read_dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("gl-program-")
+                && name.ends_with(".bin")
+                && !self.files.contains(&path)
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+
+    fn file(&self, vertex: &str, fragment: &str, attributes: &[&CStr]) -> Option<PathBuf> {
+        let folder = self.folder.as_ref()?;
+        let mut hash = Fnv::default();
+        for part in [
+            self.driver.as_bytes(),
+            vertex.as_bytes(),
+            fragment.as_bytes(),
+        ] {
+            hash.write(part);
+            hash.write(&[0]);
+        }
+        for name in attributes {
+            hash.write(name.to_bytes_with_nul());
+        }
+        Some(folder.join(format!("gl-program-{:016x}.bin", hash.0)))
+    }
+
+    fn link(
+        &mut self,
+        vertex: &str,
+        fragment: &str,
+        attributes: &[&CStr],
+    ) -> Result<GLuint, String> {
+        let file = self.file(vertex, fragment, attributes);
+        if let Some(file) = &file {
+            self.files.push(file.clone());
+            if let Some(program) = load_program(file) {
+                self.loaded += 1;
+                return Ok(program);
+            }
+        }
+        let program = link(vertex, fragment, attributes)?;
+        if let Some(file) = &file {
+            save_program(program, file);
+        }
+        Ok(program)
+    }
+}
+
+fn load_program(file: &Path) -> Option<GLuint> {
+    let bytes = crate::storage::read_file(file, PROGRAM_MAX_BYTES as u64).ok()?;
+    let refuse = || {
+        let _ = std::fs::remove_file(file);
+        None
+    };
+    if bytes.len() <= 8 || bytes.len() > PROGRAM_MAX_BYTES || &bytes[..4] != PROGRAM_MAGIC {
+        return refuse();
+    }
+    let format = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
+    let binary = &bytes[8..];
+    unsafe {
+        let program = gl::CreateProgram();
+        gl::ProgramBinary(
+            program,
+            format,
+            binary.as_ptr().cast(),
+            binary.len() as GLsizei,
+        );
+        let mut success = 0;
+        gl::GetProgramiv(program, gl::LINK_STATUS, &mut success);
+        // A refused binary leaves an error behind (INVALID_ENUM for a format the driver dropped).
+        clear_gl_errors();
+        if success == 0 {
+            gl::DeleteProgram(program);
+            return refuse();
+        }
+        Some(program)
+    }
+}
+
+fn save_program(program: GLuint, file: &Path) {
+    unsafe {
+        let mut length = 0;
+        gl::GetProgramiv(program, gl::PROGRAM_BINARY_LENGTH, &mut length);
+        if length <= 0 || length as usize > PROGRAM_MAX_BYTES {
+            clear_gl_errors();
+            return;
+        }
+        let mut bytes = vec![0u8; 8 + length as usize];
+        let mut written = 0;
+        let mut format = 0;
+        gl::GetProgramBinary(
+            program,
+            length,
+            &mut written,
+            &mut format,
+            bytes[8..].as_mut_ptr().cast(),
+        );
+        if gl::GetError() != gl::NO_ERROR || written <= 0 {
+            clear_gl_errors();
+            return;
+        }
+        bytes.truncate(8 + written as usize);
+        bytes[..4].copy_from_slice(PROGRAM_MAGIC);
+        bytes[4..8].copy_from_slice(&format.to_le_bytes());
+        // Written aside and renamed, so a start that is cut off never leaves half a binary.
+        let _ = crate::storage::replace_file(file, &bytes, 0o644);
+    }
+}
+
+/// Drops the errors a refused query left (bounded: a lost context reports one for ever).
+unsafe fn clear_gl_errors() {
+    for _ in 0..16 {
+        if unsafe { gl::GetError() } == gl::NO_ERROR {
+            break;
+        }
+    }
+}
+
+/// FNV-1a, 64 bits: a hash that stays the same between builds, for file names.
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
     }
 }
 
