@@ -350,7 +350,9 @@ fn effects(
                 // The root helper links the TV's YouTube app with it the next time it runs.
                 let inbox = safety_link::run_dir(platform.webos).map(|d| d.join("inbox"));
                 match inbox.filter(|d| d.is_dir()) {
-                    Some(inbox) if std::fs::write(inbox.join("youtube-code"), &code).is_ok() => {
+                    Some(inbox)
+                        if storage::write_file(&inbox.join("youtube-code"), &code).is_ok() =>
+                    {
                         state.notify("Code saved. Open YouTube on the TV to link it".to_owned());
                     }
                     _ => state.notify("Linking the TV's YouTube app needs root".to_owned()),
@@ -1585,7 +1587,7 @@ fn continue_flag(state: &State) {
     if state.addon_on(addons::Addon::ContinueWatching) {
         let _ = std::fs::remove_file(flag);
     } else if inbox.is_dir() {
-        let _ = std::fs::write(flag, b"");
+        let _ = storage::write_file(&flag, b"");
     }
 }
 
@@ -2423,8 +2425,8 @@ fn run() -> Result<(), String> {
     }
     eprintln!("Splendid GL: {samples} samples, {alpha_bits} alpha bits");
     if webos {
-        let _ = std::fs::write(
-            "/media/developer/uk.scoty.splendid/splendid-egl.txt",
+        let _ = storage::write_file(
+            std::path::Path::new("/media/developer/uk.scoty.splendid/splendid-egl.txt"),
             format!(
                 "window={}x{} samples={} alpha_bits={}\n",
                 requested.width, requested.height, samples, alpha_bits

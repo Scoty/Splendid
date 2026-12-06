@@ -51,8 +51,11 @@
 
 `splendid-helper` runs as root under the boot hook. One supervisor process owns the takeover, the
 launcher's health, the gestures and the agent; everything it does is driven by files in
-`/var/run/splendid` and `/var/lib/splendid` so the launcher (jailed, not root) and `splendidctl`
-can ask without privileges of their own. Details: [SAFETY-NET.md](SAFETY-NET.md). The agent
+`/var/run/splendid` and `/var/lib/splendid` so the launcher and `splendidctl` can ask without
+privileges of their own. Started as an app, the launcher runs jailed, not as root. As Home it does
+run as root: webOS starts a native app under LG Home's id as root with no jailer. So it opens the
+files it writes in folders others can write (the inbox, its logs) without following links, and
+bounds the pictures it decodes. Details: [SAFETY-NET.md](SAFETY-NET.md). The agent
 connects out to the server ([REMOTE.md](REMOTE.md)).
 
 ## Players

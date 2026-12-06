@@ -62,7 +62,7 @@ impl Heartbeat {
         }
         let path = inbox(dir).join("hold-saver");
         let done = if hold {
-            std::fs::write(&path, format!("{}\n", std::process::id())).is_ok()
+            crate::storage::write_file(&path, format!("{}\n", std::process::id())).is_ok()
         } else {
             match std::fs::remove_file(&path) {
                 Ok(()) => true,
@@ -90,9 +90,10 @@ impl Heartbeat {
         // In place, in the launcher's inbox (the run directory itself is root's): the supervisor
         // tolerates a torn read.
         let inbox = inbox(dir);
-        if std::fs::write(inbox.join("beat"), &line).is_err() {
+        let beat = inbox.join("beat");
+        if crate::storage::write_file(&beat, &line).is_err() {
             let _ = std::fs::create_dir_all(&inbox);
-            let _ = std::fs::write(inbox.join("beat"), line);
+            let _ = crate::storage::write_file(&beat, line);
         }
     }
 }
@@ -127,8 +128,8 @@ fn identity(version: &str, build: Option<&serde_json::Value>) -> String {
 /// so it may register it with SAM as Home and pass relaunches on. Older builds never write it.
 pub fn announce_relaunch_signal(dir: Option<&Path>) {
     if let Some(dir) = dir {
-        let _ = std::fs::write(
-            inbox(dir).join("relaunch"),
+        let _ = crate::storage::write_file(
+            &inbox(dir).join("relaunch"),
             format!("{}\n", std::process::id()),
         );
     }
@@ -138,7 +139,10 @@ pub fn announce_relaunch_signal(dir: Option<&Path>) {
 pub fn goodbye(dir: Option<&Path>) {
     if let Some(dir) = dir {
         let _ = std::fs::remove_file(inbox(dir).join("hold-saver"));
-        let _ = std::fs::write(inbox(dir).join("bye"), format!("{}\n", std::process::id()));
+        let _ = crate::storage::write_file(
+            &inbox(dir).join("bye"),
+            format!("{}\n", std::process::id()),
+        );
     }
 }
 
@@ -150,7 +154,7 @@ pub fn degraded(dir: Option<&Path>) -> bool {
 pub fn request(dir: Option<&Path>, word: &str) -> bool {
     let Some(dir) = dir else { return false };
     dir.join("supervisor.pid").exists()
-        && std::fs::write(inbox(dir).join("request"), format!("{word}\n")).is_ok()
+        && crate::storage::write_file(&inbox(dir).join("request"), format!("{word}\n")).is_ok()
 }
 
 /// Sends stderr to the run directory's launcher log (rotated at 512 KiB) for remote debugging.
@@ -165,11 +169,7 @@ pub fn capture_log(dir: Option<&Path>) {
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
             let _ = std::fs::rename(&path, dir.join("launcher.log.old"));
         }
-        let Ok(file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        else {
+        let Ok(file) = crate::storage::open_for_write(&path, true) else {
             return;
         };
         let _ = writeln!(&file, "--- Splendid {} started", env!("CARGO_PKG_VERSION"));

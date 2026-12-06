@@ -3939,3 +3939,34 @@ fn home_redraws_for_the_weather_sky_only_while_one_is_shown() {
     state.preferences.addons.insert(weather.id().into(), false);
     assert!(!state.weather_sky_shown(), "Weather add-on off");
 }
+
+#[cfg(unix)]
+#[test]
+fn files_root_writes_in_shared_folders_are_never_reached_through_links() {
+    let dir = std::env::temp_dir().join(format!("splendid-open-for-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let precious = dir.join("precious");
+    std::fs::write(&precious, "keep me").unwrap();
+
+    // A hard link to another file is refused before anything is written.
+    let beat = dir.join("beat");
+    std::fs::hard_link(&precious, &beat).unwrap();
+    assert!(crate::storage::write_file(&beat, "1 2 3").is_err());
+    assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
+    std::fs::remove_file(&beat).unwrap();
+
+    // On the TV a planted link is not followed either.
+    #[cfg(feature = "webos")]
+    {
+        std::os::unix::fs::symlink(&precious, &beat).unwrap();
+        assert!(crate::storage::write_file(&beat, "1 2 3").is_err());
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
+        std::fs::remove_file(&beat).unwrap();
+    }
+
+    crate::storage::write_file(&beat, "a longer first line").unwrap();
+    crate::storage::write_file(&beat, "short").unwrap();
+    assert_eq!(std::fs::read_to_string(&beat).unwrap(), "short");
+    let _ = std::fs::remove_dir_all(&dir);
+}

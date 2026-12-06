@@ -4,6 +4,48 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Opens `path` for writing without following a link planted at it, without waiting on a FIFO,
+/// and refuses a file that has other names (a hard link). As Home the launcher runs as root and
+/// writes into folders others can write, such as the safety net's inbox. With `append` writes go
+/// to the end; the caller empties the file with `set_len(0)` when it wants a fresh one.
+pub fn open_for_write(path: &Path, append: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.write(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o644);
+        #[cfg(feature = "webos")]
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    #[cfg(unix)]
+    let links = std::os::unix::fs::MetadataExt::nlink(&metadata);
+    #[cfg(not(unix))]
+    let links = 1;
+    if !metadata.is_file() || links > 1 {
+        return Err(std::io::Error::other(format!(
+            "{}: not a plain file of its own",
+            path.display()
+        )));
+    }
+    Ok(file)
+}
+
+/// Replaces a file's contents in place, through [`open_for_write`].
+pub fn write_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = open_for_write(path, false)?;
+    file.set_len(0)?;
+    file.write_all(bytes.as_ref())
+}
+
 pub fn default_path(webos: bool) -> Result<PathBuf, String> {
     if webos {
         #[cfg(all(feature = "webos", unix))]

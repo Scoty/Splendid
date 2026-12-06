@@ -359,12 +359,9 @@ impl Backend {
     const MEDIA: &'static str = "luna://com.webos.media/";
     fn new() -> Self {
         // Fresh log per run; append mode because the native side writes too.
-        let path = "/media/developer/uk.scoty.splendid/splendid-cinema.log";
-        let _ = std::fs::write(path, "");
-        let log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
+        let path = std::path::Path::new("/media/developer/uk.scoty.splendid/splendid-cinema.log");
+        let log = crate::storage::open_for_write(path, true)
+            .and_then(|file| file.set_len(0).map(|()| file))
             .ok();
         Self {
             native: native::Native::load(),
