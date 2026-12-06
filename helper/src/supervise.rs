@@ -51,6 +51,10 @@ pub struct Supervisor<'a, S: System> {
     /// Launchers the supervisor itself stopped (giving Home to LG, a requested rollback): their
     /// end is not a crash, though SIGKILL leaves no `bye`.
     dismissed: Vec<u32>,
+    /// A snapshot that failed (a full disk) is tried again only after this (uptime ms), with a
+    /// back-off: each try copies and hashes the whole app.
+    confirm_retry_at: u64,
+    confirm_failures: u32,
     starts: Vec<u64>,
     healthy_since: Option<u64>,
     healthy_beat: Option<(u32, String)>,
@@ -104,6 +108,8 @@ impl<'a, S: System> Supervisor<'a, S> {
             known: vec![],
             clean_exit: false,
             dismissed: vec![],
+            confirm_retry_at: 0,
+            confirm_failures: 0,
             starts: vec![],
             healthy_since: None,
             healthy_beat: None,
@@ -409,9 +415,18 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         let since = *self.healthy_since.get_or_insert(now);
         if now.saturating_sub(since) >= safety::HEALTHY_MS
+            && now >= self.confirm_retry_at
             && safety::confirmed_version(system).as_deref() != Some(beat.version.as_str())
         {
-            self.confirm(&beat.version);
+            if self.confirm(&beat.version) {
+                self.confirm_failures = 0;
+                self.confirm_retry_at = 0;
+            } else {
+                // 1, 2, 4 … minutes, at most an hour.
+                self.confirm_failures += 1;
+                let wait = (60_000u64 << (self.confirm_failures - 1).min(6)).min(3_600_000);
+                self.confirm_retry_at = now + wait;
+            }
         }
         if now.saturating_sub(since) >= 600_000 && safety::read_u32(system, safety::TRIPS) > 0 {
             let _ = safety::write_u32(system, safety::TRIPS, 0);
@@ -419,10 +434,11 @@ impl<'a, S: System> Supervisor<'a, S> {
     }
 
     /// A build ran healthy: it becomes last-known-good and its recovery tools are installed.
-    fn confirm(&mut self, version: &str) {
+    /// Returns false when the snapshot failed (it is tried again later).
+    fn confirm(&mut self, version: &str) -> bool {
         let system = self.system;
         if safety::installed_version(system, &self.app_dir).as_deref() != Some(version) {
-            return;
+            return true;
         }
         let snap = if safety::lkg_version(system).as_deref() == Some(version) {
             Ok(())
@@ -441,8 +457,12 @@ impl<'a, S: System> Supervisor<'a, S> {
                 }
                 safety::log(system, &format!("confirmed {version} as last-known-good"));
                 self.sync_packages();
+                true
             }
-            Err(e) => safety::log(system, &format!("snapshot of {version} failed: {e}")),
+            Err(e) => {
+                safety::log(system, &format!("snapshot of {version} failed: {e}"));
+                false
+            }
         }
     }
 

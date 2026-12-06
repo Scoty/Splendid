@@ -471,6 +471,26 @@ fn a_healthy_build_becomes_last_known_good() {
 }
 
 #[test]
+fn a_failing_snapshot_is_not_retried_every_second() {
+    let f = Fixture::new();
+    enabled(&f);
+    // A file where the snapshot's folder should be: every snapshot fails, like a full disk.
+    f.put("/media/developer/splendid", b"not a folder");
+    let mut s = supervisor(&f);
+    let pid = f.launcher();
+    for _ in 0..300 {
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    let tries = log.matches("snapshot of 0.1.0 failed").count();
+    // Healthy from 90 s; tried then, a minute later, two minutes after that.
+    assert_eq!(tries, 3, "{log}");
+    assert!(safety::confirmed_version(&f).is_none());
+}
+
+#[test]
 fn a_crash_looping_update_is_rolled_back_to_the_last_known_good_build() {
     let f = Fixture::new();
     enabled(&f);
