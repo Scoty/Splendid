@@ -678,6 +678,10 @@ async fn pairing_from_the_tv() {
             == json!(true)
     })
     .await;
+    let state = http(addr, "GET", &format!("/api/devices/{device}"), &[AUTH], b"")
+        .await
+        .json();
+    assert_eq!(state["address"], json!("127.0.0.1"));
 
     // A denied request ends too, and tells the TV once.
     let opened = http(

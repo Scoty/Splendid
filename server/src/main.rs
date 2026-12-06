@@ -11,6 +11,7 @@
 mod config;
 mod hub;
 mod pairing;
+mod scan;
 mod store;
 
 use axum::{
@@ -543,7 +544,12 @@ async fn download(
         .into_response()
 }
 
-async fn agent(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+async fn agent(
+    State(app): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
     let token = bearer(&headers).unwrap_or("").to_owned();
     let Some(device) = app.store.device_for_token(&token) else {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -551,10 +557,10 @@ async fn agent(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgra
     };
     // A screenshot is the largest frame a TV sends (a few MB of base64).
     ws.max_message_size(16 * 1024 * 1024)
-        .on_upgrade(move |socket| serve_agent(app, device.id, socket))
+        .on_upgrade(move |socket| serve_agent(app, device.id, peer.ip(), socket))
 }
 
-async fn serve_agent(app: Shared, device: String, socket: WebSocket) {
+async fn serve_agent(app: Shared, device: String, address: std::net::IpAddr, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     // The first frame must be a compatible Hello.
     let hello = match tokio::time::timeout(Duration::from_secs(20), stream.next()).await {
@@ -579,7 +585,7 @@ async fn serve_agent(app: Shared, device: String, socket: WebSocket) {
         let _ = sink.send(Message::Close(None)).await;
         return;
     }
-    let (generation, mut outgoing) = app.hub.connect(&device, &hello);
+    let (generation, mut outgoing) = app.hub.connect(&device, &hello, address);
     app.hub.on_message(&device, AgentMessage::Hello(hello));
     eprintln!("splendid-server: {device} connected");
     // The writer ends when the hub drops this connection (TV removed, or a newer connection).
@@ -758,6 +764,38 @@ async fn deny_pair(
     Json(json!({"denied": id})).into_response()
 }
 
+/// LG TVs on the local network (SSDP), each marked with the TV it is connected as, if any.
+async fn scan_network(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    let found = scan::find_tvs(Duration::from_secs(3)).await;
+    let devices = app.store.devices();
+    let waiting: Vec<String> = app
+        .pairings
+        .list()
+        .iter()
+        .filter_map(|r| r["address"].as_str().map(str::to_owned))
+        .collect();
+    let tvs: Vec<Value> = found
+        .into_iter()
+        .map(|tv| {
+            let paired = devices
+                .iter()
+                .find(|d| app.hub.snapshot(&d.id)["address"].as_str() == Some(tv.address.as_str()));
+            json!({
+                "address": tv.address,
+                "name": tv.name,
+                "model": tv.model,
+                "device": paired.map(|d| &d.id),
+                "deviceName": paired.map(|d| &d.name),
+                "waiting": waiting.contains(&tv.address),
+            })
+        })
+        .collect();
+    Json(json!({"tvs": tvs})).into_response()
+}
+
 fn router(app: Shared) -> Router {
     Router::new()
         .route(
@@ -789,6 +827,7 @@ fn router(app: Shared) -> Router {
         .route("/api/pair/{id}", get(pair_state))
         .route("/api/pair/{id}/approve", post(approve_pair))
         .route("/api/pair/{id}/deny", post(deny_pair))
+        .route("/api/scan", get(scan_network))
         .route(
             "/api/builds",
             get(builds)
