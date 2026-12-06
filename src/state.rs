@@ -1036,13 +1036,15 @@ impl State {
             "climate" if e.state != "off" => {
                 let step = e.attrs.step.filter(|s| *s > 0.).unwrap_or(0.5);
                 let (min, max) = (e.attrs.min.unwrap_or(5.), e.attrs.max.unwrap_or(30.));
+                // Home Assistant can report min above max; f32::clamp would panic on that.
+                let (min, max) = (min.min(max), max.max(min));
                 let now = e
                     .attrs
                     .target
                     .or(e.attrs.current_temperature)
                     .unwrap_or(20.);
                 let next = ((now + if up { step } else { -step }) / step).round() * step;
-                let next = next.clamp(min, max);
+                let next = next.max(min).min(max);
                 e.attrs.target = Some(next);
                 // Setting a temperature overrides the schedule until it is resumed.
                 if e.state == "auto" {

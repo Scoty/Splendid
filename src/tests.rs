@@ -3731,6 +3731,17 @@ fn heating_rooms_open_their_detail_and_set_the_target_in_steps() {
     room.attrs.target = Some(29.8);
     let top = ha_calls(&state.direction(Direction::Up, &controls(&state)));
     assert_eq!(top[0].2["temperature"], 30.0);
+    // Limits the wrong way round (min above max) are taken as a range, not a crash.
+    let room = state
+        .ha_entities
+        .iter_mut()
+        .find(|e| e.id == "climate.livingroom")
+        .unwrap();
+    room.attrs.min = Some(25.);
+    room.attrs.max = Some(18.);
+    room.attrs.target = Some(24.9);
+    let up = ha_calls(&state.direction(Direction::Up, &controls(&state)));
+    assert_eq!(up[0].2["temperature"], 25.0);
 }
 
 #[test]
