@@ -26,6 +26,19 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Choose the Ubuntu packages
+        id: apt
+        run: tools/ci/apt-install.sh --outputs libsdl2-dev pkg-config >> "$GITHUB_OUTPUT"
+      - name: Restore downloaded Ubuntu packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/apt-debs
+          key: ${{ steps.apt.outputs.cache-key }}
+      - name: Start installing desktop dependencies
+        # In the background, while Node, Rust and their caches are set up.
+        env:
+          PACKAGES: ${{ steps.apt.outputs.packages }}
+        run: tools/ci/background.sh start apt tools/ci/apt-install.sh $PACKAGES
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -40,11 +53,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: check
-      - name: Install desktop dependencies
-        run: |
-          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
-          sudo apt-get "${apt_options[@]}" update
-          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends libsdl2-dev pkg-config
+      - name: Finish installing desktop dependencies
+        run: tools/ci/background.sh wait apt
       - name: Check formatting
         run: pnpm format:check
       - name: Lint Rust and packaging tools
@@ -61,6 +71,39 @@ jobs:
       SPLENDID_SMOKE_PROFILE: smoke
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Key the generated assets by their inputs
+        id: asset-key
+        # Only what `pnpm assets` reads: its tools, their sources and lock files, and the app version
+        # (version.txt), not the rest of appinfo.json or the packaging tools. The same key in both jobs.
+        run: |
+          version=$(jq -r .version appinfo.json)
+          [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "::error::Unexpected app version: $version"; exit 1; }
+          echo "key=assets-$version-${{ hashFiles('assets/**', 'tools/assets.mjs', 'tools/vector-assets.mjs', 'tools/weather-sky-assets.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+      - name: Cache generated assets
+        id: assets
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .build/assets
+          key: ${{ steps.asset-key.outputs.key }}
+      - name: Choose the Ubuntu packages
+        id: apt
+        env:
+          ASSETS_CACHED: ${{ steps.assets.outputs.cache-hit }}
+        run: |
+          # xauth is needed by xvfb-run. The font tools (which pull in SciPy) only to generate assets.
+          packages=(libsdl2-dev pkg-config libgl1-mesa-dri xvfb xauth)
+          [ "$ASSETS_CACHED" = true ] || packages+=(woff2 python3-fonttools)
+          tools/ci/apt-install.sh --outputs "${packages[@]}" >> "$GITHUB_OUTPUT"
+      - name: Restore downloaded Ubuntu packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/apt-debs
+          key: ${{ steps.apt.outputs.cache-key }}
+      - name: Start installing desktop and asset dependencies
+        # In the background, while Node, Rust and their caches are set up.
+        env:
+          PACKAGES: ${{ steps.apt.outputs.packages }}
+        run: tools/ci/background.sh start apt tools/ci/apt-install.sh $PACKAGES
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -73,19 +116,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: smoke
-      - name: Cache generated assets
-        id: assets
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: .build/assets
-          key: assets-${{ hashFiles('assets/**', 'appinfo.json', 'tools/*.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}
-      - name: Install desktop and asset dependencies
-        run: |
-          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
-          sudo apt-get "${apt_options[@]}" update
-          # FontTools recommends large optional scientific Python packages. xauth is needed by xvfb-run.
-          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends \
-            libsdl2-dev pkg-config woff2 python3-fonttools libgl1-mesa-dri xvfb xauth
+      - name: Finish installing desktop and asset dependencies
+        run: tools/ci/background.sh wait apt
       - name: Generate native assets
         if: steps.assets.outputs.cache-hit != 'true'
         run: pnpm assets
@@ -122,6 +154,9 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+      - name: Start setting up the webOS SDK
+        # Download, check and unpack it in the background, while Rust and the caches are set up.
+        run: tools/ci/background.sh start sdk node tools/setup-webos-sdk.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@2b28c52cef68d77e9a4de0b428559db37728c04f # 1.93.0
@@ -130,13 +165,23 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: webos-${{ hashFiles('tools/build-webos.sh', 'tools/setup-webos-sdk.mjs', 'tools/webos-runtime.mjs') }}
+          # Cross-built C code in the dependencies depends on the toolchain and SDL-webOS: keyed on
+          # their pins and the build flags, not on the scripts that download them.
+          key: webos-${{ hashFiles('tools/build-webos.sh', 'tools/webos-sdk.json', 'tools/webos-runtime.mjs') }}
+      - name: Key the generated assets by their inputs
+        id: asset-key
+        # Only what `pnpm assets` reads: its tools, their sources and lock files, and the app version
+        # (version.txt), not the rest of appinfo.json or the packaging tools. The same key in both jobs.
+        run: |
+          version=$(jq -r .version appinfo.json)
+          [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "::error::Unexpected app version: $version"; exit 1; }
+          echo "key=assets-$version-${{ hashFiles('assets/**', 'tools/assets.mjs', 'tools/vector-assets.mjs', 'tools/weather-sky-assets.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
       - name: Cache generated assets
         id: assets
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .build/assets
-          key: assets-${{ hashFiles('assets/**', 'appinfo.json', 'tools/*.mjs', 'tools/*.py', 'tools/vector-assets/**', 'vector-geometry/**', 'Cargo.lock', 'pnpm-lock.yaml') }}
+          key: ${{ steps.asset-key.outputs.key }}
       - name: Install packaging dependencies
         env:
           ASSETS_CACHED: ${{ steps.assets.outputs.cache-hit }}
@@ -145,16 +190,12 @@ jobs:
           need=()
           command -v pkg-config >/dev/null || need+=(pkg-config)
           [ "$ASSETS_CACHED" = true ] || need+=(woff2 python3-fonttools)
-          if [ ${#need[@]} -gt 0 ]; then
-            apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
-            sudo apt-get "${apt_options[@]}" update
-            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${need[@]}"
-          fi
+          [ ${#need[@]} -eq 0 ] || tools/ci/apt-install.sh "${need[@]}"
       - name: Generate native assets
         if: steps.assets.outputs.cache-hit != 'true'
         run: pnpm assets
-      - name: Set up the webOS SDK
-        run: pnpm sdk
+      - name: Finish setting up the webOS SDK
+        run: tools/ci/background.sh wait sdk
       - name: Cross-build and verify the native IPK and Homebrew feed
         id: package
         run: |

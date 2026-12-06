@@ -8,9 +8,9 @@ on:
   push:
     branches: [main]
     tags: ['player-v*']
-    paths: ['player/**', '.github/workflows/player.yml']
+    paths: ['player/**', 'tools/ci/**', '.github/workflows/player.yml']
   pull_request:
-    paths: ['player/**', '.github/workflows/player.yml']
+    paths: ['player/**', 'tools/ci/**', '.github/workflows/player.yml']
   workflow_dispatch:
 
 permissions:
@@ -36,16 +36,51 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Choose the Ubuntu packages
+        id: apt
+        run: |
+          tools/ci/apt-install.sh --outputs libsdl2-dev libsdl2-ttf-dev libwayland-dev libglib2.0-dev pkg-config \
+            >> "$GITHUB_OUTPUT"
+      - name: Restore downloaded Ubuntu packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/apt-debs
+          key: ${{ steps.apt.outputs.cache-key }}
+      - name: Start installing host libraries
+        # In the background, while the source is patched and Rust is set up (tools/ci/background.sh).
+        env:
+          PACKAGES: ${{ steps.apt.outputs.packages }}
+        run: tools/ci/background.sh start apt tools/ci/apt-install.sh $PACKAGES
       - name: Apply Splendid's patches to the pinned JellyRust
         run: sh player/fetch.sh
       - name: Install Rust (stable for host tests, JellyRust's nightly for the ARM build)
         run: |
           rustup toolchain install stable --profile minimal
           rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rust-src
-      - name: Install host libraries
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libsdl2-dev libsdl2-ttf-dev libwayland-dev libglib2.0-dev pkg-config
+      # The caches below are for pull requests and main only: a release tag builds the .ipk it
+      # publishes from scratch, as JellyRust's own releases do.
+      - name: Cache Rust dependencies
+        if: github.ref_type != 'tag'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: player
+          # Host tests, then the .ipk's library and its storage helper (the Makefile gives each its
+          # own target directory). The crates -Z build-std rebuilds are not kept: std builds each run.
+          workspaces: |
+            player/work/jellyrust/rust-modules -> target
+            player/work/jellyrust/rust-modules -> target-release
+            player/work/jellyrust/rust-modules -> target-release-storage
+      - name: Cache the FFmpeg build
+        if: github.ref_type != 'tag'
+        # JellyRust's build-ffmpeg.sh keeps its build tree in ~/.cache/nativejelly and checks it
+        # against a key of every input it derives itself, so a stale restore only means a rebuild.
+        # This key follows the files those inputs come from, and the pinned NDK (upstream.env).
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/nativejelly/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('player/upstream.env', 'player/work/jellyrust/ci/build-ffmpeg.sh', 'player/work/jellyrust/ci/arm-cc.py', 'player/work/jellyrust/ci/check-link-evidence.py', 'player/work/jellyrust/ci/stage-link-evidence.py') }}
+      - name: Finish installing host libraries
+        run: tools/ci/background.sh wait apt
       - name: Host tests for Splendid's changes
         working-directory: player/work/jellyrust/rust-modules
         env:
