@@ -199,10 +199,11 @@ pub fn start(
             fallback,
         });
         let begin = Instant::now();
+        let mut incoming = phone_link::Incoming::new(listener);
         while !canceled.load(Ordering::Relaxed) && begin.elapsed() < Duration::from_secs(300) {
-            let (mut stream, _) = match listener.accept() {
-                Ok(pair) => pair,
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            let (mut stream, result) = match incoming.next() {
+                Ok(Some(ready)) => ready,
+                Ok(None) => {
                     thread::sleep(Duration::from_millis(75));
                     continue;
                 }
@@ -211,7 +212,6 @@ pub fn start(
                     return;
                 }
             };
-            let result = phone_link::read_request(&mut stream);
             let Ok((method, route, body)) = result else {
                 reply(
                     &mut stream,

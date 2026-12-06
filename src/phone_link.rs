@@ -269,15 +269,80 @@ pub fn bind_listener(ip: &str) -> Result<(TcpListener, u16), String> {
     }
     Err("No available HTTP port for phone sign-in".into())
 }
-pub fn read_request(stream: &mut TcpStream) -> Result<(String, String, String), &'static str> {
-    stream.set_read_timeout(Some(Duration::from_secs(3))).ok();
+/// A request's method, path and body.
+pub type Request = (String, String, String);
+
+/// The whole request must arrive within this, however slowly it trickles in.
+const REQUEST_TIME: Duration = Duration::from_secs(5);
+/// Requests being read at once; more connections are closed at once.
+const READING_MAX: usize = 32;
+
+/// Accepts connections and reads each request on a short-lived thread of its own, so a slow or
+/// silent client cannot hold the page while a phone waits. The caller answers finished requests
+/// one at a time, from its own thread.
+pub struct Incoming {
+    listener: TcpListener,
+    done: Sender<(TcpStream, Result<Request, &'static str>)>,
+    ready: Receiver<(TcpStream, Result<Request, &'static str>)>,
+    reading: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Incoming {
+    pub fn new(listener: TcpListener) -> Self {
+        let (done, ready) = mpsc::channel();
+        Self {
+            listener,
+            done,
+            ready,
+            reading: Arc::default(),
+        }
+    }
+
+    /// A request that has been read in full (or failed), if one is ready. Never blocks.
+    pub fn next(&mut self) -> std::io::Result<Option<(TcpStream, Result<Request, &'static str>)>> {
+        loop {
+            let stream = match self.listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            };
+            if self.reading.load(Ordering::Relaxed) >= READING_MAX {
+                continue;
+            }
+            self.reading.fetch_add(1, Ordering::Relaxed);
+            let (done, reading) = (self.done.clone(), self.reading.clone());
+            let spawned = thread::Builder::new()
+                .stack_size(128 * 1024)
+                .spawn(move || {
+                    let mut stream = stream;
+                    let _ = stream.set_nonblocking(false);
+                    let request = read_request(&mut stream);
+                    reading.fetch_sub(1, Ordering::Relaxed);
+                    let _ = done.send((stream, request));
+                });
+            if spawned.is_err() {
+                self.reading.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        Ok(self.ready.try_recv().ok())
+    }
+}
+
+pub fn read_request(stream: &mut TcpStream) -> Result<Request, &'static str> {
+    let deadline = Instant::now() + REQUEST_TIME;
     stream.set_write_timeout(Some(Duration::from_secs(3))).ok();
+    // Each read waits only for what is left of the request's time.
+    let read = |stream: &mut TcpStream, chunk: &mut [u8]| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return Err(());
+        }
+        stream.read(chunk).map_err(|_| ())
+    };
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     let header_end = loop {
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|_| "HTTP request timeout")?;
+        let n = read(stream, &mut chunk).map_err(|()| "HTTP request timeout")?;
         if n == 0 {
             return Err("Incomplete request");
         }
@@ -326,7 +391,7 @@ pub fn read_request(stream: &mut TcpStream) -> Result<(String, String, String), 
         return Err("Form content type required");
     }
     while buf.len() - header_end < size {
-        let n = stream.read(&mut chunk).map_err(|_| "HTTP form timeout")?;
+        let n = read(stream, &mut chunk).map_err(|()| "HTTP form timeout")?;
         if n == 0 {
             return Err("Incomplete form");
         }
@@ -444,16 +509,17 @@ pub fn serve_form<T, F>(
     F: Fn(&HashMap<String, String>) -> Result<T, String>,
 {
     let begin = Instant::now();
+    let mut incoming = Incoming::new(listener);
     while !canceled.load(Ordering::Relaxed) && begin.elapsed() < lifetime {
-        let (mut stream, _) = match listener.accept() {
-            Ok(s) => s,
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+        let (mut stream, request) = match incoming.next() {
+            Ok(Some(ready)) => ready,
+            Ok(None) => {
                 thread::sleep(Duration::from_millis(75));
                 continue;
             }
             Err(_) => break,
         };
-        let (method, route, body) = match read_request(&mut stream) {
+        let (method, route, body) = match request {
             Ok(v) => v,
             Err(_) => {
                 write_response(
@@ -555,6 +621,44 @@ mod tests {
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<script>bad"));
         assert!(html.contains("type=\"password\""));
+    }
+    #[test]
+    fn a_slow_client_neither_holds_the_page_nor_trickles_in_forever() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut incoming = Incoming::new(listener);
+        // One byte now and then: within each read's wait, but never a whole request.
+        let slow = thread::spawn(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            for _ in 0..40 {
+                if stream.write_all(b"G").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        });
+        thread::sleep(Duration::from_millis(100));
+        let mut phone = TcpStream::connect(addr).unwrap();
+        phone
+            .write_all(b"GET /form HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let started = Instant::now();
+        let mut first = None;
+        while first.is_none() && started.elapsed() < Duration::from_secs(3) {
+            first = incoming.next().unwrap();
+            thread::sleep(Duration::from_millis(10));
+        }
+        let (_, request) = first.expect("the phone is answered while the slow client trickles");
+        assert_eq!(request.unwrap().1, "/form");
+        // The slow one is cut off at the request's time limit.
+        let mut second = None;
+        while second.is_none() && started.elapsed() < REQUEST_TIME + Duration::from_secs(2) {
+            second = incoming.next().unwrap();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(second.expect("the slow client is given up").1.is_err());
+        slow.join().unwrap();
     }
     #[test]
     fn rejects_oversized_http_form_before_reading_content() {
