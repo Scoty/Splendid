@@ -1994,6 +1994,7 @@ fn run() -> Result<(), String> {
     let mut telemetry_reader = safety_link::TelemetryReader::default();
     let mut telemetry_at: Option<Instant> = None;
     let mut safety_at: Option<Instant> = None;
+    let mut remote_settings = shared_settings::Remote::default();
     #[cfg(debug_assertions)]
     if std::env::var_os("SPLENDID_STACK_PREVIEW").is_some() && state.preferences.stacks.is_empty() {
         state.preferences.stacks.push(stacks::StackConfig {
@@ -3068,6 +3069,20 @@ fn run() -> Result<(), String> {
                 &weather_service,
                 &home_service,
             );
+        }
+        // Settings changed on the server page, through the root agent: applied and saved before
+        // the answer, so the page reads the new values back.
+        if let Some(request) = remote_settings.poll(run_dir.as_deref()) {
+            let (results, changes) = shared_settings::apply(&mut state, &request);
+            running &= effects(
+                changes,
+                &mut state,
+                &platform,
+                &preferences_path,
+                &weather_service,
+                &home_service,
+            );
+            shared_settings::answer(run_dir.as_deref(), &request.seq, results);
         }
         // Pixel shift: one redraw when Home moves to its next spot.
         let slot = state.pixel_offset(now.unix_timestamp());

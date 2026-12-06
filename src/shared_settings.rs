@@ -1,9 +1,26 @@
 //! Splendid's own settings by the shared schema (`splendid_protocol::settings`): read and
 //! changed by id, the same way from the TV's Settings and from the server page.
+//!
+//! The server page's changes reach the launcher through the root agent: it writes
+//! `settings.json` (`{"seq", "changes": {id: value}}`) in the run directory, which only root can
+//! write, and waits for `inbox/settings-done` (`{"seq", "results": {id: "ok" | error}}`). The
+//! launcher applies each change as if it were chosen on the TV (same follow-ups, same save), so a
+//! change shows at once and nothing restarts. With no launcher running, the agent writes the
+//! preferences file itself (helper/src/settings.rs).
 use crate::state::{Effect, State};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use splendid_protocol::settings::{self, Actor, Setting, Store};
-use std::time::Instant;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// The request, in the run directory (root's).
+const REQUEST: &str = "settings.json";
+/// The answer, in the launcher's inbox.
+const DONE: &str = "inbox/settings-done";
+/// The largest request read.
+const REQUEST_LIMIT: u64 = 64 * 1024;
+/// How often the launcher looks for a request: the agent waits up to 6 s for the answer.
+const POLL: Duration = Duration::from_millis(500);
 
 /// Splendid's preferences as the schema sees them (the file's JSON shape).
 fn preferences(state: &State) -> Value {
@@ -131,6 +148,102 @@ fn action(state: &mut State, setting: &Setting) -> Result<Vec<Effect>, String> {
             Ok(vec![])
         }
         _ => Err(format!("{}: this Splendid can't do it", setting.name)),
+    }
+}
+
+/// A change set from the server page.
+#[derive(Debug, PartialEq)]
+pub struct Request {
+    pub seq: String,
+    pub changes: std::collections::BTreeMap<String, Value>,
+}
+
+/// Looks for the agent's requests every half second.
+#[derive(Default)]
+pub struct Remote {
+    at: Option<Instant>,
+    /// The last request answered: the agent removes it, but may not have yet.
+    seq: Option<String>,
+}
+
+impl Remote {
+    pub fn poll(&mut self, dir: Option<&Path>) -> Option<Request> {
+        let dir = dir?;
+        if self.at.is_some_and(|t| t.elapsed() < POLL) {
+            return None;
+        }
+        self.at = Some(Instant::now());
+        let request = read_request(&dir.join(REQUEST))?;
+        if self.seq.as_deref() == Some(request.seq.as_str()) {
+            return None;
+        }
+        self.seq = Some(request.seq.clone());
+        Some(request)
+    }
+}
+
+/// The request, when root wrote it (only root can write the run directory; checked again here).
+fn read_request(path: &Path) -> Option<Request> {
+    #[cfg(feature = "webos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if std::fs::symlink_metadata(path).ok()?.uid() != 0 {
+            return None;
+        }
+    }
+    let bytes = crate::storage::read_file(path, REQUEST_LIMIT).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let seq = value["seq"].as_str()?;
+    if seq.is_empty() || seq.len() > 64 {
+        return None;
+    }
+    let changes = value["changes"]
+        .as_object()?
+        .iter()
+        .map(|(id, v)| (id.clone(), v.clone()))
+        .collect();
+    Some(Request {
+        seq: seq.to_owned(),
+        changes,
+    })
+}
+
+/// Applies a request from the server page: the results by id, and the effects to run before
+/// answering (the save comes first, so the agent reads the new values back).
+pub fn apply(state: &mut State, request: &Request) -> (Map<String, Value>, Vec<Effect>) {
+    let mut results = Map::new();
+    let mut effects = Vec::new();
+    match settings::check_changes(&request.changes) {
+        Ok(changes) => {
+            for (setting, value) in changes {
+                let result = match set(state, setting, &value) {
+                    Ok(more) => {
+                        effects.extend(more);
+                        "ok".to_owned()
+                    }
+                    Err(error) => error,
+                };
+                results.insert(setting.id.into(), result.into());
+            }
+        }
+        Err(error) => {
+            for id in request.changes.keys() {
+                results.insert(id.clone(), error.clone().into());
+            }
+        }
+    }
+    // One save is enough for the whole set.
+    let mut saved = false;
+    effects.retain(|e| !matches!(e, Effect::Save) || !std::mem::replace(&mut saved, true));
+    (results, effects)
+}
+
+/// Tells the agent how a request went.
+pub fn answer(dir: Option<&Path>, seq: &str, results: Map<String, Value>) {
+    let Some(dir) = dir else { return };
+    let text = serde_json::json!({ "seq": seq, "results": results }).to_string();
+    if let Err(error) = crate::safety_link::write_inbox(&dir.join(DONE), &text) {
+        eprintln!("Splendid settings from the server: {error}");
     }
 }
 
@@ -410,5 +523,77 @@ mod tests {
         let handoff = settings::find("home.tv_saver_handoff").unwrap();
         state.saver_minutes = Some(5);
         assert_eq!(label(&state, handoff), "On · 5 min");
+    }
+
+    #[test]
+    fn requests_are_answered_once_with_one_save() {
+        let dir = Folder::new("requests");
+        std::fs::create_dir(dir.path().join("inbox")).unwrap();
+        let request = json!({"seq": "ab12", "changes": {
+            "general.hour_24": true,
+            "general.greeting_name": "Ana",
+            "home.idle_off_hours": 2,
+        }});
+        std::fs::write(dir.path().join(REQUEST), request.to_string()).unwrap();
+        let mut remote = Remote::default();
+        let mut state = state();
+        let got = remote.poll(Some(dir.path())).unwrap();
+        assert_eq!(got.seq, "ab12");
+        let (results, effects) = apply(&mut state, &got);
+        assert_eq!(results["general.hour_24"], "ok");
+        assert_eq!(results["general.greeting_name"], "ok");
+        assert_eq!(results["home.idle_off_hours"], "ok");
+        assert_eq!(effects, vec![Effect::Save]);
+        assert!(state.preferences.hour_24);
+        assert_eq!(state.preferences.greeting_name, "Ana");
+        assert_eq!(state.preferences.idle_off_hours, 2);
+        answer(Some(dir.path()), &got.seq, results);
+        let done: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(DONE)).unwrap()).unwrap();
+        assert_eq!(done["seq"], "ab12");
+        assert_eq!(done["results"]["general.hour_24"], "ok");
+        // The same request again (not yet removed) is not applied twice.
+        remote.at = None;
+        assert_eq!(remote.poll(Some(dir.path())), None);
+
+        // One unknown id or bad value refuses the whole set.
+        let bad = Request {
+            seq: "cd34".into(),
+            changes: [
+                ("nope.nothing".to_owned(), json!(1)),
+                ("home.idle_off_hours".to_owned(), json!(3)),
+            ]
+            .into(),
+        };
+        let (results, effects) = apply(&mut state, &bad);
+        assert!(effects.is_empty());
+        assert!(
+            results["home.idle_off_hours"]
+                .as_str()
+                .unwrap()
+                .contains("not a valid")
+        );
+        assert_eq!(results["nope.nothing"], results["home.idle_off_hours"]);
+        assert_eq!(state.preferences.idle_off_hours, 2);
+    }
+
+    /// A folder of its own under the temporary folder, removed afterwards.
+    struct Folder(std::path::PathBuf);
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("splendid-settings-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 }
