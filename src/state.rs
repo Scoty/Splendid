@@ -686,6 +686,8 @@ impl State {
             home.selected_scenes.clear();
             home.selection_version = 1;
         }
+        // One list of cards per Home row, from the start: rows are moved and removed by index.
+        let stack_rows = preferences.stacks.len();
         let video_gallery = preferences.background == "video";
         let photo_backup = if video_gallery {
             "yosemite".into()
@@ -708,7 +710,7 @@ impl State {
             inventory: Inventory::default(),
             preferences,
             accent_transition: None,
-            stack_items: vec![],
+            stack_items: vec![vec![]; stack_rows],
             continue_items: vec![],
             continue_meta: Default::default(),
             continue_sources: Default::default(),
@@ -3653,6 +3655,26 @@ impl State {
         }
     }
 
+    /// Keeps one list of cards per Home row, whichever fetch replies have arrived so far.
+    pub fn sync_stack_items(&mut self) {
+        self.stack_items
+            .resize(self.preferences.stacks.len(), Vec::new());
+    }
+
+    /// Swaps two Home rows together with their cards (Settings › Stacks › Move up / down).
+    fn swap_stacks(&mut self, a: usize, b: usize) {
+        self.sync_stack_items();
+        self.preferences.stacks.swap(a, b);
+        self.stack_items.swap(a, b);
+    }
+
+    /// Removes a Home row and its cards.
+    fn remove_stack(&mut self, i: usize) {
+        self.sync_stack_items();
+        self.preferences.stacks.remove(i);
+        self.stack_items.remove(i);
+    }
+
     pub fn delete_surrounding_text(&mut self, offset: i32, length: i32) {
         if !self.text_input_active() || length <= 0 {
             return;
@@ -4046,7 +4068,7 @@ impl State {
                     };
                     stack.name = crate::stacks::row_title(&stack);
                     self.preferences.stacks.push(stack);
-                    self.stack_items.push(vec![]);
+                    self.sync_stack_items();
                     let i = self.preferences.stacks.len() - 1;
                     self.settings_level = SettingsLevel::Section;
                     self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
@@ -4066,7 +4088,7 @@ impl State {
                     };
                     stack.name = crate::stacks::row_title(&stack);
                     self.preferences.stacks.push(stack);
-                    self.stack_items.push(vec![]);
+                    self.sync_stack_items();
                     let i = self.preferences.stacks.len() - 1;
                     self.settings_level = SettingsLevel::Section;
                     self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
@@ -4076,7 +4098,7 @@ impl State {
                     source: source.0.into(),
                     ..Default::default()
                 });
-                self.stack_items.push(vec![]);
+                self.sync_stack_items();
                 let i = self.preferences.stacks.len() - 1;
                 self.settings_level = SettingsLevel::Section;
                 self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
@@ -4121,13 +4143,11 @@ impl State {
                         }
                         2 => self.preferences.stacks[i].show = !self.preferences.stacks[i].show,
                         3 if i > 0 => {
-                            self.preferences.stacks.swap(i, i - 1);
-                            self.stack_items.swap(i, i - 1);
+                            self.swap_stacks(i, i - 1);
                             self.settings_level = SettingsLevel::StackConfig(i - 1);
                         }
                         4 if i + 1 < len => {
-                            self.preferences.stacks.swap(i, i + 1);
-                            self.stack_items.swap(i, i + 1);
+                            self.swap_stacks(i, i + 1);
                             self.settings_level = SettingsLevel::StackConfig(i + 1);
                         }
                         5 if plex => {
@@ -4155,10 +4175,7 @@ impl State {
                             self.notify("Signed out of Jellyfin");
                         }
                         6 => {
-                            self.preferences.stacks.remove(i);
-                            if i < self.stack_items.len() {
-                                self.stack_items.remove(i);
-                            }
+                            self.remove_stack(i);
                             self.settings_pop(
                                 SettingsLevel::Section,
                                 Target::StackRow(i.min(self.preferences.stacks.len())),
@@ -4187,24 +4204,15 @@ impl State {
                     }
                     3 => self.preferences.stacks[i].show = !self.preferences.stacks[i].show,
                     4 if i > 0 => {
-                        self.preferences.stacks.swap(i, i - 1);
-                        if self.stack_items.len() > i {
-                            self.stack_items.swap(i, i - 1);
-                        }
+                        self.swap_stacks(i, i - 1);
                         self.settings_level = SettingsLevel::StackConfig(i - 1);
                     }
                     5 if i + 1 < len => {
-                        self.preferences.stacks.swap(i, i + 1);
-                        if self.stack_items.len() > i + 1 {
-                            self.stack_items.swap(i, i + 1);
-                        }
+                        self.swap_stacks(i, i + 1);
                         self.settings_level = SettingsLevel::StackConfig(i + 1);
                     }
                     6 => {
-                        self.preferences.stacks.remove(i);
-                        if self.stack_items.len() > i {
-                            self.stack_items.remove(i);
-                        }
+                        self.remove_stack(i);
                         self.settings_pop(
                             SettingsLevel::Section,
                             Target::StackRow(i.min(self.preferences.stacks.len())),

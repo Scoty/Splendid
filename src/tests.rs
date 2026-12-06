@@ -3810,3 +3810,46 @@ fn lg_screen_saver_is_held_from_the_last_key_until_splendids_own_is_due() {
     state.preferences.screensaver_minutes = 0;
     assert!(!state.holds_tv_saver());
 }
+
+#[test]
+fn moving_a_server_row_before_its_cards_arrive_does_not_crash() {
+    use crate::stacks::StackConfig;
+    use crate::state::SettingsLevel;
+    let preferences = Preferences {
+        stacks: ["resume", "latest", "nextup"]
+            .map(|collection| StackConfig {
+                source: "jellyfin".into(),
+                collection: collection.into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Preferences::default()
+    };
+    let mut state = State::new(preferences);
+    state.set_inventory(demo_inventory(), None);
+    // One (empty) list of cards per row from the start, before any fetch has answered.
+    assert_eq!(state.stack_items.len(), 3);
+    // Even a list left short (a row added while replies were missing) moves without a panic.
+    state.stack_items.truncate(1);
+    state.settings_level = SettingsLevel::StackConfig(1);
+    state.focus = Target::StackOpt(3);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.stacks[0].collection, "latest");
+    assert_eq!(state.settings_level, SettingsLevel::StackConfig(0));
+    state.focus = Target::StackOpt(4);
+    state.activate();
+    state.focus = Target::StackOpt(4);
+    state.activate();
+    let order: Vec<&str> = state
+        .preferences
+        .stacks
+        .iter()
+        .map(|s| s.collection.as_str())
+        .collect();
+    assert_eq!(order, ["resume", "nextup", "latest"]);
+    assert_eq!(state.stack_items.len(), 3);
+    state.focus = Target::StackOpt(6);
+    state.activate();
+    assert_eq!(state.preferences.stacks.len(), 2);
+    assert_eq!(state.stack_items.len(), 2);
+}
