@@ -981,8 +981,8 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy, Playback,
-    // Continue watching, then the launcher actions.
+    // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy, Game,
+    // Playback, Continue watching, then the launcher actions.
     assert_eq!(state.focus, Target::Setting(11));
     for target in [
         12,
@@ -990,6 +990,7 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
         crate::state::TV_STATUS_ROW,
         crate::state::REMOTE_BUTTONS_ROW,
         crate::state::PRIVACY_ROW,
+        crate::state::GAME_ROW,
         14,
         15,
         3,
@@ -4450,7 +4451,7 @@ fn system_rows_never_overlap_the_root_features() {
         }
     }
     // The last row is reachable with the remote.
-    for _ in 0..18 {
+    for _ in 0..19 {
         state.direction(Direction::Down, &controls(&state));
     }
     assert_eq!(state.focus, Target::Setting(10));
@@ -4757,6 +4758,60 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
         serde_json::from_value(serde_json::json!({"privacy": {"ads": "maybe"}})).unwrap();
     p.sanitize();
     assert_eq!(p.privacy.ads, "lg");
+}
+
+#[test]
+fn game_page_sets_moonlight_and_points_to_the_server_page() {
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::Setting(crate::state::GAME_ROW);
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    assert!(shows(&state, "Game") && shows(&state, "As LG has it"));
+    // Opening reads nothing from the TV: its game settings are the HDMI input's.
+    assert_eq!(state.activate(), vec![]);
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Game);
+    let drawn = controls(&state)
+        .iter()
+        .filter(|c| matches!(c.target, Target::GameRow(_)))
+        .count();
+    assert_eq!(drawn, crate::game::ROWS);
+    assert!(shows(&state, "MOONLIGHT") && shows(&state, "GAME OPTIMIZER"));
+    assert!(shows(&state, "Server page"));
+
+    // OK switches Moonlight on; the helper's status shows under it.
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.game.moonlight);
+    state.game_status = Some(crate::game::HelperStatus {
+        on: true,
+        was: Some("cinema".into()),
+        error: None,
+    });
+    assert!(shows(
+        &state,
+        "In Game Optimizer now; Cinema comes back after"
+    ));
+    state.game_status = Some(crate::game::HelperStatus {
+        error: Some("this TV has no Game Optimizer for apps".into()),
+        ..Default::default()
+    });
+    assert!(shows(
+        &state,
+        "Couldn't: this TV has no Game Optimizer for apps"
+    ));
+    // The second row only points elsewhere.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::GameRow(1));
+    assert_eq!(state.activate(), vec![]);
+    state.back();
+    assert_eq!(state.focus, Target::Setting(crate::state::GAME_ROW));
+    assert!(shows(&state, "Moonlight: game mode"));
 }
 
 #[test]

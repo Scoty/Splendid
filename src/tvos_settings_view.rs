@@ -1,6 +1,8 @@
 use super::settings_art::{self, Art};
 use super::*;
 use crate::state::SettingsLevel;
+#[path = "game_view.rs"]
+mod game;
 #[path = "privacy_view.rs"]
 mod privacy;
 #[path = "remote_buttons_view.rs"]
@@ -2665,6 +2667,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::RemoteButtons => remote_buttons::render(out, state, assets),
         SettingsLevel::RemotePick(row) => remote_buttons::pick(out, state, assets, row),
         SettingsLevel::Privacy => privacy::render(out, state, assets),
+        SettingsLevel::Game => game::render(out, state, assets),
         SettingsLevel::Playback => playback_page(out, state, assets),
         SettingsLevel::Watching => watching_page(out, state, assets),
         SettingsLevel::YouTubeLink => youtube_link(out, state, assets),
