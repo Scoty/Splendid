@@ -155,6 +155,52 @@ pub fn load(path: &Path) -> Result<Preferences, String> {
     }
 }
 
+/// Loads the preferences without ever refusing to start over them. A file this build cannot
+/// read (a setting a newer build saved, before a rollback; a file cut short) is copied to
+/// `preferences.json.broken` first, and every setting that can still be read is kept. The note
+/// says so, for a toast.
+pub fn load_or_recover(path: &Path) -> (Preferences, Option<String>) {
+    let error = match load(path) {
+        Ok(preferences) => return (preferences, None),
+        Err(error) => error,
+    };
+    eprintln!("Splendid: {error}");
+    let Ok(bytes) = fs::read(path) else {
+        return (
+            Preferences::default(),
+            Some("Settings could not be read: Splendid started with its defaults".into()),
+        );
+    };
+    let backup = path.with_extension("json.broken");
+    let kept_copy = fs::write(&backup, &bytes).is_ok();
+    let mut preferences = readable_part(&bytes).unwrap_or_default();
+    migrate_selection(&bytes, &mut preferences);
+    preferences.sanitize();
+    let note = if kept_copy {
+        "Some settings could not be read and were reset. The old file is kept as preferences.json.broken"
+    } else {
+        "Some settings could not be read and were reset"
+    };
+    (preferences, Some(note.into()))
+}
+
+/// The settings of a preferences file that this build can read, one top-level key at a time
+/// (unknown keys are ignored by serde; a key whose value no longer fits is left out).
+fn readable_part(bytes: &[u8]) -> Option<Preferences> {
+    let serde_json::Value::Object(saved) = serde_json::from_slice(bytes).ok()? else {
+        return None;
+    };
+    let mut kept = serde_json::Map::new();
+    for (key, value) in saved {
+        let mut trial = kept.clone();
+        trial.insert(key.clone(), value.clone());
+        if serde_json::from_value::<Preferences>(serde_json::Value::Object(trial)).is_ok() {
+            kept.insert(key, value);
+        }
+    }
+    serde_json::from_value(serde_json::Value::Object(kept)).ok()
+}
+
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| {

@@ -261,6 +261,24 @@ fn preferences_round_trip_and_corrupt_data_is_not_silently_overwritten() {
     assert_eq!(loaded.input_modes["com.webos.app.hdmi1"], InputMode::Off);
     std::fs::write(&path, "broken").unwrap();
     assert!(storage::load(&path).is_err());
+    // Starting never fails over it: defaults, a note, and the old file kept aside.
+    let (recovered, note) = storage::load_or_recover(&path);
+    assert!(note.is_some());
+    assert_eq!(recovered.background, Preferences::default().background);
+    assert_eq!(
+        std::fs::read(path.with_extension("json.broken")).unwrap(),
+        b"broken"
+    );
+    // A setting this build doesn't know the value of is dropped; the rest is kept.
+    let mut saved = serde_json::to_value(&preferences).unwrap();
+    saved["heading_font"] = json!("a-font-from-a-newer-build");
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(storage::load(&path).is_err());
+    let (recovered, note) = storage::load_or_recover(&path);
+    assert!(note.is_some());
+    assert_eq!(recovered.background, "forest");
+    assert_eq!(recovered.input_modes["com.webos.app.hdmi1"], InputMode::Off);
+    assert_eq!(recovered.heading_font, Preferences::default().heading_font);
     std::fs::remove_dir_all(directory).unwrap();
 }
 

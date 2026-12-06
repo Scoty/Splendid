@@ -1915,15 +1915,18 @@ fn run() -> Result<(), String> {
     };
     // Start the preview with the user's current choices, but keep test favorites
     // and hidden placeholders out of their normal preferences file.
-    let initial_preferences = if options.test_extra_apps > 0
+    let (initial_preferences, preferences_note) = if options.test_extra_apps > 0
         && options.preferences.is_none()
         && !preferences_path.exists()
     {
-        storage::load(&default_preferences)?
+        storage::load_or_recover(&default_preferences)
     } else {
-        storage::load(&preferences_path)?
+        storage::load_or_recover(&preferences_path)
     };
     let mut state = State::new(initial_preferences);
+    if let Some(note) = preferences_note {
+        state.notify(note);
+    }
     // The safety net: run directory, log capture and safe start after repeated crashes.
     let run_dir = safety_link::run_dir(webos);
     if webos {
