@@ -2744,8 +2744,13 @@ mod watch_time {
         // Asleep: a long gap counts for nothing.
         f.advance(600_000);
         recorder.update(&f, Some("com.netflix.app"));
+        f.put_json(
+            "/media/cryptofs/apps/usr/palm/applications/com.netflix.app/appinfo.json",
+            json!({"id": "com.netflix.app", "title": "Netflix"}),
+        );
         let live = watch::read(&f);
         assert!(live.on);
+        assert_eq!(live.titles["com.netflix.app"], "Netflix");
         let total: u32 = live
             .hours
             .values()

@@ -50,7 +50,29 @@ pub fn read(system: &impl System) -> WatchTime {
     } else {
         BTreeMap::new()
     };
-    WatchTime { on, hours }
+    let titles = hours
+        .values()
+        .flat_map(|apps| apps.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .take(MAX_TITLES)
+        .filter_map(|id| Some((id.clone(), title(system, id)?)))
+        .collect();
+    WatchTime { on, hours, titles }
+}
+
+/// Names looked up for one answer.
+const MAX_TITLES: usize = 96;
+
+/// An installed app's name, from its appinfo.json.
+fn title(system: &impl System, id: &str) -> Option<String> {
+    if !crate::valid_app_id(id) {
+        return None;
+    }
+    crate::ROOTS.iter().find_map(|root| {
+        let info = system::json(system, format!("{root}/{id}/appinfo.json")).ok()?;
+        splendid_protocol::metrics::clean(info["title"].as_str()?, 60)
+    })
 }
 
 #[derive(Default)]
@@ -168,6 +190,7 @@ impl Recorder {
             let record = WatchTime {
                 on: true,
                 hours: hours.clone(),
+                titles: BTreeMap::new(),
             };
             let _ = system::write_json(system, path, &record);
         }

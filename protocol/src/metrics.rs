@@ -184,6 +184,9 @@ pub struct Process {
 pub struct WatchTime {
     pub on: bool,
     pub hours: BTreeMap<u64, BTreeMap<String, u32>>,
+    /// App names by id, from each app's appinfo.json.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<String, String>,
 }
 
 /// Names that go to the page: printable, at most `max` characters.
@@ -1102,6 +1105,7 @@ mod tests {
         let w = WatchTime {
             on: true,
             hours: BTreeMap::from([(491_000, BTreeMap::from([("com.netflix.app".into(), 60)]))]),
+            titles: BTreeMap::from([("com.netflix.app".into(), "Netflix".into())]),
         };
         let back: WatchTime = serde_json::from_value(serde_json::to_value(&w).unwrap()).unwrap();
         assert_eq!(back, w);
