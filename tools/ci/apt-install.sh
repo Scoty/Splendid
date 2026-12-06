@@ -16,7 +16,7 @@ if [ "${1-}" = --outputs ]; then
   [ $# -gt 0 ] || { echo "$usage" >&2; exit 2; }
   echo "packages=$*"
   # A new runner image (weekly) has new package lists, so it starts a new cache.
-  (IFS=+; echo "cache-key=apt-${ImageOS:-unknown}-${ImageVersion:-unknown}-$*")
+  (IFS=+; echo "cache-key=apt-${ImageOS:-unknown}-$(dpkg --print-architecture)-${ImageVersion:-unknown}-$*")
   exit 0
 fi
 [ $# -gt 0 ] || { echo "$usage" >&2; exit 2; }
