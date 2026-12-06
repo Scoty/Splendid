@@ -281,28 +281,15 @@ pub fn cache_path(preferences: &Path) -> PathBuf {
     preferences.with_extension("weather.json")
 }
 pub fn load_cache(path: &Path) -> Option<Cache> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take(64 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() > 64 * 1024 {
-        return None;
-    }
+    let bytes = crate::storage::read_file(path, 64 * 1024).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 pub(crate) fn save_cache(path: &Path, cache: &Cache) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let temporary = path.with_extension("json.tmp");
-    fs::write(
-        &temporary,
-        serde_json::to_vec(cache).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    fs::rename(temporary, path).map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec(cache).map_err(|e| e.to_string())?;
+    crate::storage::replace_file(path, &bytes, 0o600).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

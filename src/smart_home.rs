@@ -758,15 +758,37 @@ fn fetch_snapshot(
     FRESH.call_once(|| {
         let _ = std::fs::remove_dir_all(&folder);
     });
-    std::fs::create_dir_all(&folder).ok()?;
+    camera_folder(&folder)?;
     let file = folder.join(format!("{id}-{kind}{n}.jpg"));
-    std::fs::write(&file, data).ok()?;
+    crate::storage::replace_file(&file, &data, 0o600).ok()?;
     if n >= 4 {
         for old in ["", "blur-"] {
             let _ = std::fs::remove_file(folder.join(format!("{id}-{old}{}.jpg", n - 4)));
         }
     }
     Some(file.to_string_lossy().into_owned())
+}
+/// The camera picture folder inside the settings folder: made if missing, never a link, and
+/// given the settings folder's owner when root makes it there as Home, so the app can clear it.
+fn camera_folder(folder: &std::path::Path) -> Option<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(folder)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return None;
+        }
+        if !std::fs::symlink_metadata(folder).ok()?.is_dir() {
+            return None;
+        }
+        if let Some((uid, gid)) = crate::storage::shared_owner(folder.parent()?) {
+            std::os::unix::fs::lchown(folder, Some(uid), Some(gid)).ok()?;
+        }
+        Some(())
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(folder).ok()
 }
 /// Shrinks and blurs a snapshot until nothing in it can be made out.
 pub(crate) fn blur_snapshot(data: &[u8]) -> Option<Vec<u8>> {
@@ -801,13 +823,12 @@ fn read_auth(path: &std::path::Path) -> Option<Secrets> {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).ok()?;
         }
     }
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    serde_json::from_slice(&crate::storage::read_file(path, 64 * 1024).ok()?).ok()
 }
 pub(crate) fn save_auth(path: &std::path::Path, secrets: &Secrets) -> Result<(), String> {
     #[cfg(unix)]
     {
-        use std::io::Write;
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+        use std::os::unix::fs::DirBuilderExt;
         let parent = path.parent().ok_or("No credentials directory")?;
         if !parent.exists() {
             std::fs::DirBuilder::new()
@@ -815,27 +836,12 @@ pub(crate) fn save_auth(path: &std::path::Path, secrets: &Secrets) -> Result<(),
                 .create(parent)
                 .map_err(|e| e.to_string())?;
         }
-        let tmp = path.with_extension("json.tmp");
-        // One left by a save that was cut short (a power cut) would make every later save fail:
-        // remove it (a link is removed, not followed), then create it afresh.
-        let _ = std::fs::remove_file(&tmp);
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        if let Err(e) = f
-            .write_all(&serde_json::to_vec(secrets).map_err(|e| e.to_string())?)
-            .and_then(|_| f.sync_all())
-        {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.to_string());
-        }
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        // A temporary file of its own each time (one cut short by a power cut never blocks a
+        // later save), 0600, and the settings folder's owner when root saves there as Home.
+        // Older builds used one fixed name: clear a leftover (a link is removed, not followed).
+        let _ = std::fs::remove_file(path.with_extension("json.tmp"));
+        let bytes = serde_json::to_vec(secrets).map_err(|e| e.to_string())?;
+        crate::storage::replace_file(path, &bytes, 0o600).map_err(|e| e.to_string())
     }
     #[cfg(not(unix))]
     {
