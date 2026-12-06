@@ -30,40 +30,56 @@ typedef struct {
     int queue_min;
     int queue_max;
 } SplendidNDL;
+/* NDL calls back on its own threads, with no context pointer, and may still be
+ * inside a callback while splendid_hw_close runs. The one session therefore lives
+ * in static storage that is never freed, and callbacks read `active` atomically:
+ * a late callback finds NULL, or at worst counts into memory that stays valid. */
+static SplendidNDL session;
 static SplendidNDL *active=NULL;
+static int claimed=0;
+static SplendidNDL *current(void) {
+    return __atomic_load_n(&active,__ATOMIC_ACQUIRE);
+}
 static void record(const char *label,int64_t value) {
     FILE *f=fopen("/media/developer/uk.scoty.splendid/splendid-ndl-events.log","a");
     if(f){fprintf(f,"%s %lld\n",label,(long long)value);fclose(f);}
 }
 static void resource_released(const char *reason) {
+    SplendidNDL *p=current();
+    (void)reason;
     record("RESOURCE_RELEASED",0);
-    if(active)__atomic_store_n(&active->errored,1,__ATOMIC_RELEASE);
+    if(p)__atomic_store_n(&p->errored,1,__ATOMIC_RELEASE);
 }
 static void callback(int type,long long value,const char *str) {
+    SplendidNDL *p=current();
+    (void)str;
     if(type==0) {
-        if(active){
-            int64_t n=__atomic_add_fetch(&active->frames,1,__ATOMIC_SEQ_CST);
+        if(p){
+            int64_t n=__atomic_add_fetch(&p->frames,1,__ATOMIC_SEQ_CST);
             if(n==1 || n%120==0)record("FRAMEREADY",value);
         }
     } else if(type==0x16)record("LOADCOMPLETED",0);
-    else if(type==0x1a){record("PLAYING",0);if(active)__atomic_store_n(&active->playing,1,__ATOMIC_RELEASE);}
+    else if(type==0x1a){record("PLAYING",0);if(p)__atomic_store_n(&p->playing,1,__ATOMIC_RELEASE);}
     else if(type==0x12 || type==0x13){
         record("ERROR",value);
-        if(active)__atomic_store_n(&active->errored,1,__ATOMIC_RELEASE);
+        if(p)__atomic_store_n(&p->errored,1,__ATOMIC_RELEASE);
     } else if(type==0x1c)record("EOS",0);
     else {
         record("UNKNOWN_CALLBACK",type);
-        if(active) {
-            __atomic_add_fetch(&active->unknown_events,1,__ATOMIC_RELAXED);
-            __atomic_store_n(&active->last_unknown_event,type,__ATOMIC_RELAXED);
+        if(p) {
+            __atomic_add_fetch(&p->unknown_events,1,__ATOMIC_RELAXED);
+            __atomic_store_n(&p->last_unknown_event,type,__ATOMIC_RELAXED);
         }
     }
 }
 void *splendid_hw_open(const char *app_id,int width,int height,const char *codec) {
-    if(!app_id||width<=0||height<=0||active)return NULL;
-    SplendidNDL *p=calloc(1,sizeof(*p));if(!p)return NULL;
-    active=p;
+    if(!app_id||width<=0||height<=0)return NULL;
+    /* One session at a time: claim it, or refuse. */
+    if(__atomic_exchange_n(&claimed,1,__ATOMIC_ACQ_REL))return NULL;
+    SplendidNDL *p=&session;
+    memset(p,0,sizeof(*p));
     p->queue_min=INT_MAX;
+    __atomic_store_n(&active,p,__ATOMIC_RELEASE);
     record("OPEN",0);
     if(NDL_DirectMediaInit(app_id,resource_released)!=0){
         record("INIT_FAILED",-1);goto fail;
@@ -100,7 +116,9 @@ void *splendid_hw_open(const char *app_id,int width,int height,const char *codec
 fail:
     if(p->loaded)NDL_DirectMediaUnload();
     if(p->initialized)NDL_DirectMediaQuit();
-    free(p);active=NULL;return NULL;
+    __atomic_store_n(&active,NULL,__ATOMIC_RELEASE);
+    __atomic_store_n(&claimed,0,__ATOMIC_RELEASE);
+    return NULL;
 }
 int splendid_hw_feed(void *opaque,const void *buffer,size_t size,int64_t pts_ns) {
     SplendidNDL *p=opaque;
@@ -199,10 +217,13 @@ int splendid_hw_ended(void *opaque) {
 }
 void splendid_hw_close(void *opaque) {
     SplendidNDL *p=opaque;
-    if(!p)return;
+    if(!p || p!=&session)return;
     record("CLOSE",p->fed);
+    /* Stop callbacks reaching this session first; never free it (see `session`). */
+    __atomic_store_n(&active,NULL,__ATOMIC_RELEASE);
     if(p->loaded)NDL_DirectMediaUnload();
     if(p->initialized)NDL_DirectMediaQuit();
-    active=NULL;
-    free(p);
+    p->loaded=0;
+    p->initialized=0;
+    __atomic_store_n(&claimed,0,__ATOMIC_RELEASE);
 }
