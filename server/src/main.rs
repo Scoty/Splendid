@@ -5,8 +5,12 @@
 //! mode): only clients on the local network, only the configured host names (no DNS rebinding),
 //! same-origin state changes, tokens compared in constant time, wrong tokens slowed down, device
 //! tokens stored hashed, and no generic shell or luna passthrough: only typed commands.
+//!
+//! TVs may also ask to connect from the TV itself (`/api/pair`, see `splendid_protocol::pairing`):
+//! the request waits on the page until an admin approves it there.
 mod config;
 mod hub;
+mod pairing;
 mod store;
 
 use axum::{
@@ -24,9 +28,13 @@ use axum::{
 use config::Config;
 use futures_util::{SinkExt, StreamExt};
 use hub::Hub;
+use pairing::{Pairings, Refusal};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use splendid_protocol::{AgentMessage, Command, LogSource, PROTOCOL};
+use splendid_protocol::{
+    AgentMessage, Command, LogSource, PROTOCOL,
+    pairing::{PairOpened, PairRequest, ServerHello},
+};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use store::Store;
 
@@ -42,6 +50,8 @@ struct App {
     hosts: Vec<String>,
     /// The public half of the key requests are signed with; TVs pin it at pairing.
     server_key: String,
+    /// TVs that asked to connect, waiting for an admin.
+    pairings: Pairings,
 }
 
 type Shared = Arc<App>;
@@ -161,9 +171,17 @@ fn token_allowed(app: &App, request: &Request) -> bool {
     }
     let headers = request.headers();
     let given = bearer(headers).unwrap_or("");
+    let method = request.method();
     match path {
         "/api/agent" => app.store.device_for_token(given).is_some(),
         "/api/events" => store::same(subprotocol_token(headers), &app.admin),
+        // A TV that found the server asks what it is, then asks to connect: no token yet.
+        "/api/hello" => *method == Method::GET,
+        "/api/pair" if *method == Method::POST => true,
+        // It picks up the outcome with its request's secret.
+        _ if *method == Method::GET && pair_id(path).is_some() => {
+            pair_id(path).is_some_and(|id| app.pairings.secret_ok(id, given))
+        }
         _ if path.starts_with("/api/builds/") && *request.method() == Method::GET => {
             app.store.device_for_token(given).is_some() || store::same(given, &app.admin)
         }
@@ -181,9 +199,16 @@ async fn refused(path: &str) -> Response {
     let message = match path {
         "/api/agent" => "Unknown device token",
         _ if path.starts_with("/api/builds/") => "Unknown device",
+        _ if pair_id(path).is_some() => "No such request: ask again from the TV",
         _ => "Pair this browser with the link from the server log",
     };
     error(StatusCode::UNAUTHORIZED, message)
+}
+
+/// The request id in `/api/pair/{id}` (and nothing below it).
+fn pair_id(path: &str) -> Option<&str> {
+    path.strip_prefix("/api/pair/")
+        .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// The browser's token on its live connection: browsers cannot set headers on WebSockets, so it
@@ -618,6 +643,121 @@ async fn events(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgr
         })
 }
 
+/// What a TV that found this server sees first: that it is a Splendid server, and the address
+/// TVs should use.
+async fn hello(State(app): State<Shared>) -> Response {
+    Json(ServerHello {
+        service: splendid_protocol::pairing::SERVICE_NAME.into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        url: app.config.public_urls.first().cloned(),
+    })
+    .into_response()
+}
+
+/// A TV asks to connect. It waits on the page (with the code the TV shows) until an admin
+/// approves or denies it.
+async fn ask_to_pair(
+    State(app): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(body): Json<PairRequest>,
+) -> Response {
+    match app.pairings.open(peer.ip(), &app.server_key, &body) {
+        Ok((id, secret)) => {
+            eprintln!("splendid-server: {} asks to connect", peer.ip());
+            app.hub.notify("pairing", json!({"status": "waiting"}));
+            Json(PairOpened {
+                id,
+                secret,
+                key: app.server_key.clone(),
+            })
+            .into_response()
+        }
+        Err(Refusal::Busy) => error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many TVs are asking to connect: approve or deny them on the server's page first",
+        ),
+        Err(Refusal::Invalid(message)) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
+/// The TV that asked picks up the outcome (the guard checked its secret).
+async fn pair_state(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    match app.pairings.poll(&id, bearer(&headers).unwrap_or("")) {
+        Some(state) => Json(state).into_response(),
+        None => error(
+            StatusCode::NOT_FOUND,
+            "No such request: ask again from the TV",
+        ),
+    }
+}
+
+async fn pair_requests(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    Json(json!({"requests": app.pairings.list()})).into_response()
+}
+
+#[derive(Deserialize)]
+struct Approval {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// An admin approves a TV's request: it becomes a device, and its token waits for the TV.
+async fn approve_pair(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Approval>,
+) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    let Some(asked) = app.pairings.pending_name(&id) else {
+        return error(StatusCode::NOT_FOUND, "This request is no longer waiting");
+    };
+    let name = body
+        .name
+        .map(|n| splendid_protocol::pairing::clean_text(&n, 64))
+        .filter(|n| !n.is_empty())
+        .unwrap_or(asked);
+    let (device, token) = match app.store.add_device(&name) {
+        Ok(added) => added,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    // It expired or was decided meanwhile: the device must not stay without its TV.
+    if !app.pairings.approve(&id, token) {
+        let _ = app.store.remove_device(&device.id);
+        return error(StatusCode::NOT_FOUND, "This request is no longer waiting");
+    }
+    eprintln!("splendid-server: {} approved as {}", device.name, device.id);
+    app.hub.notify(
+        "pairing",
+        json!({"status": "approved", "device": device.id}),
+    );
+    Json(json!({"id": device.id, "name": device.name})).into_response()
+}
+
+async fn deny_pair(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    if !app.pairings.deny(&id) {
+        return error(StatusCode::NOT_FOUND, "This request is no longer waiting");
+    }
+    app.hub.notify("pairing", json!({"status": "denied"}));
+    Json(json!({"denied": id})).into_response()
+}
+
 fn router(app: Shared) -> Router {
     Router::new()
         .route(
@@ -639,6 +779,16 @@ fn router(app: Shared) -> Router {
         .route("/api/devices/{id}", get(device).delete(remove_device))
         .route("/api/devices/{id}/logs", get(logs))
         .route("/api/devices/{id}/command", post(command))
+        .route("/api/hello", get(hello))
+        .route(
+            "/api/pair",
+            get(pair_requests)
+                .post(ask_to_pair)
+                .layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route("/api/pair/{id}", get(pair_state))
+        .route("/api/pair/{id}/approve", post(approve_pair))
+        .route("/api/pair/{id}/deny", post(deny_pair))
         .route(
             "/api/builds",
             get(builds)
@@ -749,6 +899,7 @@ async fn main() {
         admin,
         hosts,
         server_key,
+        pairings: Pairings::default(),
     });
     let pinger = app.clone();
     tokio::spawn(async move {

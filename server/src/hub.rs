@@ -91,6 +91,11 @@ impl Hub {
             .send(json!({"device": device, "type": kind, "data": data}));
     }
 
+    /// An event about no one TV (pairing requests), for the page.
+    pub fn notify(&self, kind: &str, data: Value) {
+        let _ = self.events.send(json!({"type": kind, "data": data}));
+    }
+
     /// Registers a new agent connection (after its `Hello`), replacing (and so closing) an older
     /// one.
     pub fn connect(
