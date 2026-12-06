@@ -230,9 +230,16 @@ try {
     'settings,down,down,down,down,down,down,down,down,enter,down',
   );
   // Splendid's rows lead the System page: Add-ons, Splendid as Home, TV controls, TV status,
-  // Playback.
+  // Remote buttons, Playback.
   assert.deepEqual(system.focus, { Setting: 12 });
-  for (const title of ['Add-ons', 'Splendid as Home', 'TV controls', 'TV status', 'Playback']) {
+  for (const title of [
+    'Add-ons',
+    'Splendid as Home',
+    'TV controls',
+    'TV status',
+    'Remote buttons',
+    'Playback',
+  ]) {
     assert.ok(system.ui_text.includes(title), title);
   }
   assert.ok(system.ui_text.includes('Refresh apps & inputs'));
