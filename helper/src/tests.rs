@@ -900,6 +900,28 @@ fn boot_attempts_are_cleared_after_two_minutes_up() {
 }
 
 #[test]
+fn boot_attempts_stay_counted_until_splendid_as_home_runs_healthily() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    safety::write_u32(&f, safety::BOOT_ATTEMPTS, 1).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    // Two minutes up, but Home never beat: still an unconfirmed boot.
+    f.advance(121_000);
+    s.tick(&[]);
+    assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 1);
+    let pid = f.launcher();
+    for _ in 0..40 {
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    s.tick(&[]);
+    assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 0);
+}
+
+#[test]
 fn status_and_telemetry_are_published_for_the_launcher() {
     let f = Fixture::new();
     enabled(&f);

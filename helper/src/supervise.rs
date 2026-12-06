@@ -209,7 +209,16 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         self.last_tick = Some(now);
 
-        if !self.boot_reset && now.saturating_sub(self.started_at) >= 120_000 {
+        // The boot hook counts boots without a confirmed healthy start: the count is cleared
+        // once the TV has been up two minutes and Splendid, if it is Home, has beaten healthily
+        // for half a minute (or LG Home is in use, so nothing of ours runs at boot).
+        if !self.boot_reset
+            && now.saturating_sub(self.started_at) >= 120_000
+            && (self
+                .healthy_since
+                .is_some_and(|since| now.saturating_sub(since) >= 30_000)
+                || !self.home().mounted())
+        {
             self.boot_reset = true;
             let _ = safety::write_u32(system, safety::BOOT_ATTEMPTS, 0);
         }
