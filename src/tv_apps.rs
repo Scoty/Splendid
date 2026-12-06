@@ -343,7 +343,8 @@ pub fn battery(luna: &impl Luna) -> Option<Battery> {
 /// LG's screen-saver time in minutes (`option.screenSaverTimer`, "2", "5min"...); `None` when
 /// the TV's saver is off or the TV did not say.
 pub fn screen_saver_minutes(luna: &impl Luna) -> Option<u32> {
-    let settings = crate::tv_controls::settings_get(luna, "option", &["screenSaverTimer"])?;
+    let settings =
+        splendid_protocol::settings::tv::settings_get(luna, "option", &["screenSaverTimer"])?;
     let raw = match &settings["screenSaverTimer"] {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
@@ -378,7 +379,7 @@ pub fn idle_off(luna: &impl Luna) -> Result<bool, String> {
     if !idle_front(&front) {
         return Ok(false);
     }
-    crate::tv_controls::apply(luna, &crate::tv_controls::Change::PowerOff).map(|_| true)
+    crate::tv_controls::apply(luna, &crate::tv_controls::Change::power_off()).map(|_| true)
 }
 
 /// Desktop preview: a few apps in memory.

@@ -32,6 +32,7 @@ mod safety_link;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
 mod setup;
+mod shared_settings;
 mod smart_home;
 mod smart_home_pairing;
 mod smart_home_ws;

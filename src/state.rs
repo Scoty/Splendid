@@ -121,7 +121,7 @@ pub enum Target {
     AddonRow(usize),
     /// Settings › System › Splendid as Home row.
     HomeRow(usize),
-    /// Settings › System › TV controls row (index in `tv_controls::Row::ALL`).
+    /// Settings › System › TV controls row (index in `home_care::tv_page`).
     TvRow(usize),
     /// The apps-in-memory panel (Back on Home): close one, or all of them.
     RunningApp(usize),
@@ -4108,29 +4108,7 @@ impl State {
                 self.dirty = true;
                 return vec![Effect::Save];
             }
-            Target::TvRow(index) => {
-                if let Some(row) = crate::home_care::home_row(index) {
-                    return self.care_row_activate(row);
-                }
-                let Some(row) = crate::tv_controls::Row::ALL.get(index).copied() else {
-                    return vec![];
-                };
-                let Some(tv) = self.tv.clone() else {
-                    return vec![Effect::Tv(None)];
-                };
-                let Some(change) = tv.next_change(row) else {
-                    return vec![];
-                };
-                if row.destructive()
-                    && !self.confirmed(
-                        &Target::TvRow(index),
-                        &format!("Press OK again: {}", row.name()),
-                    )
-                {
-                    return vec![];
-                }
-                return vec![Effect::Tv(Some(change))];
-            }
+            Target::TvRow(index) => return self.tv_row_activate(index),
             Target::StackSource(index) => {
                 let Some(source) = crate::stacks::SOURCES.get(index) else {
                     return vec![];
