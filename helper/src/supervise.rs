@@ -49,6 +49,10 @@ pub struct Supervisor<'a, S: System> {
     /// The user each known launcher runs as, kept until it is gone: its `bye` counts only when
     /// root or that user wrote it.
     users: Vec<(u32, u32)>,
+    /// Taking Home back failed this many times in a row; the next try waits until
+    /// `retake_next` (uptime ms). Each failure restores LG's Home, which stops it.
+    retake_failures: u32,
+    retake_next: u64,
     /// Launchers whose end has been accounted for (seen and gone, or missed by the scans and
     /// counted from their beat), newest last, so an old beat is never counted again.
     ended: Vec<u32>,
@@ -114,6 +118,8 @@ impl<'a, S: System> Supervisor<'a, S> {
             known: vec![],
             users: vec![],
             ended: vec![],
+            retake_failures: 0,
+            retake_next: 0,
             clean_exit: false,
             dismissed: vec![],
             confirm_retry_at: 0,
@@ -255,7 +261,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         self.keep_registration(now);
         self.watch_beat(now);
-        self.retake();
+        self.retake(now);
         self.keep_preload(now);
         self.hold_saver(now);
 
@@ -635,8 +641,11 @@ impl<'a, S: System> Supervisor<'a, S> {
     }
 
     /// After a temporary escape, take the slot again once LG Home is no longer in front.
-    fn retake(&mut self) {
+    fn retake(&mut self, now: u64) {
         let system = self.system;
+        if now < self.retake_next {
+            return;
+        }
         let Some(reason) = system::text(system, safety::RELEASED) else {
             return;
         };
@@ -661,8 +670,22 @@ impl<'a, S: System> Supervisor<'a, S> {
                     let _ = system::remove(system, safety::RELEASED);
                     safety::log(system, "took Home back");
                     self.preload_next = 0;
+                    self.retake_failures = 0;
                 }
-                Err(e) => safety::log(system, &format!("could not take Home back: {e}")),
+                Err(e) => {
+                    // A failed try puts LG's Home back (and so stops it): wait 1, 2, 4 …
+                    // minutes, at most half an hour, before the next.
+                    self.retake_failures += 1;
+                    let wait = (60_000u64 << (self.retake_failures - 1).min(5)).min(1_800_000);
+                    self.retake_next = now + wait;
+                    safety::log(
+                        system,
+                        &format!(
+                            "could not take Home back (next try in {} s): {e}",
+                            wait / 1000
+                        ),
+                    );
+                }
             }
         }
         self.away_polls = 0;

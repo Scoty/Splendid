@@ -1805,3 +1805,37 @@ fn a_bad_build_is_never_confirmed_and_a_refused_rollback_marks_nothing() {
     assert!(safety::confirmed_version(&f).is_none());
     assert!(safety::lkg_version(&f).is_none());
 }
+
+#[test]
+fn taking_home_back_waits_longer_after_each_failure() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    f.put(safety::RELEASED, b"lg-home\n");
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    for _ in 0..20 {
+        f.reply("blockSystemApp", Err("bus timeout".into()));
+    }
+    let tries = |f: &Fixture| {
+        String::from_utf8_lossy(&f.read(safety::LOG))
+            .matches("could not take Home back")
+            .count()
+    };
+    // Each failed try restores (and so stops) LG's Home: one try, then a minute's wait.
+    for _ in 0..50 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(tries(&f), 1);
+    for _ in 0..20 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(tries(&f), 2);
+    // Then two minutes.
+    for _ in 0..100 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(tries(&f), 2);
+}
