@@ -742,6 +742,31 @@ fn hold_home_opens_lg_home_and_the_slot_is_taken_back_when_another_app_opens() {
 }
 
 #[test]
+fn trips_to_lg_home_are_not_counted_as_crashes() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    // Hold Home, open another app (Splendid takes Home back), press Home: ten times in minutes.
+    for _ in 0..10 {
+        let pid = f.launcher();
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        s.tick(&[Gesture::HomeHeld]);
+        assert!(!f.alive(pid), "giving Home to LG stops our launcher");
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        s.tick(&[]);
+        s.tick(&[]);
+        assert!(Home::new(&f).mounted());
+        *f.front.borrow_mut() = HOME.into();
+        f.advance(20_000);
+    }
+    assert!(!system::exists(&f, safety::DEGRADED));
+    assert!(system::text(&f, safety::RELEASED).is_none());
+}
+
+#[test]
 fn five_home_presses_give_home_back_and_enter_safe_mode() {
     let f = Fixture::new();
     let config = enabled(&f);

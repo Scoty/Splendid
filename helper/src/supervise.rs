@@ -48,6 +48,9 @@ pub struct Supervisor<'a, S: System> {
     known: Vec<u32>,
     /// The last launcher that went away ended normally (it left its pid in `inbox/bye`).
     clean_exit: bool,
+    /// Launchers the supervisor itself stopped (giving Home to LG, a requested rollback): their
+    /// end is not a crash, though SIGKILL leaves no `bye`.
+    dismissed: Vec<u32>,
     starts: Vec<u64>,
     healthy_since: Option<u64>,
     healthy_beat: Option<(u32, String)>,
@@ -100,6 +103,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             boot_reset: false,
             known: vec![],
             clean_exit: false,
+            dismissed: vec![],
             starts: vec![],
             healthy_since: None,
             healthy_beat: None,
@@ -262,9 +266,10 @@ impl<'a, S: System> Supervisor<'a, S> {
                 .known
                 .iter()
                 .filter(|pid| !pids.contains(pid))
-                .all(|pid| bye == Some(*pid));
+                .all(|pid| bye == Some(*pid) || self.dismissed.contains(pid));
             let _ = system::remove(self.system, safety::BYE);
         }
+        self.dismissed.retain(|pid| pids.contains(pid));
         for pid in &pids {
             if !self.known.contains(pid) {
                 self.raise_priority(*pid);
@@ -499,6 +504,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             }
             "rollback" => {
                 for pid in self.launcher_pids() {
+                    self.dismissed.push(pid);
                     let _ = system.signal(pid, true);
                 }
                 if let Some(v) = safety::installed_version(system, &self.app_dir) {
@@ -525,6 +531,9 @@ impl<'a, S: System> Supervisor<'a, S> {
         } else {
             format!("hold:{reason}")
         };
+        // Restoring LG's Home kills our Home launcher: that is not a crash.
+        let running = self.launcher_pids();
+        self.dismissed.extend(running);
         if let Ok(Some(config)) = home::load(system)
             && let Err(e) = self.home().restore(&config)
         {
