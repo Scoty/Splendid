@@ -203,7 +203,11 @@ impl OpenRequest {
         }
         self.chapters.sort_by_key(|c| c.start_ms);
         self.chapters.dedup_by_key(|c| c.start_ms);
-        self.resume_ms = self.resume_ms.min(self.duration_ms.max(self.resume_ms));
+        // A resume point past the end (a stale position, a shorter cut) starts at the end
+        // rather than beyond it; an unknown duration (0) leaves it alone.
+        if self.duration_ms > 0 {
+            self.resume_ms = self.resume_ms.min(self.duration_ms);
+        }
         Ok(self)
     }
     pub fn preview(source: Source) -> Self {
@@ -608,6 +612,15 @@ pub fn clock(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_resume_point_past_the_end_starts_at_the_end() {
+        let mut request = OpenRequest::preview(Source::Movie);
+        request.duration_ms = 60_000;
+        request.resume_ms = 90_000;
+        assert_eq!(request.clone().sanitize().unwrap().resume_ms, 60_000);
+        request.duration_ms = 0;
+        assert_eq!(request.sanitize().unwrap().resume_ms, 90_000);
+    }
     #[test]
     fn profile_chapters() {
         let s = Session::new(OpenRequest::preview(Source::Local));
