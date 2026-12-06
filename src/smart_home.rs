@@ -411,7 +411,8 @@ impl Service {
                                 url::form_urlencoded::byte_serialize(refresh.as_bytes())
                                     .collect::<String>()
                             );
-                            let _ = ureq::post(&format!("{url}/auth/revoke"))
+                            let _ = http()
+                                .post(&format!("{url}/auth/revoke"))
                                 .header("Content-Type", "application/x-www-form-urlencoded")
                                 .send(form.as_bytes());
                         }
@@ -441,7 +442,8 @@ impl Service {
                                 continue;
                             }
                             let endpoint = format!("{url}/api/services/{domain}/{service}");
-                            let result = ureq::post(&endpoint)
+                            let result = http()
+                                .post(&endpoint)
                                 .header("Authorization", &format!("Bearer {}", secret.access_token))
                                 .header("Content-Type", "application/json")
                                 .send(body.to_string().as_bytes());
@@ -620,6 +622,15 @@ pub fn normalize_url(value: &str) -> Option<String> {
         None
     }
 }
+/// Every call to Home Assistant has a time limit: one request stalled by standby or a lost
+/// network must not hold the one smart-home worker (service calls, cameras, token refresh).
+pub(crate) fn http() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .into()
+}
+
 #[derive(Debug, PartialEq)]
 enum FetchError {
     /// No answer, or one that could not be read.
@@ -629,7 +640,8 @@ enum FetchError {
 }
 
 fn fetch_states(server: &str, token: &str) -> Result<Vec<Entity>, FetchError> {
-    let response = ureq::get(&format!("{server}/api/states"))
+    let response = http()
+        .get(&format!("{server}/api/states"))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
         .map_err(|e| match e {
@@ -723,7 +735,8 @@ fn fetch_snapshot(
     {
         return None;
     }
-    let data = ureq::get(&format!("{server}/api/camera_proxy/{id}"))
+    let data = http()
+        .get(&format!("{server}/api/camera_proxy/{id}"))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
         .ok()?
@@ -838,7 +851,8 @@ fn refresh_auth(server: &str, old: &Secrets) -> Result<Secrets, RefreshError> {
         .append_pair("refresh_token", refresh)
         .append_pair("client_id", client_id)
         .finish();
-    let response = match ureq::post(&format!("{server}/auth/token"))
+    let response = match http()
+        .post(&format!("{server}/auth/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_bytes())
     {

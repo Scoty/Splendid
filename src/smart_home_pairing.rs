@@ -72,7 +72,8 @@ fn exchange_code(
         ("client_id", client_id),
         ("code_verifier", verifier),
     ]);
-    let response = ureq::post(&format!("{server}/auth/token"))
+    let response = smart_home::http()
+        .post(&format!("{server}/auth/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_bytes())
         .map_err(|_| "Home Assistant rejected sign-in")?;
@@ -101,7 +102,8 @@ fn exchange_code(
     })
 }
 fn validate_long_lived(server: &str, token: &str) -> Result<Secrets, &'static str> {
-    let response = ureq::get(&format!("{server}/api/"))
+    let response = smart_home::http()
+        .get(&format!("{server}/api/"))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
         .map_err(|_| "Home Assistant rejected this token or is offline")?;

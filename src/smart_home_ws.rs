@@ -195,6 +195,47 @@ fn write_json(
 ) -> bool {
     socket.send(Message::Text(value.to_string().into())).is_ok()
 }
+/// `tungstenite::connect` with time limits: a silent server or a lost network can't hold the
+/// socket thread in the TCP connect or the TLS/WebSocket handshake.
+fn connect_bounded(
+    address: &str,
+) -> tungstenite::Result<(
+    tungstenite::WebSocket<MaybeTlsStream<TcpStream>>,
+    tungstenite::handshake::client::Response,
+)> {
+    use std::net::ToSocketAddrs;
+    use tungstenite::client::IntoClientRequest;
+    let request = address.into_client_request()?;
+    let uri = request.uri();
+    let host = uri
+        .host()
+        .ok_or(tungstenite::Error::Url(
+            tungstenite::error::UrlError::NoHostName,
+        ))?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("wss") {
+            443
+        } else {
+            80
+        });
+    let limit = Duration::from_secs(10);
+    let stream = (host.as_str(), port)
+        .to_socket_addrs()?
+        .find_map(|address| TcpStream::connect_timeout(&address, limit).ok())
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut))?;
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
+    tungstenite::client_tls_with_config(request, stream, None, None).map_err(|e| match e {
+        tungstenite::HandshakeError::Failure(e) => e,
+        tungstenite::HandshakeError::Interrupted(_) => {
+            std::io::Error::from(std::io::ErrorKind::TimedOut).into()
+        }
+    })
+}
 fn timeout_socket(socket: &mut tungstenite::WebSocket<MaybeTlsStream<TcpStream>>) {
     match socket.get_mut() {
         MaybeTlsStream::Plain(s) => {
@@ -286,7 +327,7 @@ fn run(
     // with a new socket thread.
     let mut refused = 0u32;
     while !stop.load(Ordering::Relaxed) {
-        let connection = tungstenite::connect(address.as_str());
+        let connection = connect_bounded(&address);
         if let Ok((mut socket, _response)) = connection {
             timeout_socket(&mut socket);
             let mut authenticated = false;
