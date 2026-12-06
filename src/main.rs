@@ -1885,8 +1885,10 @@ fn run() -> Result<(), String> {
     let startup = Instant::now();
     let mut options = Options::parse()?;
     let webos = cfg!(feature = "webos");
+    // On the TV, and on a desktop with SPLENDID_STARTUP_LOG set (to compare starts).
+    let startup_log = webos || std::env::var_os("SPLENDID_STARTUP_LOG").is_some();
     let startup_stage = |stage: &str| {
-        if webos {
+        if startup_log {
             eprintln!(
                 "Splendid startup: {stage} after {} ms",
                 startup.elapsed().as_millis()
@@ -2479,14 +2481,22 @@ fn run() -> Result<(), String> {
     if let Err(error) = video.gl_set_swap_interval(1) {
         eprintln!("VSync: {error}");
     }
-    let mut renderer = renderer::Renderer::new(&assets.root.join("font.ttf"), webos, stills)?;
+    let mut renderer = renderer::Renderer::new(
+        &assets.root.join("font.ttf"),
+        webos,
+        stills,
+        preferences_path.parent(),
+    )?;
     renderer.set_fonts(
         state.preferences.heading_font,
         state.preferences.text_font,
         state.preferences.heading_size_pct,
         state.preferences.text_size_pct,
     );
-    startup_stage("renderer");
+    startup_stage(&format!(
+        "renderer ({} of 3 shaders from the cache, {:.0} ms)",
+        renderer.info.programs_cached, renderer.info.programs_ms
+    ));
     // SDL window resizing preserves the context and focus. The logical canvas
     // stays fixed at 1920x1080, regardless of EGL surface resolution.
     let mut applied_surface = requested;
