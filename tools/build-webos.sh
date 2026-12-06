@@ -33,6 +33,15 @@ export PKG_CONFIG_PATH=
 # so pkg-config must not prepend the target sysroot to those build-host paths.
 export PKG_CONFIG_SYSROOT_DIR=/
 export PKG_CONFIG_LIBDIR="$ROOT/.build/sdl-webos/pkgconfig"
-cargo build --locked --manifest-path "$ROOT/Cargo.toml" --package splendid --target armv7-unknown-linux-gnueabi --features webos --release
-# The safety-net helper links no SDL/GL: only libc.
-exec cargo build --locked --manifest-path "$ROOT/Cargo.toml" --package splendid-helper --target armv7-unknown-linux-gnueabi --features webos --release
+# The launcher and the safety-net helper build side by side: the launcher's single-crate
+# optimisation leaves cores free. The helper has a target directory of its own because in one cargo
+# build with the launcher, cargo would unify the features of their shared dependencies, and the
+# helper would no longer be built exactly as it is on its own. The helper links no SDL/GL: only libc.
+cargo build --locked --manifest-path "$ROOT/Cargo.toml" --package splendid --target armv7-unknown-linux-gnueabi --features webos --release &
+launcher=$!
+cargo build --locked --manifest-path "$ROOT/Cargo.toml" --package splendid-helper --target armv7-unknown-linux-gnueabi --features webos --release --target-dir "$ROOT/target/helper" &
+helper=$!
+status=0
+wait "$launcher" || status=$?
+wait "$helper" || status=$?
+exit "$status"
