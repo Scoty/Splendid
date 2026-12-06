@@ -316,6 +316,7 @@ impl Service {
             let mut refresh_at = Instant::now();
             let mut refresh_retry = Duration::from_secs(2);
             let mut snapshot_count = 0u64;
+            let mut refused_told = false;
             let mut websocket = crate::smart_home_ws::LiveService::new();
             if let Some(secret) = &secrets
                 && !url.is_empty()
@@ -410,7 +411,8 @@ impl Service {
                                 url::form_urlencoded::byte_serialize(refresh.as_bytes())
                                     .collect::<String>()
                             );
-                            let _ = ureq::post(&format!("{url}/auth/revoke"))
+                            let _ = http()
+                                .post(&format!("{url}/auth/revoke"))
                                 .header("Content-Type", "application/x-www-form-urlencoded")
                                 .send(form.as_bytes());
                         }
@@ -440,7 +442,8 @@ impl Service {
                                 continue;
                             }
                             let endpoint = format!("{url}/api/services/{domain}/{service}");
-                            let result = ureq::post(&endpoint)
+                            let result = http()
+                                .post(&endpoint)
                                 .header("Authorization", &format!("Bearer {}", secret.access_token))
                                 .header("Content-Type", "application/json")
                                 .send(body.to_string().as_bytes());
@@ -499,6 +502,7 @@ impl Service {
                             if Instant::now() >= next {
                                 match fetch_states(&url, &secret.access_token) {
                                     Ok(entities) => {
+                                        refused_told = false;
                                         known_cameras = entities
                                             .iter()
                                             .filter(|e| e.domain == "camera")
@@ -519,7 +523,19 @@ impl Service {
                                         let _ = updates.send(Update::States(entities));
                                         next = Instant::now() + Duration::from_secs(7);
                                     }
-                                    Err(()) => {
+                                    Err(FetchError::Refused) => {
+                                        // Every refused call is a failed login on the server:
+                                        // ask again in minutes, and say so once.
+                                        let _ = updates.send(Update::Offline);
+                                        if !refused_told {
+                                            refused_told = true;
+                                            let _ = updates.send(Update::Error(
+                                                "Home Assistant refused the saved sign-in. Sign in again.".into(),
+                                            ));
+                                        }
+                                        next = Instant::now() + Duration::from_secs(300);
+                                    }
+                                    Err(FetchError::Unreachable) => {
                                         let _ = updates.send(Update::Offline);
                                         next = Instant::now() + retry;
                                         retry = (retry * 2).min(Duration::from_secs(10));
@@ -606,14 +622,35 @@ pub fn normalize_url(value: &str) -> Option<String> {
         None
     }
 }
-fn fetch_states(server: &str, token: &str) -> Result<Vec<Entity>, ()> {
-    let response = ureq::get(&format!("{server}/api/states"))
+/// Every call to Home Assistant has a time limit: one request stalled by standby or a lost
+/// network must not hold the one smart-home worker (service calls, cameras, token refresh).
+pub(crate) fn http() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .into()
+}
+
+#[derive(Debug, PartialEq)]
+enum FetchError {
+    /// No answer, or one that could not be read.
+    Unreachable,
+    /// Home Assistant refused the token (401/403).
+    Refused,
+}
+
+fn fetch_states(server: &str, token: &str) -> Result<Vec<Entity>, FetchError> {
+    let response = http()
+        .get(&format!("{server}/api/states"))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
-        .map_err(|_| ())?;
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(401 | 403) => FetchError::Refused,
+            _ => FetchError::Unreachable,
+        })?;
     let mut body = response.into_body();
-    let source = body.read_to_string().map_err(|_| ())?;
-    parse_states(&source).map_err(|_| ())
+    let source = body.read_to_string().map_err(|_| FetchError::Unreachable)?;
+    parse_states(&source).map_err(|_| FetchError::Unreachable)
 }
 pub fn parse_states(source: &str) -> Result<Vec<Entity>, serde_json::Error> {
     let items: Vec<Value> = serde_json::from_str(source)?;
@@ -698,7 +735,8 @@ fn fetch_snapshot(
     {
         return None;
     }
-    let data = ureq::get(&format!("{server}/api/camera_proxy/{id}"))
+    let data = http()
+        .get(&format!("{server}/api/camera_proxy/{id}"))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
         .ok()?
@@ -715,6 +753,11 @@ fn fetch_snapshot(
         (data, "")
     };
     let folder = auth_path.parent()?.join("ha-camera-cache");
+    // Pictures are numbered from 0 in each run: the last run's would otherwise stay for good.
+    static FRESH: std::sync::Once = std::sync::Once::new();
+    FRESH.call_once(|| {
+        let _ = std::fs::remove_dir_all(&folder);
+    });
     std::fs::create_dir_all(&folder).ok()?;
     let file = folder.join(format!("{id}-{kind}{n}.jpg"));
     std::fs::write(&file, data).ok()?;
@@ -728,7 +771,10 @@ fn fetch_snapshot(
 /// Shrinks and blurs a snapshot until nothing in it can be made out.
 pub(crate) fn blur_snapshot(data: &[u8]) -> Option<Vec<u8>> {
     use image::imageops::FilterType;
-    let picture = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?;
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Jpeg);
+    reader.limits(crate::renderer::image_limits());
+    let picture = reader.decode().ok()?;
     let small = picture.resize_exact(48, 27, FilterType::Triangle).blur(1.5);
     let soft = small.resize_exact(480, 270, FilterType::Triangle).blur(8.);
     let mut out = Vec::new();
@@ -770,15 +816,22 @@ pub(crate) fn save_auth(path: &std::path::Path, secrets: &Secrets) -> Result<(),
                 .map_err(|e| e.to_string())?;
         }
         let tmp = path.with_extension("json.tmp");
+        // One left by a save that was cut short (a power cut) would make every later save fail:
+        // remove it (a link is removed, not followed), then create it afresh.
+        let _ = std::fs::remove_file(&tmp);
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&tmp)
             .map_err(|e| e.to_string())?;
-        f.write_all(&serde_json::to_vec(secrets).map_err(|e| e.to_string())?)
+        if let Err(e) = f
+            .write_all(&serde_json::to_vec(secrets).map_err(|e| e.to_string())?)
             .and_then(|_| f.sync_all())
-            .map_err(|e| e.to_string())?;
+        {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
             .map_err(|e| e.to_string())?;
@@ -813,7 +866,8 @@ fn refresh_auth(server: &str, old: &Secrets) -> Result<Secrets, RefreshError> {
         .append_pair("refresh_token", refresh)
         .append_pair("client_id", client_id)
         .finish();
-    let response = match ureq::post(&format!("{server}/auth/token"))
+    let response = match http()
+        .post(&format!("{server}/auth/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_bytes())
     {
@@ -899,9 +953,14 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(read_auth(&path).is_some());
+        let secrets = read_auth(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        // A temporary file left by a save that was cut short doesn't block the next save.
+        std::fs::write(dir.join("ha-auth.json.tmp"), "half").unwrap();
+        save_auth(&path, &secrets).unwrap();
+        assert!(read_auth(&path).is_some());
+        assert!(!dir.join("ha-auth.json.tmp").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

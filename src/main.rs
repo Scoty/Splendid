@@ -350,7 +350,9 @@ fn effects(
                 // The root helper links the TV's YouTube app with it the next time it runs.
                 let inbox = safety_link::run_dir(platform.webos).map(|d| d.join("inbox"));
                 match inbox.filter(|d| d.is_dir()) {
-                    Some(inbox) if std::fs::write(inbox.join("youtube-code"), &code).is_ok() => {
+                    Some(inbox)
+                        if storage::write_file(&inbox.join("youtube-code"), &code).is_ok() =>
+                    {
                         state.notify("Code saved. Open YouTube on the TV to link it".to_owned());
                     }
                     _ => state.notify("Linking the TV's YouTube app needs root".to_owned()),
@@ -1133,11 +1135,13 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
                     state.jellyfin_status = Some("Waiting for approval…".into());
                 }
             }
+            jellyfin::Response::PlayFailed(message) => {
+                state.launching = false;
+                state.notify(message);
+            }
+            // Linking, title pages and albums; a Play waiting meanwhile is left alone.
             jellyfin::Response::Failed(message) => {
-                if state.launching {
-                    state.launching = false;
-                    state.notify(message.clone());
-                } else if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
+                if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
                     state.notify(message.clone());
                 }
                 if linking {
@@ -1158,7 +1162,7 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
                     };
                     stack.name = stacks::row_title(&stack);
                     state.preferences.stacks.push(stack);
-                    state.stack_items.push(vec![]);
+                    state.sync_stack_items();
                 }
                 let _ = storage::save(preferences_path, &state.preferences);
                 if linking {
@@ -1173,11 +1177,14 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
                 jellyfin_service()
                     .send(jellyfin::Command::Views(state.preferences.jellyfin.clone()));
             }
-            jellyfin::Response::Items(index, items) => {
-                if state.stack_items.len() <= index {
-                    state.stack_items.resize(index + 1, vec![]);
+            jellyfin::Response::Items(index, collection, items) => {
+                // A late reply for a row that has since moved, changed or signed out is dropped.
+                if state.preferences.jellyfin.linked()
+                    && stacks::row_is(state, index, "jellyfin", &collection)
+                {
+                    state.sync_stack_items();
+                    state.stack_items[index] = items;
                 }
-                state.stack_items[index] = items;
             }
             jellyfin::Response::Views(views) => state.jellyfin_views = views,
             jellyfin::Response::Details(detail) => state.media_detail(*detail),
@@ -1241,11 +1248,13 @@ fn plex_tick(state: &mut State, preferences_path: &std::path::Path, platform: &P
                 state.plex_error = false;
                 state.plex_status = Some("Waiting for sign-in…".into());
             }
+            plex::Response::PlayFailed(message) => {
+                state.launching = false;
+                state.notify(message);
+            }
+            // Linking, title pages and albums; a Play waiting meanwhile is left alone.
             plex::Response::Failed(message) => {
-                if state.launching {
-                    state.launching = false;
-                    state.notify(message.clone());
-                } else if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
+                if state.movie.as_ref().is_some_and(|m| m.detail.is_none()) {
                     state.notify(message.clone());
                 }
                 if linking {
@@ -1267,7 +1276,7 @@ fn plex_tick(state: &mut State, preferences_path: &std::path::Path, platform: &P
                     };
                     stack.name = stacks::row_title(&stack);
                     state.preferences.stacks.push(stack);
-                    state.stack_items.push(vec![]);
+                    state.sync_stack_items();
                 }
                 let _ = storage::save(preferences_path, &state.preferences);
                 if linking {
@@ -1281,11 +1290,14 @@ fn plex_tick(state: &mut State, preferences_path: &std::path::Path, platform: &P
                 stacks_refresh(state);
                 plex_service().send(plex::Command::Views(state.preferences.plex.clone()));
             }
-            plex::Response::Items(index, items) => {
-                if state.stack_items.len() <= index {
-                    state.stack_items.resize(index + 1, vec![]);
+            plex::Response::Items(index, collection, items) => {
+                // A late reply for a row that has since moved, changed or signed out is dropped.
+                if state.preferences.plex.linked()
+                    && stacks::row_is(state, index, "plex", &collection)
+                {
+                    state.sync_stack_items();
+                    state.stack_items[index] = items;
                 }
-                state.stack_items[index] = items;
             }
             plex::Response::Views(views) => state.plex_views = views,
             plex::Response::Details(detail) => state.media_detail(*detail),
@@ -1575,7 +1587,7 @@ fn continue_flag(state: &State) {
     if state.addon_on(addons::Addon::ContinueWatching) {
         let _ = std::fs::remove_file(flag);
     } else if inbox.is_dir() {
-        let _ = std::fs::write(flag, b"");
+        let _ = storage::write_file(&flag, b"");
     }
 }
 
@@ -1915,15 +1927,18 @@ fn run() -> Result<(), String> {
     };
     // Start the preview with the user's current choices, but keep test favorites
     // and hidden placeholders out of their normal preferences file.
-    let initial_preferences = if options.test_extra_apps > 0
+    let (initial_preferences, preferences_note) = if options.test_extra_apps > 0
         && options.preferences.is_none()
         && !preferences_path.exists()
     {
-        storage::load(&default_preferences)?
+        storage::load_or_recover(&default_preferences)
     } else {
-        storage::load(&preferences_path)?
+        storage::load_or_recover(&preferences_path)
     };
     let mut state = State::new(initial_preferences);
+    if let Some(note) = preferences_note {
+        state.notify(note);
+    }
     // The safety net: run directory, log capture and safe start after repeated crashes.
     let run_dir = safety_link::run_dir(webos);
     if webos {
@@ -1939,6 +1954,9 @@ fn run() -> Result<(), String> {
         );
     }
     let mut heartbeat = safety_link::Heartbeat::new(run_dir.clone());
+    // A first beat before the window and GL context: a launcher that dies while they start is
+    // still named, though it may come and go between two of the supervisor's process scans.
+    heartbeat.tick(0);
     let mut telemetry_reader = safety_link::TelemetryReader::default();
     let mut telemetry_at: Option<Instant> = None;
     let mut safety_at: Option<Instant> = None;
@@ -2410,8 +2428,8 @@ fn run() -> Result<(), String> {
     }
     eprintln!("Splendid GL: {samples} samples, {alpha_bits} alpha bits");
     if webos {
-        let _ = std::fs::write(
-            "/media/developer/uk.scoty.splendid/splendid-egl.txt",
+        let _ = storage::write_file(
+            std::path::Path::new("/media/developer/uk.scoty.splendid/splendid-egl.txt"),
             format!(
                 "window={}x{} samples={} alpha_bits={}\n",
                 requested.width, requested.height, samples, alpha_bits
@@ -2520,11 +2538,27 @@ fn run() -> Result<(), String> {
         pill_width,
         options.time.unwrap_or_else(OffsetDateTime::now_utc),
     );
+    // The monotonic clock stops while the TV sleeps (Quick Start+); the wall clock does not.
+    let mut clocks = (Instant::now(), std::time::SystemTime::now());
     while running {
+        // Waking the TV counts as use: the idle power-off starts counting again, rather than
+        // going on from before standby.
+        let now = (Instant::now(), std::time::SystemTime::now());
+        let slept = now
+            .1
+            .duration_since(clocks.1)
+            .unwrap_or_default()
+            .saturating_sub(now.0.duration_since(clocks.0));
+        if slept > Duration::from_secs(10) {
+            state.input_seen();
+        }
+        clocks = now;
         while let Some(event) = lifecycle.poll() {
             match event {
+                // Home pressed while Splendid is in front: that is use too.
                 lifecycle::Event::Relaunch => {
                     window.raise();
+                    state.input_seen();
                     state.dirty = true;
                 }
                 lifecycle::Event::Close => running = false,
@@ -2567,9 +2601,12 @@ fn run() -> Result<(), String> {
                 let _ = storage::save(&preferences_path, &state.preferences);
             }
         }
-        let now = options
-            .time
-            .unwrap_or_else(|| OffsetDateTime::now_utc().to_offset(local_offset));
+        // The offset is looked up for this moment, not once at start: as Home the launcher runs
+        // for weeks, across summer-time changes.
+        let now = options.time.unwrap_or_else(|| {
+            let utc = OffsetDateTime::now_utc();
+            utc.to_offset(time::UtcOffset::local_offset_at(utc).unwrap_or(local_offset))
+        });
         // Redraw once per minute, or once per second while seconds are shown.
         let clock_slot = if state.preferences.show_seconds {
             now.unix_timestamp()
@@ -3892,10 +3929,7 @@ fn run() -> Result<(), String> {
         }
         // NOPE sky animates at up to 30fps, only on a visible Home.
         // Prefer video decoding and remote navigation over decorative weather.
-        let sky_running = visible
-            && state.page == state::Page::Home
-            && state.preferences.show_weather
-            && !state.preferences.reduced_motion;
+        let sky_running = visible && state.page == state::Page::Home && state.weather_sky_shown();
         // Settings illustrations redraw at display rate (VSync paces them).
         // They never count as transient animation, so they cannot trigger
         // the Auto resolution downgrade.

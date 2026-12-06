@@ -272,3 +272,12 @@ pub struct StackItem {
     /// Media item id (0 for placeholders).
     pub id: i64,
 }
+
+/// Whether Home row `index` still shows this source and collection (fetch replies come late).
+pub fn row_is(state: &crate::state::State, index: usize, source: &str, collection: &str) -> bool {
+    state
+        .preferences
+        .stacks
+        .get(index)
+        .is_some_and(|s| s.source == source && s.collection == collection)
+}

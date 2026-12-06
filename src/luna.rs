@@ -116,6 +116,9 @@ struct Connection {
     handle: *mut c_void,
     context: *mut c_void,
     reply: Option<Box<Reply>>,
+    /// Reply slots of timed-out calls that LS2 refused to cancel: their callback may still
+    /// run, so they stay allocated until the handle is unregistered.
+    abandoned: Vec<Box<Reply>>,
 }
 
 impl Connection {
@@ -126,6 +129,7 @@ impl Connection {
             // SAFETY: GLib returns a new context owned by this connection.
             context: unsafe { g_main_context_new() },
             reply: None,
+            abandoned: Vec::new(),
         };
         if connection.context.is_null() {
             return Err("Could not allocate a Luna event context".into());
@@ -147,6 +151,10 @@ impl Connection {
         let uri = CString::new(uri).map_err(|_| "Invalid Luna URI")?;
         let payload = CString::new(payload.to_string()).map_err(|_| "Invalid Luna payload")?;
         let mut error = Error::new();
+        // A late reply to an abandoned call is never read: drop its payload.
+        for slot in &mut self.abandoned {
+            slot.result = None;
+        }
         let mut reply = Box::<Reply>::default();
         let userdata = ptr::from_mut(reply.as_mut()).cast();
         self.reply = Some(reply);
@@ -176,10 +184,18 @@ impl Connection {
             thread::sleep(Duration::from_millis(2));
         }
         let mut cancel_error = Error::new();
-        // SAFETY: handle/token belong to this live request. Even a refused cancel
-        // leaves its callback allocation alive until unregistering on drop.
-        if !unsafe { LSCallCancel(self.handle, token, &mut cancel_error) } {
+        // SAFETY: handle/token belong to this live request. A cancelled call never
+        // calls back, so its slot can go; a refused cancel keeps the slot alive
+        // until unregistering on drop, because a long-lived Bus makes more
+        // requests on this connection and each replaces `reply`.
+        if unsafe { LSCallCancel(self.handle, token, &mut cancel_error) } {
+            self.reply = None;
+        } else {
             eprintln!("{}", cancel_error.describe("timeout cancellation"));
+            if let Some(mut reply) = self.reply.take() {
+                reply.result = None;
+                self.abandoned.push(reply);
+            }
         }
         Err("The TV service timed out".into())
     }
@@ -192,9 +208,10 @@ impl Drop for Connection {
             // SAFETY: unregister before freeing the context or callback storage.
             if !unsafe { LSUnregister(self.handle, &mut error) } {
                 eprintln!("{}", error.describe("unregistration"));
-                // A refused unregister can retain the callback. Preserve its
-                // context and heap slot rather than leave dangling pointers.
+                // A refused unregister can retain the callbacks. Preserve the
+                // context and heap slots rather than leave dangling pointers.
                 std::mem::forget(self.reply.take());
+                std::mem::forget(std::mem::take(&mut self.abandoned));
                 return;
             }
         }

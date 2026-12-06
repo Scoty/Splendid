@@ -6,7 +6,11 @@
 # Installed and switched by Splendid Settings › System › Root features.
 # Disable: touch /var/lib/webosbrew/splendid-autostart-disabled
 if [ -z "$SPLENDID_WAKE_CHILD" ]; then
-  SPLENDID_WAKE_CHILD=1 nohup "$0" > /var/run/splendid-wake.log 2>&1 < /dev/null &
+  # In a scope of its own: started from a hook or the Homebrew Channel, it would otherwise sit in
+  # an LG service's cgroup and be stopped with it.
+  run=nohup
+  command -v systemd-run >/dev/null 2>&1 && run="systemd-run --scope --quiet --"
+  SPLENDID_WAKE_CHILD=1 $run "$0" > /var/run/splendid-wake.log 2>&1 < /dev/null &
   exit 0
 fi
 pidfile=/var/run/splendid-wake.pid

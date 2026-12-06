@@ -261,6 +261,24 @@ fn preferences_round_trip_and_corrupt_data_is_not_silently_overwritten() {
     assert_eq!(loaded.input_modes["com.webos.app.hdmi1"], InputMode::Off);
     std::fs::write(&path, "broken").unwrap();
     assert!(storage::load(&path).is_err());
+    // Starting never fails over it: defaults, a note, and the old file kept aside.
+    let (recovered, note) = storage::load_or_recover(&path);
+    assert!(note.is_some());
+    assert_eq!(recovered.background, Preferences::default().background);
+    assert_eq!(
+        std::fs::read(path.with_extension("json.broken")).unwrap(),
+        b"broken"
+    );
+    // A setting this build doesn't know the value of is dropped; the rest is kept.
+    let mut saved = serde_json::to_value(&preferences).unwrap();
+    saved["heading_font"] = json!("a-font-from-a-newer-build");
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(storage::load(&path).is_err());
+    let (recovered, note) = storage::load_or_recover(&path);
+    assert!(note.is_some());
+    assert_eq!(recovered.background, "forest");
+    assert_eq!(recovered.input_modes["com.webos.app.hdmi1"], InputMode::Off);
+    assert_eq!(recovered.heading_font, Preferences::default().heading_font);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -3713,6 +3731,17 @@ fn heating_rooms_open_their_detail_and_set_the_target_in_steps() {
     room.attrs.target = Some(29.8);
     let top = ha_calls(&state.direction(Direction::Up, &controls(&state)));
     assert_eq!(top[0].2["temperature"], 30.0);
+    // Limits the wrong way round (min above max) are taken as a range, not a crash.
+    let room = state
+        .ha_entities
+        .iter_mut()
+        .find(|e| e.id == "climate.livingroom")
+        .unwrap();
+    room.attrs.min = Some(25.);
+    room.attrs.max = Some(18.);
+    room.attrs.target = Some(24.9);
+    let up = ha_calls(&state.direction(Direction::Up, &controls(&state)));
+    assert_eq!(up[0].2["temperature"], 25.0);
 }
 
 #[test]
@@ -3809,4 +3838,207 @@ fn lg_screen_saver_is_held_from_the_last_key_until_splendids_own_is_due() {
     // Splendid's screensaver off: LG's is the screensaver.
     state.preferences.screensaver_minutes = 0;
     assert!(!state.holds_tv_saver());
+}
+
+#[test]
+fn moving_a_server_row_before_its_cards_arrive_does_not_crash() {
+    use crate::stacks::StackConfig;
+    use crate::state::SettingsLevel;
+    let preferences = Preferences {
+        stacks: ["resume", "latest", "nextup"]
+            .map(|collection| StackConfig {
+                source: "jellyfin".into(),
+                collection: collection.into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Preferences::default()
+    };
+    let mut state = State::new(preferences);
+    state.set_inventory(demo_inventory(), None);
+    // One (empty) list of cards per row from the start, before any fetch has answered.
+    assert_eq!(state.stack_items.len(), 3);
+    // Even a list left short (a row added while replies were missing) moves without a panic.
+    state.stack_items.truncate(1);
+    state.settings_level = SettingsLevel::StackConfig(1);
+    state.focus = Target::StackOpt(3);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.stacks[0].collection, "latest");
+    assert_eq!(state.settings_level, SettingsLevel::StackConfig(0));
+    state.focus = Target::StackOpt(4);
+    state.activate();
+    state.focus = Target::StackOpt(4);
+    state.activate();
+    let order: Vec<&str> = state
+        .preferences
+        .stacks
+        .iter()
+        .map(|s| s.collection.as_str())
+        .collect();
+    assert_eq!(order, ["resume", "nextup", "latest"]);
+    assert_eq!(state.stack_items.len(), 3);
+    state.focus = Target::StackOpt(6);
+    state.activate();
+    assert_eq!(state.preferences.stacks.len(), 2);
+    assert_eq!(state.stack_items.len(), 2);
+}
+
+#[test]
+fn the_staged_home_marker_is_recognised() {
+    // What helper/src/home.rs writes into the staged Home.
+    assert!(crate::platform::is_home_marker("splendid\n"));
+    assert!(crate::platform::is_home_marker("uk.scoty.splendid"));
+    assert!(!crate::platform::is_home_marker(""));
+    assert!(!crate::platform::is_home_marker("com.webos.app.home"));
+}
+
+#[test]
+fn tv_keyboard_deletes_edit_the_home_assistant_address_and_the_youtube_code() {
+    use crate::state::TextField;
+    let mut state = ready();
+    state.query = "netflix".into();
+    for (field, typed, kept) in [
+        (
+            TextField::HomeAddress,
+            "http://ha.locall",
+            "http://ha.local",
+        ),
+        (TextField::YouTubeCode, "1234567890", "123456789"),
+    ] {
+        state.open_keyboard(field);
+        state.overlay = Some(Overlay::SystemKeyboard);
+        state.text(typed);
+        state.delete_surrounding_text(-1, 1);
+        assert_eq!(state.editing_text(), kept);
+    }
+    // The Apps search is untouched.
+    assert_eq!(state.query, "netflix");
+    // Closing the address keyboard without typing keeps the saved address and starts nothing.
+    state.preferences.smart_home.server_url = "http://192.0.2.5:8123".into();
+    state.open_keyboard(TextField::HomeAddress);
+    state.overlay = Some(Overlay::SystemKeyboard);
+    state.ha_address_draft.clear();
+    assert!(state.finish_text_input().is_empty());
+    assert_eq!(state.ha_address_draft, "http://192.0.2.5:8123");
+}
+
+#[test]
+fn home_redraws_for_the_weather_sky_only_while_one_is_shown() {
+    use crate::widgets::{Block, Kind, Size};
+    let mut state = ready();
+    let weather = crate::addons::Addon::Weather;
+    state.preferences.addons.insert(weather.id().into(), true);
+    state.preferences.show_weather = true;
+    state
+        .preferences
+        .widgets
+        .blocks
+        .retain(|b| b.kind != Kind::Weather);
+    assert!(
+        !state.weather_sky_shown(),
+        "no weather block: an idle Home sleeps"
+    );
+    state.preferences.widgets.blocks.push(Block {
+        kind: Kind::Weather,
+        size: Size::M,
+    });
+    assert!(state.weather_sky_shown());
+    // Splendid's own screen saver moves the blocks off screen.
+    state.ambient = Some((true, std::time::Instant::now()));
+    assert!(!state.weather_sky_shown());
+    state.ambient = None;
+    state.preferences.addons.insert(weather.id().into(), false);
+    assert!(!state.weather_sky_shown(), "Weather add-on off");
+}
+
+#[cfg(unix)]
+#[test]
+fn files_root_writes_in_shared_folders_are_never_reached_through_links() {
+    let dir = std::env::temp_dir().join(format!("splendid-open-for-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let precious = dir.join("precious");
+    std::fs::write(&precious, "keep me").unwrap();
+
+    // A hard link to another file is refused before anything is written.
+    let beat = dir.join("beat");
+    std::fs::hard_link(&precious, &beat).unwrap();
+    assert!(crate::storage::write_file(&beat, "1 2 3").is_err());
+    assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
+    std::fs::remove_file(&beat).unwrap();
+
+    // On the TV a planted link is not followed either.
+    #[cfg(feature = "webos")]
+    {
+        std::os::unix::fs::symlink(&precious, &beat).unwrap();
+        assert!(crate::storage::write_file(&beat, "1 2 3").is_err());
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
+        std::fs::remove_file(&beat).unwrap();
+    }
+
+    crate::storage::write_file(&beat, "a longer first line").unwrap();
+    crate::storage::write_file(&beat, "short").unwrap();
+    assert_eq!(std::fs::read_to_string(&beat).unwrap(), "short");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn still_timers_do_not_spin_the_loop_and_moving_ones_are_drawn() {
+    let mut state = ready();
+    let earlier = std::time::Instant::now() - std::time::Duration::from_secs(10);
+    (state.page_started, state.focus_started) = (earlier, earlier);
+    state.tick();
+    assert!(!state.animating(), "Home has settled");
+    // A scene's check mark stays for two seconds: a still picture, not an animation.
+    state.ha_scene_fired = Some(("scene.movie_night".into(), std::time::Instant::now()));
+    assert!(!state.animating());
+    // An edge bounce moves: every frame is drawn while it runs.
+    state.bounce(crate::state::BounceAxis::Page, 60.);
+    state.dirty = false;
+    state.tick();
+    assert!(state.animating());
+    assert!(state.dirty);
+}
+
+#[test]
+fn episode_stills_are_named_by_their_picture_not_their_place() {
+    let a = crate::media::still_name(7, "http://192.0.2.20:8096/Items/41/Images/Primary?tag=x");
+    let b = crate::media::still_name(7, "http://192.0.2.20:8096/Items/42/Images/Primary?tag=y");
+    assert_ne!(a, b);
+    assert_eq!(
+        a,
+        crate::media::still_name(7, "http://192.0.2.20:8096/Items/41/Images/Primary?tag=x")
+    );
+    assert!(a.starts_with("7-e"));
+}
+
+#[test]
+fn downloads_are_saved_whole_or_not_at_all() {
+    let dir = std::env::temp_dir().join(format!("splendid-download-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // A server that stops after half the picture.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n");
+        let _ = stream.write_all(&[0xff; 500]);
+    });
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(5)))
+        .build()
+        .into();
+    let got = crate::media::download_as(&agent, &dir, "poster", &format!("http://{address}/p"));
+    server.join().unwrap();
+    assert!(got.is_none());
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "nothing left behind"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

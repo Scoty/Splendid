@@ -170,7 +170,14 @@ impl Player {
             .ok_or("No application directory")?
             .join("lib/libsplendid_hwplayer.so");
         let c = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-        let lib = unsafe { libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        // NODELETE: NDL may hold the shim's callback after a session ends, so its code
+        // stays mapped even once this Player is dropped.
+        let lib = unsafe {
+            libc::dlopen(
+                c.as_ptr(),
+                libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_NODELETE,
+            )
+        };
         if lib.is_null() {
             return Err(format!("Cannot load hardware wallpaper: {}", dlerror()));
         }

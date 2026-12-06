@@ -12,7 +12,16 @@ const roots = [
 ];
 const directory = `${roots[0]}/sample`;
 
-function readIcon({ metadata = {}, installations = [], chunk = 16384 } = {}) {
+const O_NOFOLLOW = 0o400000;
+const O_NONBLOCK = 0o4000;
+
+function readIcon({
+  metadata = {},
+  installations = [],
+  chunk = 16384,
+  links = new Map(),
+  fifos = new Set(),
+} = {}) {
   const files = new Map();
   for (const install of installations) {
     const dir = install.directory ?? directory;
@@ -28,14 +37,24 @@ function readIcon({ metadata = {}, installations = [], chunk = 16384 } = {}) {
   const logs = [];
   const errors = [];
   const mockFs = {
-    openSync(file) {
+    constants: { O_RDONLY: 0, O_NOFOLLOW, O_NONBLOCK },
+    openSync(file, flags) {
       opened.push(file);
+      assert.equal(typeof flags, 'number');
+      assert.ok(flags & O_NOFOLLOW && flags & O_NONBLOCK, 'no link followed, no FIFO waited on');
+      if (links.has(file)) throw Object.assign(new Error('Link'), { code: 'ELOOP' });
       if (!files.has(file)) throw Object.assign(new Error('Missing'), { code: 'ENOENT' });
       descriptors.add(file);
       return file;
     },
     fstatSync(file) {
-      return { size: files.get(file).length, isFile: () => true };
+      return { size: files.get(file).length, isFile: () => !fifos.has(file) };
+    },
+    realpathSync(folder) {
+      for (const [from, to] of links) {
+        if (folder === from || folder.startsWith(from + '/')) return to + folder.slice(from.length);
+      }
+      return folder;
     },
     readSync(file, buffer, offset, length, position) {
       return files.get(file).copy(buffer, offset, position, position + Math.min(length, chunk));
@@ -170,4 +189,23 @@ test('file names containing shell punctuation are treated as literal local paths
     installations: [{ icons: { [name]: 'literal file' } }],
   });
   assert.equal(icons[0].toString(), 'literal file');
+});
+
+test('links and FIFOs that other apps plant are never read through', () => {
+  const { icons, errors } = readIcon({
+    installations: [
+      {
+        manifest: { id: 'sample', largeIcon: 'large.png', icon: 'art/regular.png' },
+        icons: { 'large.png': 'secret', 'art/regular.png': 'secret too', 'icon.png': 'fifo' },
+      },
+    ],
+    // large.png is a link; the art folder is a link to a folder outside the app folders.
+    links: new Map([
+      [`${directory}/large.png`, '/var/lib/secret.png'],
+      [`${directory}/art`, '/var/lib'],
+    ]),
+    fifos: new Set([`${directory}/icon.png`]),
+  });
+  assert.deepEqual(icons, []);
+  assert.deepEqual(errors, []);
 });

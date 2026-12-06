@@ -53,10 +53,16 @@ pub enum Command {
 }
 
 pub enum Response {
-    Code { code: String, qr: String },
+    Code {
+        code: String,
+        qr: String,
+    },
     Linked(PlexLink),
     Failed(String),
-    Items(usize, Vec<StackItem>),
+    /// A Play (or album play) the launcher is waiting for could not start.
+    PlayFailed(String),
+    /// Cards for (stack index, collection id), as asked for.
+    Items(usize, String, Vec<StackItem>),
     Views(Vec<(String, String)>),
     Details(Box<Detail>),
     Play(Box<crate::player::OpenRequest>),
@@ -74,6 +80,25 @@ impl Service {
     pub fn new(cache: PathBuf) -> Self {
         let (sender, commands) = mpsc::channel::<Command>();
         let (reply, receiver) = mpsc::channel();
+        let (background, rows) = mpsc::channel::<Command>();
+        {
+            let reply = reply.clone();
+            let cache = cache.clone();
+            thread::spawn(move || {
+                let _ = std::fs::create_dir_all(&cache);
+                for command in rows {
+                    match command {
+                        Command::Fetch(link, stacks) => fetch(&reply, &cache, &link, stacks),
+                        Command::Continue(link) => {
+                            if let Some(items) = continue_items(&cache, &link) {
+                                let _ = reply.send(Response::Continue(items));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
         thread::spawn(move || {
             let _ = std::fs::create_dir_all(&cache);
             for command in commands {
@@ -86,9 +111,10 @@ impl Service {
                     Command::Cancel => {
                         ATTEMPT.fetch_add(1, Ordering::SeqCst);
                     }
-                    Command::Fetch(link, stacks) => fetch(&reply, &cache, &link, stacks),
-                    Command::Continue(link) => {
-                        let _ = reply.send(Response::Continue(continue_items(&cache, &link)));
+                    // Rows and Continue watching wait on a thread of their own (with their
+                    // poster downloads), so Play and title pages never queue behind them.
+                    Command::Fetch(..) | Command::Continue(_) => {
+                        let _ = background.send(command);
                     }
                     Command::Views(link) => {
                         let _ = reply.send(Response::Views(views(&agent(), &link)));
@@ -360,24 +386,25 @@ fn pick_server(agent: &ureq::Agent, client_id: &str, token: &str) -> Option<Plex
 }
 
 /// Up to `limit` items of one row.
+/// A row's items; `None` when the server did not answer (the row then keeps its cards).
 fn collection_items(
     agent: &ureq::Agent,
     link: &PlexLink,
     collection: &str,
     limit: usize,
-) -> Vec<Value> {
+) -> Option<Vec<Value>> {
     let size = format!("X-Plex-Container-Start=0&X-Plex-Container-Size={limit}");
     let path = match collection {
         "ondeck" => format!("/library/onDeck?{size}"),
         "recent" => format!("/library/recentlyAdded?{size}"),
         section => {
             let Some(key) = section.strip_prefix("section:") else {
-                return vec![];
+                return Some(vec![]);
             };
             format!("/library/sections/{key}/all?sort=addedAt:desc&{size}")
         }
     };
-    metadata(get(agent, link, &path))
+    get(agent, link, &path).map(|value| metadata(Some(value)))
 }
 
 /// (rating key, title, poster path) the card shows: episodes and seasons
@@ -423,7 +450,11 @@ fn fetch(
         let mut targets = vec![];
         // Episodes fold into their show: ask for more, keep 20 cards.
         let max = crate::stacks::HOME_ROW_MAX;
-        for item in collection_items(&agent, link, &collection, max * 2) {
+        let Some(items) = collection_items(&agent, link, &collection, max * 2) else {
+            // Unreachable (waking TV, sleeping server): keep what the row shows.
+            continue;
+        };
+        for item in items {
             let target = card_target(&item);
             if target.0.is_empty() || seen.contains(&target.0) || targets.len() >= max {
                 continue;
@@ -445,7 +476,7 @@ fn fetch(
                 }
             })
             .collect();
-        let _ = reply.send(Response::Items(index, cards.clone()));
+        let _ = reply.send(Response::Items(index, collection.clone(), cards.clone()));
         if cards.iter().all(|c| c.poster.is_some()) {
             continue;
         }
@@ -459,20 +490,21 @@ fn fetch(
                 );
             }
         }
-        let _ = reply.send(Response::Items(index, cards));
+        let _ = reply.send(Response::Items(index, collection, cards));
     }
 }
 
 /// Unfinished titles (On Deck), one per show: a wide picture (an episode's still, a film's
 /// backdrop), how far it got and when.
+/// `None` when the server did not answer: Continue watching keeps its cards.
 fn continue_items(
     cache: &Path,
     link: &PlexLink,
-) -> Vec<(StackItem, crate::continue_watching::Meta)> {
+) -> Option<Vec<(StackItem, crate::continue_watching::Meta)>> {
     let agent = agent();
     let mut out = vec![];
     let mut seen = vec![];
-    for item in collection_items(&agent, link, "ondeck", 12) {
+    for item in collection_items(&agent, link, "ondeck", 12)? {
         let (key, title, _) = card_target(&item);
         if key.is_empty() || seen.contains(&key) {
             continue;
@@ -520,7 +552,7 @@ fn continue_items(
             break;
         }
     }
-    out
+    Some(out)
 }
 
 /// Cards per Library page: eight rows of six.
@@ -801,11 +833,11 @@ fn hls_url(link: &PlexLink, key: &str, session: &str) -> String {
 
 fn play(reply: &mpsc::Sender<Response>, link: &PlexLink, request: PlayRequest) {
     let agent = agent();
-    let Some(key) = key_of(request.id) else {
-        return;
-    };
     let fail = |why: &str| {
-        let _ = reply.send(Response::Failed(why.to_owned()));
+        let _ = reply.send(Response::PlayFailed(why.to_owned()));
+    };
+    let Some(key) = key_of(request.id) else {
+        return fail("This title is not on the server any more");
     };
     let Some(item) = metadata(get(&agent, link, &format!("/library/metadata/{key}")))
         .into_iter()

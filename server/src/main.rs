@@ -110,6 +110,9 @@ async fn guard(
             }
         }
     }
+    if !token_allowed(&app, &request) {
+        return refused(&path).await;
+    }
     let mut response = next.run(request).await;
     let h = response.headers_mut();
     h.insert(
@@ -146,6 +149,55 @@ fn host_allowed(hosts: &[String], host: &str) -> bool {
         .trim_end_matches(']')
         .parse::<std::net::IpAddr>()
         .is_ok()
+}
+
+/// The token every API request needs, checked in the guard: outside the concurrency limit and
+/// before a handler reads a body, so a client without one can neither fill the request slots nor
+/// make the server read its JSON or upload.
+fn token_allowed(app: &App, request: &Request) -> bool {
+    let path = request.uri().path();
+    if !path.starts_with("/api/") {
+        return true;
+    }
+    let headers = request.headers();
+    let given = bearer(headers).unwrap_or("");
+    match path {
+        "/api/agent" => app.store.device_for_token(given).is_some(),
+        "/api/events" => store::same(subprotocol_token(headers), &app.admin),
+        _ if path.starts_with("/api/builds/") && *request.method() == Method::GET => {
+            app.store.device_for_token(given).is_some() || store::same(given, &app.admin)
+        }
+        _ => store::same(given, &app.admin),
+    }
+}
+
+/// A wrong token waits a second, but at most 32 wait at once; past that it is refused at once,
+/// so the waits cannot pile up.
+async fn refused(path: &str) -> Response {
+    static WAITING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+    if let Ok(_permit) = WAITING.try_acquire() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let message = match path {
+        "/api/agent" => "Unknown device token",
+        _ if path.starts_with("/api/builds/") => "Unknown device",
+        _ => "Pair this browser with the link from the server log",
+    };
+    error(StatusCode::UNAUTHORIZED, message)
+}
+
+/// The browser's token on its live connection: browsers cannot set headers on WebSockets, so it
+/// travels as a subprotocol (`splendid`, `token.<admin token>`), never in the URL.
+fn subprotocol_token(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.split(',')
+                .map(str::trim)
+                .find_map(|p| p.strip_prefix("token."))
+        })
+        .unwrap_or("")
 }
 
 /// Admin token check for the browser API; wrong tokens wait a second.
@@ -538,16 +590,7 @@ async fn serve_agent(app: Shared, device: String, socket: WebSocket) {
 /// Browser live updates. Browsers cannot set headers on WebSockets, so the token travels as a
 /// subprotocol (`splendid`, `token.<admin token>`), never in the URL; the guard checks Origin.
 async fn events(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    let given = headers
-        .get(header::SEC_WEBSOCKET_PROTOCOL)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            v.split(',')
-                .map(str::trim)
-                .find_map(|p| p.strip_prefix("token."))
-        })
-        .unwrap_or("")
-        .to_owned();
+    let given = subprotocol_token(&headers).to_owned();
     if let Err(r) = check_admin(&app, &given).await {
         return r;
     }

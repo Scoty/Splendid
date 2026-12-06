@@ -146,6 +146,48 @@ fn preferences_path(system: &impl System) -> Option<String> {
         .find(|p| system::exists(system, p))
 }
 
+/// Sign-in secrets in preferences.json, as (section, key). get-preferences sends them to the
+/// server's page as [`KEPT`]; set-preferences puts the TV's own value back wherever it gets
+/// [`KEPT`], so a round trip through the page keeps the sign-ins without ever showing them.
+const SECRETS: [(&str, &str); 5] = [
+    ("jellyfin", "token"),
+    ("plex", "account_token"),
+    ("plex", "server_token"),
+    ("youtube", "client_secret"),
+    ("youtube", "refresh_token"),
+];
+pub const KEPT: &str = "(kept on the TV)";
+
+/// The preferences with every sign-in secret replaced by [`KEPT`].
+pub fn redact_secrets(mut preferences: Value) -> Value {
+    for (section, key) in SECRETS {
+        if let Some(value) = preferences.get_mut(section).and_then(|s| s.get_mut(key))
+            && value.as_str().is_some_and(|v| !v.is_empty())
+        {
+            *value = Value::from(KEPT);
+        }
+    }
+    preferences
+}
+
+/// Puts the secrets from `current` back wherever `incoming` says [`KEPT`] (or clears them when
+/// the TV has none). Any other value, an empty one included, is taken as given.
+pub fn restore_secrets(incoming: &mut Value, current: Option<&Value>) {
+    for (section, key) in SECRETS {
+        let Some(value) = incoming.get_mut(section).and_then(|s| s.get_mut(key)) else {
+            continue;
+        };
+        if value.as_str() == Some(KEPT) {
+            *value = current
+                .and_then(|c| c.get(section))
+                .and_then(|s| s.get(key))
+                .filter(|v| v.is_string())
+                .cloned()
+                .unwrap_or_else(|| Value::from(""));
+        }
+    }
+}
+
 fn request_supervisor(system: &impl System, word: &str) -> Result<Value> {
     if safety::supervisor_pid(system).is_none() {
         return Err("The safety-net supervisor is not running".into());
@@ -242,13 +284,56 @@ fn install(
             "Checksum mismatch: expected {sha256}, got {actual}"
         ));
     }
-    let dir = "/media/developer/temp";
-    system::mkdir(system, dir)?;
-    let file = format!("{dir}/splendid-install-{}.ipk", std::process::id());
-    system::write(system, &file, &bytes, 0o644)?;
-    let result = install_ipk(system, &file);
-    let _ = system::remove(system, &file);
-    result
+    install_verified(system, &bytes, "splendid")
+}
+
+/// Hands checked package bytes to appinstalld, which reads the package by its path. The usual
+/// place, /media/developer/temp, may be writable by other users, who could then swap the file
+/// between the check and the install. So the package goes in a new folder with a random name that
+/// only root can write, and the result is refused if that folder or the file was replaced while
+/// the installer ran.
+pub(crate) fn install_verified(system: &impl System, bytes: &[u8], name: &str) -> Result<Value> {
+    const TEMP: &str = "/media/developer/temp";
+    system::mkdir(system, TEMP)?;
+    let dir = format!("{TEMP}/splendid-{}", random_hex(8));
+    let real = system.path(Path::new(&dir));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o755);
+    builder
+        .create(&real)
+        .map_err(|e| format!("{}: {e}", real.display()))?;
+    let identity = |path: &Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::symlink_metadata(path)
+                .ok()
+                .map(|m| (m.is_dir(), m.dev(), m.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::symlink_metadata(path)
+                .ok()
+                .map(|m| (m.is_dir(), 0, 0))
+        }
+    };
+    let created = identity(&real);
+    let file = format!("{dir}/{name}.ipk");
+    let result =
+        system::write(system, &file, bytes, 0o644).and_then(|()| install_ipk(system, &file));
+    let ours = identity(&real) == created;
+    let unchanged =
+        ours && system::read(system, &file, bytes.len() + 1).is_ok_and(|now| now == bytes);
+    if ours {
+        let _ = system::remove_tree(system, &dir);
+    }
+    match result {
+        Ok(_) if !unchanged => {
+            Err("The package was replaced while it installed: install it again".into())
+        }
+        other => other,
+    }
 }
 
 pub(crate) fn install_ipk(system: &impl System, file: &str) -> Result<Value> {
@@ -325,13 +410,17 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
         Command::Install { path, sha256 } => install(system, base, token, path, sha256),
         Command::GetPreferences => {
             let path = preferences_path(system).ok_or("No preferences saved yet")?;
-            Ok(json!({"path": path, "preferences": system::json(system, &path)?}))
+            let preferences = redact_secrets(system::json(system, &path)?);
+            Ok(json!({"path": path, "preferences": preferences}))
         }
         Command::SetPreferences { preferences } => {
             if !preferences.is_object() {
                 return Err("Preferences must be a JSON object".into());
             }
-            let bytes = serde_json::to_vec_pretty(preferences).map_err(|e| e.to_string())?;
+            let current = preferences_path(system).and_then(|p| system::json(system, &p).ok());
+            let mut preferences = preferences.clone();
+            restore_secrets(&mut preferences, current.as_ref());
+            let bytes = serde_json::to_vec_pretty(&preferences).map_err(|e| e.to_string())?;
             if bytes.len() > 1024 * 1024 {
                 return Err("Preferences are larger than 1 MiB".into());
             }
@@ -446,6 +535,44 @@ fn set_timeout(socket: &mut Socket) {
     }
 }
 
+/// Connects with a time limit on every step: a server that takes the connection and then says
+/// nothing would otherwise hold the agent forever (tungstenite's `connect` sets none). Writes keep
+/// the limit afterwards; reads get the short poll of [`set_timeout`].
+pub(crate) fn connect_bounded(
+    request: tungstenite::handshake::client::Request,
+    limit: Duration,
+) -> Result<Socket> {
+    use std::net::ToSocketAddrs;
+    let uri = request.uri();
+    let host = uri
+        .host()
+        .ok_or("No server address")?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("wss") {
+            443
+        } else {
+            80
+        });
+    let stream = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .find_map(|address| TcpStream::connect_timeout(&address, limit).ok())
+        .ok_or("Server did not answer")?;
+    stream
+        .set_read_timeout(Some(limit))
+        .and_then(|()| stream.set_write_timeout(Some(limit)))
+        .map_err(|e| e.to_string())?;
+    match tungstenite::client_tls_with_config(request, stream, None, None) {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::HandshakeError::Failure(e)) => Err(e.to_string()),
+        Err(tungstenite::HandshakeError::Interrupted(_)) => Err("Server did not answer".into()),
+    }
+}
+
 fn send(socket: &mut Socket, message: &AgentMessage) -> bool {
     serde_json::to_string(message).is_ok_and(|text| socket.send(Message::Text(text.into())).is_ok())
 }
@@ -503,7 +630,8 @@ fn session(
             .parse()
             .map_err(|_| "Invalid device token")?,
     );
-    let (mut socket, _) = tungstenite::connect(request).map_err(|e| format!("connect: {e}"))?;
+    let mut socket =
+        connect_bounded(request, Duration::from_secs(15)).map_err(|e| format!("connect: {e}"))?;
     set_timeout(&mut socket);
     let nonce = random_hex(16);
     if !send(

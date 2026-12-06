@@ -16,7 +16,7 @@ use crate::{
     APP, EXE, HELPER, Result,
     home::{self, HOME, Home},
     keys::Gesture,
-    safety::{self, Beat, Escalation},
+    safety::{self, Escalation},
     system::{self, System},
     telemetry::Sampler,
     webos::{self, Preload},
@@ -46,8 +46,25 @@ pub struct Supervisor<'a, S: System> {
     last_tick: Option<u64>,
     boot_reset: bool,
     known: Vec<u32>,
+    /// The user each known launcher runs as, kept until it is gone: its `bye` counts only when
+    /// root or that user wrote it.
+    users: Vec<(u32, u32)>,
+    /// Taking Home back failed this many times in a row; the next try waits until
+    /// `retake_next` (uptime ms). Each failure restores LG's Home, which stops it.
+    retake_failures: u32,
+    retake_next: u64,
+    /// Launchers whose end has been accounted for (seen and gone, or missed by the scans and
+    /// counted from their beat), newest last, so an old beat is never counted again.
+    ended: Vec<u32>,
     /// The last launcher that went away ended normally (it left its pid in `inbox/bye`).
     clean_exit: bool,
+    /// Launchers the supervisor itself stopped (giving Home to LG, a requested rollback): their
+    /// end is not a crash, though SIGKILL leaves no `bye`.
+    dismissed: Vec<u32>,
+    /// A snapshot that failed (a full disk) is tried again only after this (uptime ms), with a
+    /// back-off: each try copies and hashes the whole app.
+    confirm_retry_at: u64,
+    confirm_failures: u32,
     starts: Vec<u64>,
     healthy_since: Option<u64>,
     healthy_beat: Option<(u32, String)>,
@@ -99,7 +116,14 @@ impl<'a, S: System> Supervisor<'a, S> {
             last_tick: None,
             boot_reset: false,
             known: vec![],
+            users: vec![],
+            ended: vec![],
+            retake_failures: 0,
+            retake_next: 0,
             clean_exit: false,
+            dismissed: vec![],
+            confirm_retry_at: 0,
+            confirm_failures: 0,
             starts: vec![],
             healthy_since: None,
             healthy_beat: None,
@@ -195,7 +219,16 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         self.last_tick = Some(now);
 
-        if !self.boot_reset && now.saturating_sub(self.started_at) >= 120_000 {
+        // The boot hook counts boots without a confirmed healthy start: the count is cleared
+        // once the TV has been up two minutes and Splendid, if it is Home, has beaten healthily
+        // for half a minute (or LG Home is in use, so nothing of ours runs at boot).
+        if !self.boot_reset
+            && now.saturating_sub(self.started_at) >= 120_000
+            && (self
+                .healthy_since
+                .is_some_and(|since| now.saturating_sub(since) >= 30_000)
+                || !self.home().mounted())
+        {
             self.boot_reset = true;
             let _ = safety::write_u32(system, safety::BOOT_ATTEMPTS, 0);
         }
@@ -213,9 +246,13 @@ impl<'a, S: System> Supervisor<'a, S> {
                 }
             }
         }
-        if let Some(request) = system::text(system, safety::REQUEST) {
+        if system::exists(system, safety::REQUEST) {
+            let request = safety::inbox_text(system, safety::REQUEST, &self.launcher_users());
             let _ = system::remove(system, safety::REQUEST);
-            self.handle_request(&request);
+            match request {
+                Some(request) => self.handle_request(&request),
+                None => safety::log(system, "request from another user ignored"),
+            }
         }
 
         self.track_starts(now);
@@ -224,7 +261,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         self.keep_registration(now);
         self.watch_beat(now);
-        self.retake();
+        self.retake(now);
         self.keep_preload(now);
         self.hold_saver(now);
 
@@ -251,22 +288,38 @@ impl<'a, S: System> Supervisor<'a, S> {
             .collect()
     }
 
+    /// The users the running launchers run as: besides root, only they may ask in the inbox.
+    fn launcher_users(&self) -> Vec<u32> {
+        self.launcher_pids()
+            .into_iter()
+            .filter_map(|pid| system::owner(self.system, format!("/proc/{pid}")))
+            .collect()
+    }
+
     /// Counts the starts that follow a bad end. A launcher that SAM, a signal or the user closed
     /// says goodbye on its way out; one that crashed, was killed or stalled does not.
     fn track_starts(&mut self, now: u64) {
         let pids = self.launcher_pids();
         if self.known.iter().any(|pid| !pids.contains(pid)) {
-            let bye =
-                system::text(self.system, safety::BYE).and_then(|t| t.trim().parse::<u32>().ok());
+            let root = system::owner(self.system, crate::RUN);
+            let bye = system::text_and_owner(self.system, safety::BYE).and_then(|(text, owner)| {
+                let pid = text.parse::<u32>().ok()?;
+                (Some(owner) == root || self.users.contains(&(pid, owner))).then_some(pid)
+            });
             self.clean_exit = self
                 .known
                 .iter()
                 .filter(|pid| !pids.contains(pid))
-                .all(|pid| bye == Some(*pid));
+                .all(|pid| bye == Some(*pid) || self.dismissed.contains(pid));
             let _ = system::remove(self.system, safety::BYE);
         }
+        self.dismissed.retain(|pid| pids.contains(pid));
+        self.users.retain(|(pid, _)| pids.contains(pid));
         for pid in &pids {
             if !self.known.contains(pid) {
+                if let Some(uid) = system::owner(self.system, format!("/proc/{pid}")) {
+                    self.users.push((*pid, uid));
+                }
                 self.raise_priority(*pid);
                 if std::mem::take(&mut self.clean_exit) {
                     continue;
@@ -275,13 +328,39 @@ impl<'a, S: System> Supervisor<'a, S> {
                 let _ = system::append(self.system, safety::STARTS, &now.to_string());
             }
         }
+        // A launcher that dies within a second can come and go between two scans. Its first
+        // beat (written before the window opens) still names it: gone, never seen and without
+        // a bye, it was a start that failed.
+        self.ended
+            .extend(self.known.iter().filter(|pid| !pids.contains(pid)));
+        if let Some(beat) = safety::read_beat(self.system)
+            && !pids.contains(&beat.pid)
+            && !self.known.contains(&beat.pid)
+            && !self.ended.contains(&beat.pid)
+            && now.saturating_sub(beat.at) <= 5_000
+        {
+            self.ended.push(beat.pid);
+            let root = system::owner(self.system, crate::RUN);
+            let said_bye = system::text_and_owner(self.system, safety::BYE)
+                .is_some_and(|(text, owner)| Some(owner) == root && text == beat.pid.to_string());
+            if !said_bye {
+                self.starts.push(now);
+                let _ = system::append(self.system, safety::STARTS, &now.to_string());
+            }
+        }
+        let excess = self.ended.len().saturating_sub(32);
+        self.ended.drain(..excess);
         self.known = pids;
         self.starts.retain(|t| now.saturating_sub(*t) <= 600_000);
     }
 
+    /// The build that is crash-looping: the one a live launcher reports, else the installed one.
+    /// The beat file outlives its launcher, so a beat from a process that is gone may name the
+    /// build before an update (or the bad build before a rollback): it is never trusted then.
     fn running_version(&self) -> Option<String> {
-        system::text(self.system, safety::BEAT)
-            .and_then(|t| Beat::parse(&t))
+        let live = self.launcher_pids();
+        safety::read_beat(self.system)
+            .filter(|b| live.contains(&b.pid))
             .map(|b| b.version)
             .or_else(|| safety::installed_version(self.system, &self.app_dir))
     }
@@ -361,7 +440,7 @@ impl<'a, S: System> Supervisor<'a, S> {
 
     fn watch_beat(&mut self, now: u64) {
         let system = self.system;
-        let Some(beat) = system::text(system, safety::BEAT).and_then(|t| Beat::parse(&t)) else {
+        let Some(beat) = safety::read_beat(system) else {
             self.healthy_since = None;
             return;
         };
@@ -399,9 +478,20 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         let since = *self.healthy_since.get_or_insert(now);
         if now.saturating_sub(since) >= safety::HEALTHY_MS
+            && now >= self.confirm_retry_at
             && safety::confirmed_version(system).as_deref() != Some(beat.version.as_str())
+            // A build that crash-looped or was rolled back is never trusted again.
+            && !safety::bad_versions(system).contains(&beat.version)
         {
-            self.confirm(&beat.version);
+            if self.confirm(&beat.version) {
+                self.confirm_failures = 0;
+                self.confirm_retry_at = 0;
+            } else {
+                // 1, 2, 4 … minutes, at most an hour.
+                self.confirm_failures += 1;
+                let wait = (60_000u64 << (self.confirm_failures - 1).min(6)).min(3_600_000);
+                self.confirm_retry_at = now + wait;
+            }
         }
         if now.saturating_sub(since) >= 600_000 && safety::read_u32(system, safety::TRIPS) > 0 {
             let _ = safety::write_u32(system, safety::TRIPS, 0);
@@ -409,10 +499,11 @@ impl<'a, S: System> Supervisor<'a, S> {
     }
 
     /// A build ran healthy: it becomes last-known-good and its recovery tools are installed.
-    fn confirm(&mut self, version: &str) {
+    /// Returns false when the snapshot failed (it is tried again later).
+    fn confirm(&mut self, version: &str) -> bool {
         let system = self.system;
         if safety::installed_version(system, &self.app_dir).as_deref() != Some(version) {
-            return;
+            return true;
         }
         let snap = if safety::lkg_version(system).as_deref() == Some(version) {
             Ok(())
@@ -431,8 +522,12 @@ impl<'a, S: System> Supervisor<'a, S> {
                 }
                 safety::log(system, &format!("confirmed {version} as last-known-good"));
                 self.sync_packages();
+                true
             }
-            Err(e) => safety::log(system, &format!("snapshot of {version} failed: {e}")),
+            Err(e) => {
+                safety::log(system, &format!("snapshot of {version} failed: {e}"));
+                false
+            }
         }
     }
 
@@ -494,13 +589,16 @@ impl<'a, S: System> Supervisor<'a, S> {
             }
             "rollback" => {
                 for pid in self.launcher_pids() {
+                    self.dismissed.push(pid);
                     let _ = system.signal(pid, true);
                 }
-                if let Some(v) = safety::installed_version(system, &self.app_dir) {
-                    safety::mark_bad(system, &v);
-                }
+                let installed = safety::installed_version(system, &self.app_dir);
                 match safety::rollback(system, &self.app_dir) {
                     Ok(good) => {
+                        // Only a build that was really replaced is remembered as bad.
+                        if let Some(v) = installed {
+                            safety::mark_bad(system, &v);
+                        }
                         system::toast(system, &format!("Restored Splendid {good}"));
                         let _ = self.home().launch(HOME);
                     }
@@ -515,11 +613,17 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// Gives Home back to LG. `temporary`: taken back when another app opens.
     pub fn release(&mut self, temporary: bool, reason: &str, notice: &str) {
         let system = self.system;
-        let reason = if temporary {
-            reason.to_owned()
-        } else {
-            format!("hold:{reason}")
+        // A hold (a crash loop, a panic, a pause) stays a hold: a temporary escape such as
+        // holding Home must not turn it into one that ends when another app opens.
+        let held = system::text(system, safety::RELEASED).filter(|r| r.starts_with("hold:"));
+        let reason = match held {
+            Some(held) if temporary => held,
+            _ if temporary => reason.to_owned(),
+            _ => format!("hold:{reason}"),
         };
+        // Restoring LG's Home kills our Home launcher: that is not a crash.
+        let running = self.launcher_pids();
+        self.dismissed.extend(running);
         if let Ok(Some(config)) = home::load(system)
             && let Err(e) = self.home().restore(&config)
         {
@@ -540,8 +644,11 @@ impl<'a, S: System> Supervisor<'a, S> {
     }
 
     /// After a temporary escape, take the slot again once LG Home is no longer in front.
-    fn retake(&mut self) {
+    fn retake(&mut self, now: u64) {
         let system = self.system;
+        if now < self.retake_next {
+            return;
+        }
         let Some(reason) = system::text(system, safety::RELEASED) else {
             return;
         };
@@ -566,8 +673,22 @@ impl<'a, S: System> Supervisor<'a, S> {
                     let _ = system::remove(system, safety::RELEASED);
                     safety::log(system, "took Home back");
                     self.preload_next = 0;
+                    self.retake_failures = 0;
                 }
-                Err(e) => safety::log(system, &format!("could not take Home back: {e}")),
+                Err(e) => {
+                    // A failed try puts LG's Home back (and so stops it): wait 1, 2, 4 …
+                    // minutes, at most half an hour, before the next.
+                    self.retake_failures += 1;
+                    let wait = (60_000u64 << (self.retake_failures - 1).min(5)).min(1_800_000);
+                    self.retake_next = now + wait;
+                    safety::log(
+                        system,
+                        &format!(
+                            "could not take Home back (next try in {} s): {e}",
+                            wait / 1000
+                        ),
+                    );
+                }
             }
         }
         self.away_polls = 0;
@@ -666,7 +787,7 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// Continue watching: which app is in front (and, for YouTube, what it plays).
     fn track_played(&mut self, now: u64) {
         let system = self.system;
-        if system::exists(system, crate::played::OFF) {
+        if safety::inbox_text(system, crate::played::OFF, &self.launcher_users()).is_some() {
             self.stop_youtube();
             return;
         }
@@ -833,13 +954,10 @@ impl<'a, S: System> Supervisor<'a, S> {
             return;
         }
         let system = self.system;
-        let Some(pid) =
-            system::text(system, safety::HOLD_SAVER).and_then(|t| t.trim().parse::<u32>().ok())
-        else {
+        let Some(pid) = safety::read_pid(system, safety::HOLD_SAVER) else {
             return;
         };
-        let beating = system::text(system, safety::BEAT)
-            .and_then(|t| Beat::parse(&t))
+        let beating = safety::read_beat(system)
             .is_some_and(|b| b.pid == pid && now.saturating_sub(b.at) <= safety::STALE_MS);
         if !beating || !self.known.contains(&pid) {
             return;
@@ -942,8 +1060,7 @@ pub(crate) fn runs_as_home(system: &impl System, pid: u32) -> bool {
 /// Whether launcher `pid` announced that it takes SIGUSR1 as "relaunched". Older builds (after a
 /// rollback, say) do not: they are left unregistered, as before, rather than ended by the signal.
 pub(crate) fn takes_relaunch_signal(system: &impl System, pid: u32) -> bool {
-    system::text(system, safety::RELAUNCH_SIGNAL).and_then(|t| t.trim().parse::<u32>().ok())
-        == Some(pid)
+    safety::read_pid(system, safety::RELAUNCH_SIGNAL) == Some(pid)
 }
 
 /// A relaunch event in SAM's registration stream (lifecycle v1 `message`, v2 `event`).
@@ -977,9 +1094,7 @@ fn register_home(pid: u32) -> std::io::Result<Child> {
             .lines()
             .map_while(|l| l.ok())
         {
-            let beating = system::text(&system, safety::BEAT)
-                .and_then(|t| Beat::parse(&t))
-                .is_some_and(|b| b.pid == pid);
+            let beating = safety::read_beat(&system).is_some_and(|b| b.pid == pid);
             if is_relaunch(&line)
                 && beating
                 && runs_as_home(&system, pid)

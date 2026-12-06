@@ -62,7 +62,9 @@ Without Docker: `cargo run --release -p splendid-server` (it then listens on 127
 - **Logs**: the launcher, supervisor, boot hook and system logs; reload or follow live.
 - **Screen**: a screenshot.
 - **Remote**: arrows, OK, Back, Home, playback and volume keys; open an app by id.
-- **Preferences**: read the launcher's preferences, edit them and restart with them.
+- **Preferences**: read the launcher's preferences, edit them and restart with them. Sign-in
+  secrets (Jellyfin and Plex tokens, the YouTube client secret and refresh token) never leave the
+  TV: they show as `(kept on the TV)`, and the TV keeps its own value wherever that comes back.
 - **Builds**: upload an `.ipk` and install it on a TV. The TV checks its SHA-256 and installs it
   as a trial build: if it crash-loops, the safety net rolls back to the last-known-good build.
 
@@ -81,12 +83,22 @@ The server follows LG Dev Manager's LAN model:
 - **Same-origin changes.** Requests that change something (and WebSocket upgrades) are refused when
   their `Origin` is another site.
 - **Tokens.** One admin token for browsers, one token per TV. TV tokens are stored only as
-  SHA-256; all comparisons are constant-time and a wrong token waits a second. The browser's live
-  connection sends the token as a WebSocket subprotocol, never in a URL.
+  SHA-256; all comparisons are constant-time and a wrong token waits a second (at most 32 wait at
+  once). Tokens are checked before a request takes one of the 64 request slots and before its
+  body is read. The browser's live connection sends the token as a WebSocket subprotocol, never
+  in a URL.
 - **Signed commands.** The server signs every request with its Ed25519 key (kept in `/data`) over
   the TV's id, a random nonce the TV chose for this connection and a request id that only goes up.
   The TV checks it against the key it pinned at pairing and ignores anything else, so someone who
-  can see or answer the traffic on the LAN (plain HTTP) cannot command a TV or replay a command.
+  can see or answer the traffic between the server and a TV cannot command that TV or replay a
+  command. This does not protect the admin token: see **Plain HTTP** below.
+- **Plain HTTP.** By default the server speaks plain HTTP, and the page sends the admin token with
+  every request. Anyone who can watch your network (a shared Wi-Fi, a compromised device, ARP
+  spoofing) can read it and then do everything the admin can, including installing a build that
+  runs as root on every paired TV. The page shows a warning whenever it is opened over plain HTTP
+  from another machine. Put the server behind an HTTPS reverse proxy (below) unless you trust
+  everything on your network. A sniffed TV token lets someone pose as that TV to the server (show
+  false status, receive the commands meant for it, download builds), but not command the TV.
 - **Typed commands only.** App ids, build paths, hashes and log sizes are validated on the server
   and again on the TV. There is no shell or luna passthrough. One command is powerful by design:
   **install** puts a build on the TV that the safety net later trusts and runs, including its

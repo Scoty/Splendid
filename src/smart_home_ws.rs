@@ -195,6 +195,47 @@ fn write_json(
 ) -> bool {
     socket.send(Message::Text(value.to_string().into())).is_ok()
 }
+/// `tungstenite::connect` with time limits: a silent server or a lost network can't hold the
+/// socket thread in the TCP connect or the TLS/WebSocket handshake.
+fn connect_bounded(
+    address: &str,
+) -> tungstenite::Result<(
+    tungstenite::WebSocket<MaybeTlsStream<TcpStream>>,
+    tungstenite::handshake::client::Response,
+)> {
+    use std::net::ToSocketAddrs;
+    use tungstenite::client::IntoClientRequest;
+    let request = address.into_client_request()?;
+    let uri = request.uri();
+    let host = uri
+        .host()
+        .ok_or(tungstenite::Error::Url(
+            tungstenite::error::UrlError::NoHostName,
+        ))?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("wss") {
+            443
+        } else {
+            80
+        });
+    let limit = Duration::from_secs(10);
+    let stream = (host.as_str(), port)
+        .to_socket_addrs()?
+        .find_map(|address| TcpStream::connect_timeout(&address, limit).ok())
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut))?;
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
+    tungstenite::client_tls_with_config(request, stream, None, None).map_err(|e| match e {
+        tungstenite::HandshakeError::Failure(e) => e,
+        tungstenite::HandshakeError::Interrupted(_) => {
+            std::io::Error::from(std::io::ErrorKind::TimedOut).into()
+        }
+    })
+}
 fn timeout_socket(socket: &mut tungstenite::WebSocket<MaybeTlsStream<TcpStream>>) {
     match socket.get_mut() {
         MaybeTlsStream::Plain(s) => {
@@ -218,27 +259,37 @@ fn update_entities(data: &Value, entities: &mut HashMap<String, Value>) -> bool 
             changed = true;
         }
     }
+    // A change is `{"+": {"s": state, "a": {added or changed attributes}, ...},
+    // "-": {"a": [removed attribute names]}}` (home-assistant-js-websocket, lib/states.ts).
     if let Some(modified) = map.get("c").and_then(Value::as_object) {
         for (id, delta) in modified {
-            if let Some(entry) = entities.get_mut(id) {
-                if let Some(state) = delta.get("s") {
+            let Some(entry) = entities.get_mut(id) else {
+                continue;
+            };
+            if let Some(added) = delta.get("+") {
+                if let Some(state) = added.get("s") {
                     entry["state"] = state.clone();
+                    changed = true;
                 }
-                if let Some(attributes) = delta.get("a") {
-                    if let Some(new) = attributes.get("+").and_then(Value::as_object) {
-                        for (key, value) in new {
-                            entry["attributes"][key] = value.clone();
-                        }
+                if let Some(new) = added.get("a").and_then(Value::as_object) {
+                    if !entry["attributes"].is_object() {
+                        entry["attributes"] = json!({});
                     }
-                    if let Some(old) = attributes.get("-").and_then(Value::as_array) {
-                        for key in old.iter().filter_map(Value::as_str) {
-                            if let Some(attrs) = entry["attributes"].as_object_mut() {
-                                attrs.remove(key);
-                            }
-                        }
+                    for (key, value) in new {
+                        entry["attributes"][key] = value.clone();
                     }
+                    changed = true;
                 }
-                changed = true;
+            }
+            if let Some(old) = delta
+                .get("-")
+                .and_then(|removed| removed.get("a"))
+                .and_then(Value::as_array)
+                && let Some(attrs) = entry["attributes"].as_object_mut()
+            {
+                for key in old.iter().filter_map(Value::as_str) {
+                    changed |= attrs.remove(key).is_some();
+                }
             }
         }
     }
@@ -271,10 +322,13 @@ fn run(
 ) {
     let address = socket_address(&server);
     let mut delay = 1u64;
+    // Refusals of this token in a row. Each try is a failed login on the server (a notice, and a
+    // step towards an IP ban), so a refused token waits minutes, not seconds; a new token comes
+    // with a new socket thread.
+    let mut refused = 0u32;
     while !stop.load(Ordering::Relaxed) {
-        let connection = tungstenite::connect(address.as_str());
+        let connection = connect_bounded(&address);
         if let Ok((mut socket, _response)) = connection {
-            delay = 1;
             timeout_socket(&mut socket);
             let mut authenticated = false;
             let mut entities = HashMap::new();
@@ -338,6 +392,8 @@ fn run(
                     }
                     "auth_ok" => {
                         authenticated = true;
+                        delay = 1;
+                        refused = 0;
                         online.store(true, Ordering::Relaxed);
                         let _ = updates.send(Update::Connected);
                         for (id, kind) in [
@@ -353,9 +409,12 @@ fn run(
                         }
                     }
                     "auth_invalid" => {
-                        let _ = updates.send(Update::Error(
-                            "Home Assistant authentication expired".into(),
-                        ));
+                        refused += 1;
+                        if refused == 1 {
+                            let _ = updates.send(Update::Error(
+                                "Home Assistant authentication expired".into(),
+                            ));
+                        }
                         break;
                     }
                     "event" if value.get("id").and_then(Value::as_u64) == Some(1) => {
@@ -390,7 +449,12 @@ fn run(
         online.store(false, Ordering::Relaxed);
         if !stop.load(Ordering::Relaxed) {
             let _ = updates.send(Update::Offline);
-            for _ in 0..delay * 10 {
+            let wait = if refused > 0 {
+                refused_wait(refused)
+            } else {
+                delay
+            };
+            for _ in 0..wait * 10 {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
@@ -401,9 +465,20 @@ fn run(
         }
     }
 }
+/// Seconds before trying a refused token again: 1, 2, 4 … minutes, at most 30.
+fn refused_wait(refused: u32) -> u64 {
+    (60u64 << refused.saturating_sub(1).min(5)).min(1800)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_refused_token_waits_minutes() {
+        assert_eq!(refused_wait(1), 60);
+        assert_eq!(refused_wait(2), 120);
+        assert_eq!(refused_wait(6), 1800);
+        assert_eq!(refused_wait(40), 1800);
+    }
     #[test]
     fn websocket_endpoint_and_delta() {
         assert_eq!(
@@ -420,11 +495,23 @@ mod tests {
             &mut data
         ));
         assert_eq!(data["light.desk"]["state"], "on");
+        // Home Assistant's own shape: what changed under "+", removed attributes under "-".
         assert!(update_entities(
-            &json!({"c":{"light.desk":{"s":"off","a":{"+":{"brightness":0}}}}}),
+            &json!({"c":{"light.desk":{"+":{"s":"off","a":{"brightness":0},"lc":1.7e9}}}}),
             &mut data
         ));
+        assert_eq!(data["light.desk"]["state"], "off");
         assert_eq!(data["light.desk"]["attributes"]["brightness"], 0);
+        assert!(update_entities(
+            &json!({"c":{"light.desk":{"+":{"lu":1.7e9},"-":{"a":["brightness"]}}}}),
+            &mut data
+        ));
+        assert!(data["light.desk"]["attributes"].get("brightness").is_none());
+        // Only a time stamp moved, or the entity is unknown: nothing to redraw.
+        assert!(!update_entities(
+            &json!({"c":{"light.desk":{"+":{"lu":1.8e9}},"light.other":{"+":{"s":"on"}}}}),
+            &mut data
+        ));
         assert!(update_entities(&json!({"r":["light.desk"]}), &mut data));
         assert!(data.is_empty());
     }

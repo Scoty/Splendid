@@ -7,6 +7,10 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Write,
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -54,9 +58,15 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Atomic 0600 write: temporary file in the same folder, fsync, rename.
+/// Atomic 0600 write: temporary file in the same folder, fsync, rename. Each write has a
+/// temporary file of its own, so two writes at once never share one.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -84,13 +94,19 @@ fn parse_seed(text: &str) -> Option<[u8; 32]> {
 
 pub struct Store {
     pub root: PathBuf,
+    /// Held across each read-modify-write of devices.json, so two pairings at once
+    /// cannot drop one of the TVs.
+    devices_lock: Mutex<()>,
 }
 
 impl Store {
     pub fn open(root: &Path) -> std::io::Result<Self> {
         private_dir(root)?;
         private_dir(&root.join("builds"))?;
-        Ok(Self { root: root.into() })
+        Ok(Self {
+            root: root.into(),
+            devices_lock: Mutex::new(()),
+        })
     }
 
     /// The admin token: from the environment, or kept in the data folder.
@@ -138,7 +154,8 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub fn save_devices(&self, devices: &[Device]) -> std::io::Result<()> {
+    /// Callers hold `devices_lock`.
+    fn save_devices(&self, devices: &[Device]) -> std::io::Result<()> {
         let bytes = serde_json::to_vec_pretty(devices).map_err(std::io::Error::other)?;
         write_private(&self.root.join("devices.json"), &bytes)
     }
@@ -152,6 +169,7 @@ impl Store {
             token_sha256: sha256_hex(token.as_bytes()),
             created: now(),
         };
+        let _held = self.devices_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut devices = self.devices();
         devices.push(device.clone());
         self.save_devices(&devices)?;
@@ -159,6 +177,7 @@ impl Store {
     }
 
     pub fn remove_device(&self, id: &str) -> std::io::Result<bool> {
+        let _held = self.devices_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut devices = self.devices();
         let before = devices.len();
         devices.retain(|d| d.id != id);
@@ -241,6 +260,36 @@ mod tests {
                 .build_path("uk.scoty.splendid_0.2.0_arm.ipk")
                 .is_some()
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pairings_at_once_keep_every_tv() {
+        let dir = std::env::temp_dir().join(format!("splendid-store-race-{}", std::process::id()));
+        let store = std::sync::Arc::new(Store::open(&dir).unwrap());
+        let workers: Vec<_> = (0..8)
+            .map(|n| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    (0..5)
+                        .map(|i| store.add_device(&format!("TV {n}-{i}")).unwrap().0.id)
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let added: Vec<String> = workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect();
+        let kept: Vec<String> = store.devices().into_iter().map(|d| d.id).collect();
+        assert_eq!(kept.len(), 40, "no pairing is lost");
+        assert!(added.iter().all(|id| kept.contains(id)));
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .count();
+        assert_eq!(leftovers, 0, "no temporary file is left behind");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

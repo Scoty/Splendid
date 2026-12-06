@@ -12,10 +12,32 @@ var remaining = 512 * 1024;
 var icons = [];
 var seen = Object.create(null);
 
+// Root reads files other apps' owners control: never through a link they planted (O_NOFOLLOW),
+// and never waiting on a FIFO (O_NONBLOCK; it is then refused as not a plain file).
+var constants = fs.constants || {};
+var flags =
+  constants.O_NOFOLLOW !== undefined && constants.O_NONBLOCK !== undefined
+    ? (constants.O_RDONLY || 0) | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    : 'r';
+
+// The folder a file is in, links resolved, must still be inside an app folder.
+function insideApps(file) {
+  var folder;
+  try {
+    folder = fs.realpathSync(path.dirname(file));
+  } catch (error) {
+    // A folder that cannot be resolved is never inside: its error code is no app path.
+    folder = String(error && error.code);
+  }
+  return roots.some(function (root) {
+    return folder.indexOf(root + '/') === 0;
+  });
+}
+
 function read(file, limit) {
   var fd;
   try {
-    fd = fs.openSync(file, 'r');
+    fd = fs.openSync(file, flags);
     var stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.size > limit) return null;
     var bytes = Buffer.alloc(stat.size);
@@ -27,7 +49,8 @@ function read(file, limit) {
     }
     return bytes;
   } catch (error) {
-    if (error.code !== 'ENOENT' && error.code !== 'EACCES') console.error(error.message);
+    if (['ENOENT', 'EACCES', 'ELOOP', 'ENXIO'].indexOf(error.code) < 0)
+      console.error(error.message);
     return null;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
@@ -90,6 +113,7 @@ directories.forEach(function (directory) {
       )
         return;
       seen[file] = true;
+      if (!insideApps(file)) return;
       var data = read(file, remaining);
       if (!data || !data.length) return;
       remaining -= data.length;

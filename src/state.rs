@@ -633,6 +633,8 @@ pub struct State {
     pub ha_camera_menu: Option<String>,
     /// The scene just run from the tab and when, for a short confirmation.
     pub ha_scene_fired: Option<(String, Instant)>,
+    /// The open camera's picture is overdue (drawn as such): redrawn once when this changes.
+    camera_overdue: bool,
     /// Open title card, and one fading out after closing.
     pub movie: Option<MovieCard>,
     pub playback: Option<crate::player::Session>,
@@ -686,6 +688,8 @@ impl State {
             home.selected_scenes.clear();
             home.selection_version = 1;
         }
+        // One list of cards per Home row, from the start: rows are moved and removed by index.
+        let stack_rows = preferences.stacks.len();
         let video_gallery = preferences.background == "video";
         let photo_backup = if video_gallery {
             "yosemite".into()
@@ -708,7 +712,7 @@ impl State {
             inventory: Inventory::default(),
             preferences,
             accent_transition: None,
-            stack_items: vec![],
+            stack_items: vec![vec![]; stack_rows],
             continue_items: vec![],
             continue_meta: Default::default(),
             continue_sources: Default::default(),
@@ -826,6 +830,7 @@ impl State {
             ha_detail: None,
             ha_camera_menu: None,
             ha_scene_fired: None,
+            camera_overdue: false,
             movie: None,
             playback: None,
             root: None,
@@ -1034,13 +1039,15 @@ impl State {
             "climate" if e.state != "off" => {
                 let step = e.attrs.step.filter(|s| *s > 0.).unwrap_or(0.5);
                 let (min, max) = (e.attrs.min.unwrap_or(5.), e.attrs.max.unwrap_or(30.));
+                // Home Assistant can report min above max; f32::clamp would panic on that.
+                let (min, max) = (min.min(max), max.max(min));
                 let now = e
                     .attrs
                     .target
                     .or(e.attrs.current_temperature)
                     .unwrap_or(20.);
                 let next = ((now + if up { step } else { -step }) / step).round() * step;
-                let next = next.clamp(min, max);
+                let next = next.max(min).min(max);
                 e.attrs.target = Some(next);
                 // Setting a temperature overrides the schedule until it is resumed.
                 if e.state == "auto" {
@@ -1440,6 +1447,39 @@ impl State {
 
     pub fn tick(&mut self) {
         self.screensaver_tick();
+        // Still pictures that change at a set time (a scene's check mark goes, an overdue
+        // camera says so) are redrawn once then, not every frame: the idle loop wakes often
+        // enough to notice.
+        if self
+            .ha_scene_fired
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed().as_secs_f32() >= SCENE_FIRED)
+        {
+            self.ha_scene_fired = None;
+            self.dirty = true;
+        }
+        let overdue = self
+            .ha_camera
+            .as_ref()
+            .is_some_and(|id| !self.ha_snapshots.contains_key(id))
+            && self.ha_camera_opened.elapsed().as_secs_f32() >= CAMERA_WAIT;
+        if overdue != self.camera_overdue {
+            self.camera_overdue = overdue;
+            self.dirty = true;
+        }
+        // Moving pictures are drawn every frame while they run, then let go.
+        if let Some((_, _, start)) = self.bounce {
+            self.dirty = true;
+            if start.elapsed().as_secs_f32() >= BOUNCE_TIME {
+                self.bounce = None;
+            }
+        }
+        if let Some((_, _, start)) = self.accent_transition {
+            self.dirty = true;
+            if start.elapsed().as_secs_f32() >= 0.2 {
+                self.accent_transition = None;
+            }
+        }
         if self.ambient_animating() {
             self.dirty = true;
         }
@@ -1668,15 +1708,6 @@ impl State {
             .is_some_and(|(_, _, start)| start.elapsed().as_secs_f32() < 0.2)
             || self.previous_background.is_some()
             || self.panel_started.is_some()
-            || (self
-                .ha_camera
-                .as_ref()
-                .is_some_and(|id| !self.ha_snapshots.contains_key(id))
-                && self.ha_camera_opened.elapsed().as_secs_f32() < CAMERA_WAIT + 0.5)
-            || self
-                .ha_scene_fired
-                .as_ref()
-                .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < SCENE_FIRED)
             || self.previous_page_layer.is_some()
             || self.previous_panel_layer.is_some()
             || self.previous_sidebar_layer.is_some()
@@ -3617,6 +3648,11 @@ impl State {
             return vec![];
         }
         if self.keyboard_field == TextField::HomeAddress {
+            if self.ha_address_draft.trim().is_empty() {
+                // Closed without typing: keep the saved address and start nothing.
+                self.ha_address_draft = self.preferences.smart_home.server_url.clone();
+                return vec![];
+            }
             return vec![Effect::HomeAssistant(
                 crate::smart_home::Command::BeginPairing {
                     server: self.ha_address_draft.clone(),
@@ -3653,6 +3689,26 @@ impl State {
         }
     }
 
+    /// Keeps one list of cards per Home row, whichever fetch replies have arrived so far.
+    pub fn sync_stack_items(&mut self) {
+        self.stack_items
+            .resize(self.preferences.stacks.len(), Vec::new());
+    }
+
+    /// Swaps two Home rows together with their cards (Settings › Stacks › Move up / down).
+    fn swap_stacks(&mut self, a: usize, b: usize) {
+        self.sync_stack_items();
+        self.preferences.stacks.swap(a, b);
+        self.stack_items.swap(a, b);
+    }
+
+    /// Removes a Home row and its cards.
+    fn remove_stack(&mut self, i: usize) {
+        self.sync_stack_items();
+        self.preferences.stacks.remove(i);
+        self.stack_items.remove(i);
+    }
+
     pub fn delete_surrounding_text(&mut self, offset: i32, length: i32) {
         if !self.text_input_active() || length <= 0 {
             return;
@@ -3670,7 +3726,11 @@ impl State {
             end += 1;
         }
         query.replace_range(start..end, "");
-        if self.keyboard_field == TextField::Location {
+        if self.keyboard_field == TextField::HomeAddress {
+            self.ha_address_draft = query;
+        } else if self.keyboard_field == TextField::YouTubeCode {
+            self.youtube_tv_code = query;
+        } else if self.keyboard_field == TextField::Location {
             self.weather.edit(query);
         } else if self.keyboard_field == TextField::Name {
             self.greeting_name_draft = query;
@@ -3720,6 +3780,11 @@ impl State {
             target_os = "linux",
             target_arch = "arm"
         )) {
+            // The TV keyboard starts empty and its deletes count from its own text, so a
+            // pre-filled address would stay stuck in front of whatever is typed.
+            if field == TextField::HomeAddress {
+                self.ha_address_draft.clear();
+            }
             self.overlay = Some(Overlay::SystemKeyboard);
             self.focus = match field {
                 TextField::HomeAddress => Target::SmartAddress,
@@ -4046,7 +4111,7 @@ impl State {
                     };
                     stack.name = crate::stacks::row_title(&stack);
                     self.preferences.stacks.push(stack);
-                    self.stack_items.push(vec![]);
+                    self.sync_stack_items();
                     let i = self.preferences.stacks.len() - 1;
                     self.settings_level = SettingsLevel::Section;
                     self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
@@ -4066,7 +4131,7 @@ impl State {
                     };
                     stack.name = crate::stacks::row_title(&stack);
                     self.preferences.stacks.push(stack);
-                    self.stack_items.push(vec![]);
+                    self.sync_stack_items();
                     let i = self.preferences.stacks.len() - 1;
                     self.settings_level = SettingsLevel::Section;
                     self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
@@ -4076,7 +4141,7 @@ impl State {
                     source: source.0.into(),
                     ..Default::default()
                 });
-                self.stack_items.push(vec![]);
+                self.sync_stack_items();
                 let i = self.preferences.stacks.len() - 1;
                 self.settings_level = SettingsLevel::Section;
                 self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
@@ -4121,13 +4186,11 @@ impl State {
                         }
                         2 => self.preferences.stacks[i].show = !self.preferences.stacks[i].show,
                         3 if i > 0 => {
-                            self.preferences.stacks.swap(i, i - 1);
-                            self.stack_items.swap(i, i - 1);
+                            self.swap_stacks(i, i - 1);
                             self.settings_level = SettingsLevel::StackConfig(i - 1);
                         }
                         4 if i + 1 < len => {
-                            self.preferences.stacks.swap(i, i + 1);
-                            self.stack_items.swap(i, i + 1);
+                            self.swap_stacks(i, i + 1);
                             self.settings_level = SettingsLevel::StackConfig(i + 1);
                         }
                         5 if plex => {
@@ -4155,10 +4218,7 @@ impl State {
                             self.notify("Signed out of Jellyfin");
                         }
                         6 => {
-                            self.preferences.stacks.remove(i);
-                            if i < self.stack_items.len() {
-                                self.stack_items.remove(i);
-                            }
+                            self.remove_stack(i);
                             self.settings_pop(
                                 SettingsLevel::Section,
                                 Target::StackRow(i.min(self.preferences.stacks.len())),
@@ -4187,24 +4247,15 @@ impl State {
                     }
                     3 => self.preferences.stacks[i].show = !self.preferences.stacks[i].show,
                     4 if i > 0 => {
-                        self.preferences.stacks.swap(i, i - 1);
-                        if self.stack_items.len() > i {
-                            self.stack_items.swap(i, i - 1);
-                        }
+                        self.swap_stacks(i, i - 1);
                         self.settings_level = SettingsLevel::StackConfig(i - 1);
                     }
                     5 if i + 1 < len => {
-                        self.preferences.stacks.swap(i, i + 1);
-                        if self.stack_items.len() > i + 1 {
-                            self.stack_items.swap(i, i + 1);
-                        }
+                        self.swap_stacks(i, i + 1);
                         self.settings_level = SettingsLevel::StackConfig(i + 1);
                     }
                     6 => {
-                        self.preferences.stacks.remove(i);
-                        if self.stack_items.len() > i {
-                            self.stack_items.remove(i);
-                        }
+                        self.remove_stack(i);
                         self.settings_pop(
                             SettingsLevel::Section,
                             Target::StackRow(i.min(self.preferences.stacks.len())),
@@ -5384,6 +5435,29 @@ pub const AMBIENT_STAGGER: f32 = 0.02;
 pub const AMBIENT_ORDERS: f32 = 12.;
 
 impl State {
+    /// Whether an animated weather sky is on screen (a Weather block on Home, or the weather
+    /// panel), so Home redraws for it. Without one, an idle Home sleeps.
+    pub fn weather_sky_shown(&self) -> bool {
+        use crate::widgets::{Detail, Kind};
+        if self.preferences.reduced_motion
+            || !self.preferences.show_weather
+            || !self.addon_on(Kind::Weather.addon())
+        {
+            return false;
+        }
+        if matches!(self.widget_detail, Some(Detail::Weather { .. })) {
+            return true;
+        }
+        // With the interface away (Splendid's own screen saver) the blocks are off screen.
+        !self.ambient_on()
+            && self
+                .preferences
+                .widgets
+                .blocks
+                .iter()
+                .any(|b| b.kind == Kind::Weather)
+    }
+
     /// The interface is away or on its way out.
     pub fn ambient_on(&self) -> bool {
         self.ambient.is_some_and(|(on, _)| on)

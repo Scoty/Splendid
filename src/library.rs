@@ -338,10 +338,6 @@ fn service() -> &'static Service {
     static SERVICE: OnceLock<Service> = OnceLock::new();
     SERVICE.get_or_init(|| {
         let (home, own) = folders();
-        if std::fs::read_dir(&own).is_ok_and(|d| d.count() > DISK_POSTERS) {
-            let _ = std::fs::remove_dir_all(&own);
-        }
-        let _ = std::fs::create_dir_all(&own);
         let (commands, inbox) = mpsc::channel::<Command>();
         let (reply, replies) = mpsc::channel();
         let pages = reply.clone();
@@ -397,6 +393,12 @@ fn service() -> &'static Service {
         let queue = wanted.clone();
         let (_, own) = folders();
         std::thread::spawn(move || {
+            // Counting and clearing the folder is disk work: the thread that writes it does
+            // that before its first poster, not the UI thread that opened the Library.
+            if std::fs::read_dir(&own).is_ok_and(|d| d.count() > DISK_POSTERS) {
+                let _ = std::fs::remove_dir_all(&own);
+            }
+            let _ = std::fs::create_dir_all(&own);
             loop {
                 let next = {
                     let mut list = queue.lock().unwrap();

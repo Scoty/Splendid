@@ -23,7 +23,7 @@ Player as a GPL patch series (`player/`). Start with [docs/ARCHITECTURE.md](docs
 ## Checks
 
 ```sh
-pnpm test            # release, safety-net shell, icon and web-player tests, then cargo test --workspace
+pnpm test            # release, safety-net shell, NDL race, icon and web-player tests, then cargo test --workspace
 pnpm check           # version sync, oxlint, clippy -D warnings
 pnpm format:check    # cargo fmt and oxfmt
 node tools/notices.mjs --check

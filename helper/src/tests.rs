@@ -471,6 +471,26 @@ fn a_healthy_build_becomes_last_known_good() {
 }
 
 #[test]
+fn a_failing_snapshot_is_not_retried_every_second() {
+    let f = Fixture::new();
+    enabled(&f);
+    // A file where the snapshot's folder should be: every snapshot fails, like a full disk.
+    f.put("/media/developer/splendid", b"not a folder");
+    let mut s = supervisor(&f);
+    let pid = f.launcher();
+    for _ in 0..300 {
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    let tries = log.matches("snapshot of 0.1.0 failed").count();
+    // Healthy from 90 s; tried then, a minute later, two minutes after that.
+    assert_eq!(tries, 3, "{log}");
+    assert!(safety::confirmed_version(&f).is_none());
+}
+
+#[test]
 fn a_crash_looping_update_is_rolled_back_to_the_last_known_good_build() {
     let f = Fixture::new();
     enabled(&f);
@@ -493,6 +513,41 @@ fn a_crash_looping_update_is_rolled_back_to_the_last_known_good_build() {
 }
 
 #[test]
+fn an_update_that_dies_before_its_first_beat_is_rolled_back_once() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let old = run_healthy(&f, &mut s, "0.1.0");
+    // The installer closes the old launcher; its last beat (0.1.0) stays behind.
+    f.put(safety::BYE, format!("{old}\n").as_bytes());
+    f.signal(old, true).unwrap();
+    s.tick(&[]);
+    f.install("0.2.0", b"launcher-0.2.0-broken");
+    // The update dies at start, before it ever writes a beat.
+    for _ in 0..4 {
+        let pid = f.launcher();
+        s.tick(&[]);
+        f.signal(pid, true).unwrap();
+        f.advance(5_000);
+    }
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.1.0");
+    assert_eq!(safety::bad_versions(&f), vec!["0.2.0".to_string()]);
+    assert!(!system::exists(&f, safety::DEGRADED));
+
+    // If the restored build crashes too, it is not "rolled back" again: the ladder goes on.
+    f.beat(999_999, "0.2.0");
+    for _ in 0..3 {
+        let pid = f.launcher();
+        s.tick(&[]);
+        f.signal(pid, true).unwrap();
+        f.advance(5_000);
+    }
+    assert!(system::exists(&f, safety::DEGRADED));
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.1.0");
+    assert!(!safety::bad_versions(&f).contains(&"0.1.0".to_string()));
+}
+
+#[test]
 fn a_tampered_snapshot_is_never_restored() {
     let f = Fixture::new();
     enabled(&f);
@@ -506,6 +561,44 @@ fn a_tampered_snapshot_is_never_restored() {
     f.install("0.2.0", b"launcher-0.2.0");
     assert!(safety::rollback(&f, DIR).is_err());
     assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.2.0");
+}
+
+#[test]
+fn a_snapshot_with_links_or_unlisted_files_is_never_restored() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    f.install("0.2.0", b"launcher-0.2.0");
+    let lkg_exe = format!("{}/{EXE}", safety::LKG_DIR);
+
+    // A listed file swapped for a link to a same-content file someone else can rewrite later.
+    f.put("/tmp/planted", b"launcher-0.1.0");
+    fs::remove_file(f.p(&lkg_exe)).unwrap();
+    std::os::unix::fs::symlink(f.p("/tmp/planted"), f.p(&lkg_exe)).unwrap();
+    assert!(safety::verify_lkg(&f).is_err());
+    assert!(safety::rollback(&f, DIR).is_err());
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.2.0");
+    fs::remove_file(f.p(&lkg_exe)).unwrap();
+    f.put(&lkg_exe, b"launcher-0.1.0");
+    assert_eq!(safety::verify_lkg(&f).unwrap(), "0.1.0");
+
+    // A file the manifest doesn't list.
+    let extra = format!("{}/lib/libextra.so", safety::LKG_DIR);
+    f.put(&extra, b"preloaded");
+    assert!(safety::verify_lkg(&f).unwrap_err().contains("libextra.so"));
+    assert!(safety::rollback(&f, DIR).is_err());
+    assert!(!system::exists(&f, format!("{DIR}/lib/libextra.so")));
+    fs::remove_file(f.p(&extra)).unwrap();
+
+    // A snapshot file others could write is restored without group or other write.
+    fs::set_permissions(f.p(&lkg_exe), fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(safety::rollback(&f, DIR).unwrap(), "0.1.0");
+    let restored = fs::metadata(f.p(&format!("{DIR}/{EXE}"))).unwrap();
+    assert_eq!(restored.permissions().mode() & 0o777, 0o755);
+    assert_eq!(f.read(&format!("{DIR}/{EXE}")), b"launcher-0.1.0");
+    assert!(!system::exists(&f, format!("{DIR}/.splendid-lkg.json")));
 }
 
 #[test]
@@ -707,6 +800,31 @@ fn hold_home_opens_lg_home_and_the_slot_is_taken_back_when_another_app_opens() {
 }
 
 #[test]
+fn trips_to_lg_home_are_not_counted_as_crashes() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0");
+    // Hold Home, open another app (Splendid takes Home back), press Home: ten times in minutes.
+    for _ in 0..10 {
+        let pid = f.launcher();
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        s.tick(&[Gesture::HomeHeld]);
+        assert!(!f.alive(pid), "giving Home to LG stops our launcher");
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        s.tick(&[]);
+        s.tick(&[]);
+        assert!(Home::new(&f).mounted());
+        *f.front.borrow_mut() = HOME.into();
+        f.advance(20_000);
+    }
+    assert!(!system::exists(&f, safety::DEGRADED));
+    assert!(system::text(&f, safety::RELEASED).is_none());
+}
+
+#[test]
 fn five_home_presses_give_home_back_and_enter_safe_mode() {
     let f = Fixture::new();
     let config = enabled(&f);
@@ -777,6 +895,28 @@ fn boot_attempts_are_cleared_after_two_minutes_up() {
     s.tick(&[]);
     assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 1);
     f.advance(121_000);
+    s.tick(&[]);
+    assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 0);
+}
+
+#[test]
+fn boot_attempts_stay_counted_until_splendid_as_home_runs_healthily() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    safety::write_u32(&f, safety::BOOT_ATTEMPTS, 1).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    // Two minutes up, but Home never beat: still an unconfirmed boot.
+    f.advance(121_000);
+    s.tick(&[]);
+    assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 1);
+    let pid = f.launcher();
+    for _ in 0..40 {
+        f.beat(pid, "0.1.0");
+        s.tick(&[]);
+        f.advance(1_000);
+    }
     s.tick(&[]);
     assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 0);
 }
@@ -1119,14 +1259,21 @@ fn a_player_is_downloaded_verified_installed_and_recorded() {
             .iter()
             .any(|c| c.contains("appInstallService/dev/install"))
     );
-    // The downloaded file is gone, the app is recorded, Settings sees it installed.
-    assert!(
-        !f.p("/media/developer/temp").read_dir().unwrap().any(|e| e
-            .unwrap()
+    // It was installed from a private folder of its own, which is gone now with the file; the app
+    // is recorded and Settings sees it installed.
+    let install = f
+        .calls()
+        .into_iter()
+        .find(|c| c.contains("appInstallService/dev/install"))
+        .unwrap();
+    assert!(install.contains("/media/developer/temp/splendid-"));
+    assert!(install.contains(&format!("/{}.ipk", crate::packages::PLAYER)));
+    assert!(!f.p("/media/developer/temp").read_dir().unwrap().any(|e| {
+        e.unwrap()
             .file_name()
             .to_string_lossy()
-            .ends_with(".ipk"))
-    );
+            .starts_with("splendid-")
+    }));
     assert_eq!(
         system::text(&f, crate::packages::INSTALLED).unwrap().trim(),
         crate::packages::PLAYER
@@ -1512,4 +1659,233 @@ fn new_launchers_run_at_nice_minus_ten_unless_they_already_do() {
     );
     assert_eq!(system::nice(&f, pid, pid), Some(-10));
     assert_eq!(system::threads(&f, 999_999), vec![999_999]);
+}
+
+#[test]
+fn preferences_reach_the_server_page_without_sign_in_secrets() {
+    use splendid_protocol::Command;
+    let f = Fixture::new();
+    let path = "/media/developer/uk.scoty.splendid/preferences.json";
+    f.put_json(
+        path,
+        json!({
+            "language": "en",
+            "jellyfin": {"server": "http://192.0.2.20:8096", "token": "jf-secret"},
+            "plex": {"account_token": "plex-account", "server_token": "plex-server", "server_uri": "http://192.0.2.21:32400"},
+            "youtube": {"client_id": "yt-id", "client_secret": "yt-secret", "refresh_token": ""},
+        }),
+    );
+    let got = crate::agent::execute(&f, &Command::GetPreferences, "", "").unwrap();
+    let text = got.to_string();
+    for secret in ["jf-secret", "plex-account", "plex-server", "yt-secret"] {
+        assert!(!text.contains(secret), "{secret} left the TV");
+    }
+    let mut preferences = got["preferences"].clone();
+    assert_eq!(preferences["jellyfin"]["token"], crate::agent::KEPT);
+    assert_eq!(
+        preferences["youtube"]["refresh_token"], "",
+        "an empty secret stays empty"
+    );
+    assert_eq!(preferences["plex"]["server_uri"], "http://192.0.2.21:32400");
+
+    // Sent back from the page: kept secrets come back, a changed or cleared one is taken as given.
+    preferences["language"] = json!("de");
+    preferences["plex"]["account_token"] = json!("");
+    preferences["youtube"]["client_secret"] = json!("new-secret");
+    crate::agent::execute(&f, &Command::SetPreferences { preferences }, "", "").unwrap();
+    let saved: Value = serde_json::from_slice(&f.read(path)).unwrap();
+    assert_eq!(saved["language"], "de");
+    assert_eq!(saved["jellyfin"]["token"], "jf-secret");
+    assert_eq!(saved["plex"]["server_token"], "plex-server");
+    assert_eq!(saved["plex"]["account_token"], "");
+    assert_eq!(saved["youtube"]["client_secret"], "new-secret");
+}
+
+#[test]
+fn inbox_files_from_other_users_are_ignored() {
+    // Files can be given another owner only as root (as on the TV); elsewhere this has nothing
+    // to show.
+    if unsafe { libc::geteuid() } != 0 {
+        eprintln!("skipped: needs root to give files another owner");
+        return;
+    }
+    let chown = |f: &Fixture, path: &str, uid: u32| {
+        let c = std::ffi::CString::new(f.p(path).to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::lchown(c.as_ptr(), uid, uid) }, 0);
+    };
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    let pid = f.launcher();
+    f.beat(pid, "0.1.0");
+    s.tick(&[]);
+
+    // A request from another app's user is dropped, not obeyed.
+    f.put(safety::REQUEST, b"stock\n");
+    chown(&f, safety::REQUEST, 5000);
+    s.tick(&[]);
+    assert!(!system::exists(&f, safety::REQUEST));
+    assert!(safety::safe_mode(&f).is_none());
+    assert!(Home::new(&f).mounted());
+
+    // A beat or hold-saver another user forged for the launcher's pid is not believed.
+    assert!(safety::read_beat(&f).is_some());
+    chown(&f, safety::BEAT, 5000);
+    assert!(safety::read_beat(&f).is_none());
+    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
+    assert_eq!(safety::read_pid(&f, safety::HOLD_SAVER), Some(pid));
+    chown(&f, safety::HOLD_SAVER, 5000);
+    assert_eq!(safety::read_pid(&f, safety::HOLD_SAVER), None);
+
+    // A launcher running as its own user may write for itself.
+    chown(&f, &format!("/proc/{pid}"), 5000);
+    assert!(safety::read_beat(&f).is_some());
+    f.put(safety::REQUEST, b"stock\n");
+    chown(&f, safety::REQUEST, 5000);
+    s.tick(&[]);
+    assert!(safety::safe_mode(&f).is_some());
+}
+
+#[test]
+fn a_server_that_takes_the_connection_and_says_nothing_does_not_hold_the_agent() {
+    use tungstenite::client::IntoClientRequest;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let _held = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        drop(stream);
+    });
+    let request = format!("ws://{address}/api/agent")
+        .into_client_request()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let result = crate::agent::connect_bounded(request, Duration::from_millis(300));
+    assert!(result.is_err());
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn launchers_that_die_between_two_scans_still_count_as_crashes() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    // Each start beats once and is gone before the next scan: three in a minute is a crash loop.
+    for pid in 5000..5003 {
+        f.beat(pid, "0.1.0");
+        f.advance(500);
+        s.tick(&[]);
+        s.tick(&[]);
+        f.advance(15_000);
+    }
+    assert!(
+        safety::bad_versions(&f).contains(&"0.1.0".to_string())
+            || system::exists(&f, safety::DEGRADED)
+            || system::exists(&f, safety::RELEASED),
+        "the crash ladder fired"
+    );
+}
+
+#[test]
+fn a_bad_build_is_never_confirmed_and_a_refused_rollback_marks_nothing() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    // No snapshot yet: the requested rollback is refused and 0.1.0 is not marked bad.
+    f.put(safety::PID, std::process::id().to_string().as_bytes());
+    f.put(safety::REQUEST, b"rollback\n");
+    s.tick(&[]);
+    assert!(safety::bad_versions(&f).is_empty());
+    // A version remembered as bad runs healthily but never becomes last-known-good.
+    safety::mark_bad(&f, "0.1.0");
+    run_healthy(&f, &mut s, "0.1.0");
+    assert!(safety::confirmed_version(&f).is_none());
+    assert!(safety::lkg_version(&f).is_none());
+}
+
+#[test]
+fn taking_home_back_waits_longer_after_each_failure() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    f.put(safety::RELEASED, b"lg-home\n");
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    for _ in 0..20 {
+        f.reply("blockSystemApp", Err("bus timeout".into()));
+    }
+    let tries = |f: &Fixture| {
+        String::from_utf8_lossy(&f.read(safety::LOG))
+            .matches("could not take Home back")
+            .count()
+    };
+    // Each failed try restores (and so stops) LG's Home: one try, then a minute's wait.
+    for _ in 0..50 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(tries(&f), 1);
+    for _ in 0..20 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(tries(&f), 2);
+    // Then two minutes.
+    for _ in 0..100 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(tries(&f), 2);
+}
+
+#[test]
+fn holding_home_keeps_a_crash_loop_release_held() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[]);
+    s.release(false, "crash-loop", "Splendid kept crashing");
+    assert_eq!(
+        system::text(&f, safety::RELEASED).unwrap(),
+        "hold:crash-loop"
+    );
+    s.tick(&[Gesture::HomeHeld]);
+    assert_eq!(
+        system::text(&f, safety::RELEASED).unwrap(),
+        "hold:crash-loop"
+    );
+    // Another app opens: the crashing build does not come back as Home.
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    for _ in 0..5 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(!Home::new(&f).mounted());
+}
+
+#[test]
+fn a_tv_without_panel_hours_is_not_asked_every_sample() {
+    let f = Fixture::new();
+    let mut sampler = crate::telemetry::Sampler::default();
+    let asked = |f: &Fixture| {
+        f.calls()
+            .iter()
+            .filter(|c| c.contains("getPanelUsageTime"))
+            .count()
+    };
+    for _ in 0..10 {
+        f.reply("getPanelUsageTime", Err("Unknown method".into()));
+        f.reply("getSystemProperties", Err("Unknown method".into()));
+    }
+    for _ in 0..5 {
+        assert_eq!(sampler.sample(&f).panel_hours, None);
+        f.advance(5_000);
+    }
+    assert_eq!(asked(&f), 1);
+    f.advance(600_000);
+    sampler.sample(&f);
+    assert_eq!(asked(&f), 2);
 }

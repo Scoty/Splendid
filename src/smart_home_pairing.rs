@@ -72,7 +72,8 @@ fn exchange_code(
         ("client_id", client_id),
         ("code_verifier", verifier),
     ]);
-    let response = ureq::post(&format!("{server}/auth/token"))
+    let response = smart_home::http()
+        .post(&format!("{server}/auth/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_bytes())
         .map_err(|_| "Home Assistant rejected sign-in")?;
@@ -101,7 +102,8 @@ fn exchange_code(
     })
 }
 fn validate_long_lived(server: &str, token: &str) -> Result<Secrets, &'static str> {
-    let response = ureq::get(&format!("{server}/api/"))
+    let response = smart_home::http()
+        .get(&format!("{server}/api/"))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
         .map_err(|_| "Home Assistant rejected this token or is offline")?;
@@ -197,10 +199,11 @@ pub fn start(
             fallback,
         });
         let begin = Instant::now();
+        let mut incoming = phone_link::Incoming::new(listener);
         while !canceled.load(Ordering::Relaxed) && begin.elapsed() < Duration::from_secs(300) {
-            let (mut stream, _) = match listener.accept() {
-                Ok(pair) => pair,
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            let (mut stream, result) = match incoming.next() {
+                Ok(Some(ready)) => ready,
+                Ok(None) => {
                     thread::sleep(Duration::from_millis(75));
                     continue;
                 }
@@ -209,7 +212,6 @@ pub fn start(
                     return;
                 }
             };
-            let result = phone_link::read_request(&mut stream);
             let Ok((method, route, body)) = result else {
                 reply(
                     &mut stream,

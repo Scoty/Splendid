@@ -379,6 +379,39 @@ pub fn json(system: &impl System, path: impl AsRef<Path>) -> Result<Value> {
     serde_json::from_slice(&read(system, path, 1024 * 1024)?).map_err(|e| e.to_string())
 }
 
+/// Owner of a path, not following a link.
+pub fn owner(system: &impl System, path: impl AsRef<Path>) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(system.path(path.as_ref()))
+            .ok()
+            .map(|m| m.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (system, path);
+        None
+    }
+}
+
+/// A small text file (trimmed) and its owner, read like [`read`]: no link followed, no FIFO
+/// waited on. The owner comes from the opened file, so it is the file that was read.
+pub fn text_and_owner(system: &impl System, path: impl AsRef<Path>) -> Option<(String, u32)> {
+    let file = open_read(&system.path(path.as_ref())).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > 64 * 1024 {
+        return None;
+    }
+    #[cfg(unix)]
+    let uid = std::os::unix::fs::MetadataExt::uid(&metadata);
+    #[cfg(not(unix))]
+    let uid = 0;
+    let mut bytes = vec![];
+    file.take(64 * 1024).read_to_end(&mut bytes).ok()?;
+    Some((String::from_utf8_lossy(&bytes).trim().to_owned(), uid))
+}
+
 pub fn exists(system: &impl System, path: impl AsRef<Path>) -> bool {
     fs::symlink_metadata(system.path(path.as_ref())).is_ok()
 }

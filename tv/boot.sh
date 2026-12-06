@@ -97,7 +97,7 @@ if [ "$TAKEOVER" = 1 ]; then
       '{"sourceId":"uk.scoty.splendid","message":"Splendid is paused after repeated failed starts. LG Home is active."}' >/dev/null
     TAKEOVER=0
   else
-    # Reset to 0 by the supervisor once it has been up for two minutes.
+    # Reset to 0 by the supervisor once it has been up two minutes and Splendid ran healthily.
     echo $((attempts + 1)) >"$S/boot-attempts.new" && mv -f "$S/boot-attempts.new" "$S/boot-attempts"
     sync
   fi

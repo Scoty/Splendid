@@ -71,6 +71,9 @@ struct PosterLoader {
     requests: mpsc::Sender<String>,
     replies: mpsc::Receiver<(String, Option<image::RgbaImage>)>,
     pending: HashSet<String>,
+    /// Cached media pictures that would not decode, and when: tried again after a while, once
+    /// the worker that fetches them has had a chance to download them again.
+    failed: HashMap<String, std::time::Instant>,
 }
 impl PosterLoader {
     fn new() -> Self {
@@ -98,6 +101,11 @@ impl PosterLoader {
                         });
                         if is_poster_cache(&path) {
                             log_image_timing(&path, started, decoded.as_ref());
+                            // A cached picture that won't decode (cut short before downloads
+                            // were saved whole) goes, so the next fetch downloads it again.
+                            if decoded.is_none() {
+                                let _ = std::fs::remove_file(&path);
+                            }
                         }
                         if done.send((path, decoded)).is_err() {
                             break;
@@ -109,7 +117,27 @@ impl PosterLoader {
             requests,
             replies,
             pending: HashSet::new(),
+            failed: HashMap::new(),
         }
+    }
+
+    /// Asks for `path` unless it is decoding already or failed less than half a minute ago.
+    /// True while its pixels are not there.
+    fn want(&mut self, path: &str) -> bool {
+        if self.pending.contains(path)
+            || self
+                .failed
+                .get(path)
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(30))
+        {
+            return true;
+        }
+        if self.requests.send(path.to_owned()).is_err() {
+            return false;
+        }
+        self.failed.remove(path);
+        self.pending.insert(path.to_owned());
+        true
     }
 }
 pub const WHITE: Color = [0.96, 0.96, 0.96, 1.];
@@ -1163,15 +1191,8 @@ impl Renderer {
         }
         if let Some(source) = path.strip_suffix("#async") {
             self.upload_posters();
-            if !self.textures.contains_key(source) {
-                if !self.posters.pending.contains(source)
-                    && self.posters.requests.send(source.to_owned()).is_ok()
-                {
-                    self.posters.pending.insert(source.to_owned());
-                }
-                if self.posters.pending.contains(source) {
-                    return;
-                }
+            if !self.textures.contains_key(source) && self.posters.want(source) {
+                return;
             }
             self.image(source, rect, radius, contain, tint);
             return;
@@ -1228,15 +1249,8 @@ impl Renderer {
             // still decoding never holds a card's banner back.
             _ if is_poster_cache(&path) && !self.textures.contains_key(&path) => {
                 self.upload_posters();
-                if !self.textures.contains_key(&path) {
-                    if !self.posters.pending.contains(&path)
-                        && self.posters.requests.send(path.clone()).is_ok()
-                    {
-                        self.posters.pending.insert(path.clone());
-                    }
-                    if self.posters.pending.contains(&path) {
-                        return;
-                    }
+                if !self.textures.contains_key(&path) && self.posters.want(&path) {
+                    return;
                 }
                 path
             }
@@ -1306,6 +1320,11 @@ impl Renderer {
             });
             if uploaded.is_none() {
                 eprintln!("Artwork {path}: cannot decode");
+                // A cached media picture is tried again later rather than given up on.
+                if is_poster_cache(&path) {
+                    self.posters.failed.insert(path, std::time::Instant::now());
+                    continue;
+                }
             }
             if uploaded.is_some() && is_poster_cache(&path) {
                 self.appeared
@@ -2230,6 +2249,10 @@ impl Renderer {
                     bytes -= t.width as usize * t.height as usize * 4;
                 }
             }
+            // The blurred CPU copy (about 130 KB) goes with its frosted texture.
+            let textures = &self.textures;
+            self.frost_pixels
+                .retain(|source, _| textures.contains_key(&format!("{source}#frost")));
         }
         self.trim_text_geometry();
         self.stats.vector_meshes = self.vectors.values().flatten().count();
@@ -2892,8 +2915,19 @@ fn link(vertex: &str, fragment: &str, attributes: &[&CStr]) -> Result<GLuint, St
 
 /// Opens a picture by its content, not its extension: media serves some
 /// wide art as WebP under a .jpg name.
+/// Pictures come from media servers and the web, so decoding is bounded well below the image
+/// crate's defaults (512 MiB): a hostile or broken file cannot take the TV's memory.
 pub(crate) fn open_image(path: impl AsRef<Path>) -> image::ImageResult<image::DynamicImage> {
-    image::ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()
+    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(image_limits());
+    reader.decode()
+}
+
+/// 8K RGBA fits (7680 × 4320 × 4 = 132 MB); anything larger is refused.
+pub(crate) fn image_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(10_000);
+    limits.max_image_height = Some(10_000);
+    limits.max_alloc = Some(160 * 1024 * 1024);
+    limits
 }

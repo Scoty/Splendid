@@ -29,7 +29,6 @@ pub const PROGRESS: &str = "/var/run/splendid/packages.json";
 pub const INSTALLED: &str = "/var/lib/splendid/packages-installed";
 const RELEASES: &str = "https://github.com/Scoty/Splendid/releases/download/";
 const MAX_SIZE: u64 = 128 * 1024 * 1024;
-const TEMP: &str = "/media/developer/temp";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Package {
@@ -232,12 +231,7 @@ pub fn install(system: &impl System, id: &str, fetch: &mut Fetch<'_>) -> Result<
         })?;
         verify(&package, &bytes)?;
         set(system, id, Some(progress("installing", package.size, None)));
-        system::mkdir(system, TEMP)?;
-        let file = format!("{TEMP}/splendid-{id}-{pid}.ipk");
-        system::write(system, &file, &bytes, 0o644)?;
-        let installed = agent::install_ipk(system, &file);
-        let _ = system::remove(system, &file);
-        installed?;
+        agent::install_verified(system, &bytes, id)?;
         record(system, id, true)?;
         Ok(json!({"installed": id, "version": package.version}))
     })();

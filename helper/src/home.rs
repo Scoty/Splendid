@@ -288,6 +288,7 @@ impl<'a, S: System> Home<'a, S> {
             fields.remove("nativeLifeCycleInterfaceVersion");
         }
         system::write_json(self.system, format!("{STAGE}/appinfo.json"), &manifest)?;
+        // Read by the launcher (src/platform.rs is_home_marker): a tile launch then opens Home.
         system::write(
             self.system,
             format!("{STAGE}/.splendid-home"),
