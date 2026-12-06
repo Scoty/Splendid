@@ -96,6 +96,12 @@ show. LG turns some of these on again by itself, so Splendid checks after each s
 hourly. The page shows what is on now. It never turns anything on: that is for LG's menus, where
 the agreement is shown. Needs root.
 
+Its ad blocker (off until switched on) answers LG's ad, tracking and screen-recognition servers
+with nowhere, for every app, through the TV's hosts file. The file itself is never written:
+Splendid's copy is mounted over it and taken off again when switched off or removed. LG's store,
+updates and the servers that set the TV's clock are never blocked. Apps that use their own DNS
+are not covered.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net

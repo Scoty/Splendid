@@ -53,6 +53,8 @@
 - **Privacy** (`src/privacy.rs`): which kinds of collection to keep off (`privacy` preferences);
   the root helper keeps them off (`helper/src/privacy.rs`, rules in
   `protocol/src/settings/privacy.rs`) and says how it went in `/var/run/splendid/privacy.json`.
+  The ad blocker (`privacy.blocker`) is the helper's too (`helper/src/adblock.rs`): a table of
+  blocked names bind-mounted over `/etc/hosts`, its state in `/var/run/splendid/adblock.json`.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 
