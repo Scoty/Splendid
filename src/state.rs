@@ -3619,6 +3619,11 @@ impl State {
             return vec![];
         }
         if self.keyboard_field == TextField::HomeAddress {
+            if self.ha_address_draft.trim().is_empty() {
+                // Closed without typing: keep the saved address and start nothing.
+                self.ha_address_draft = self.preferences.smart_home.server_url.clone();
+                return vec![];
+            }
             return vec![Effect::HomeAssistant(
                 crate::smart_home::Command::BeginPairing {
                     server: self.ha_address_draft.clone(),
@@ -3692,7 +3697,11 @@ impl State {
             end += 1;
         }
         query.replace_range(start..end, "");
-        if self.keyboard_field == TextField::Location {
+        if self.keyboard_field == TextField::HomeAddress {
+            self.ha_address_draft = query;
+        } else if self.keyboard_field == TextField::YouTubeCode {
+            self.youtube_tv_code = query;
+        } else if self.keyboard_field == TextField::Location {
             self.weather.edit(query);
         } else if self.keyboard_field == TextField::Name {
             self.greeting_name_draft = query;
@@ -3742,6 +3751,11 @@ impl State {
             target_os = "linux",
             target_arch = "arm"
         )) {
+            // The TV keyboard starts empty and its deletes count from its own text, so a
+            // pre-filled address would stay stuck in front of whatever is typed.
+            if field == TextField::HomeAddress {
+                self.ha_address_draft.clear();
+            }
             self.overlay = Some(Overlay::SystemKeyboard);
             self.focus = match field {
                 TextField::HomeAddress => Target::SmartAddress,

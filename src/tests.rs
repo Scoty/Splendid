@@ -3880,3 +3880,33 @@ fn the_staged_home_marker_is_recognised() {
     assert!(!crate::platform::is_home_marker(""));
     assert!(!crate::platform::is_home_marker("com.webos.app.home"));
 }
+
+#[test]
+fn tv_keyboard_deletes_edit_the_home_assistant_address_and_the_youtube_code() {
+    use crate::state::TextField;
+    let mut state = ready();
+    state.query = "netflix".into();
+    for (field, typed, kept) in [
+        (
+            TextField::HomeAddress,
+            "http://ha.locall",
+            "http://ha.local",
+        ),
+        (TextField::YouTubeCode, "1234567890", "123456789"),
+    ] {
+        state.open_keyboard(field);
+        state.overlay = Some(Overlay::SystemKeyboard);
+        state.text(typed);
+        state.delete_surrounding_text(-1, 1);
+        assert_eq!(state.editing_text(), kept);
+    }
+    // The Apps search is untouched.
+    assert_eq!(state.query, "netflix");
+    // Closing the address keyboard without typing keeps the saved address and starts nothing.
+    state.preferences.smart_home.server_url = "http://192.0.2.5:8123".into();
+    state.open_keyboard(TextField::HomeAddress);
+    state.overlay = Some(Overlay::SystemKeyboard);
+    state.ha_address_draft.clear();
+    assert!(state.finish_text_input().is_empty());
+    assert_eq!(state.ha_address_draft, "http://192.0.2.5:8123");
+}
