@@ -816,15 +816,22 @@ pub(crate) fn save_auth(path: &std::path::Path, secrets: &Secrets) -> Result<(),
                 .map_err(|e| e.to_string())?;
         }
         let tmp = path.with_extension("json.tmp");
+        // One left by a save that was cut short (a power cut) would make every later save fail:
+        // remove it (a link is removed, not followed), then create it afresh.
+        let _ = std::fs::remove_file(&tmp);
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&tmp)
             .map_err(|e| e.to_string())?;
-        f.write_all(&serde_json::to_vec(secrets).map_err(|e| e.to_string())?)
+        if let Err(e) = f
+            .write_all(&serde_json::to_vec(secrets).map_err(|e| e.to_string())?)
             .and_then(|_| f.sync_all())
-            .map_err(|e| e.to_string())?;
+        {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
             .map_err(|e| e.to_string())?;
@@ -946,9 +953,14 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(read_auth(&path).is_some());
+        let secrets = read_auth(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        // A temporary file left by a save that was cut short doesn't block the next save.
+        std::fs::write(dir.join("ha-auth.json.tmp"), "half").unwrap();
+        save_auth(&path, &secrets).unwrap();
+        assert!(read_auth(&path).is_some());
+        assert!(!dir.join("ha-auth.json.tmp").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
