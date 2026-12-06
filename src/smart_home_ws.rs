@@ -218,27 +218,37 @@ fn update_entities(data: &Value, entities: &mut HashMap<String, Value>) -> bool 
             changed = true;
         }
     }
+    // A change is `{"+": {"s": state, "a": {added or changed attributes}, ...},
+    // "-": {"a": [removed attribute names]}}` (home-assistant-js-websocket, lib/states.ts).
     if let Some(modified) = map.get("c").and_then(Value::as_object) {
         for (id, delta) in modified {
-            if let Some(entry) = entities.get_mut(id) {
-                if let Some(state) = delta.get("s") {
+            let Some(entry) = entities.get_mut(id) else {
+                continue;
+            };
+            if let Some(added) = delta.get("+") {
+                if let Some(state) = added.get("s") {
                     entry["state"] = state.clone();
+                    changed = true;
                 }
-                if let Some(attributes) = delta.get("a") {
-                    if let Some(new) = attributes.get("+").and_then(Value::as_object) {
-                        for (key, value) in new {
-                            entry["attributes"][key] = value.clone();
-                        }
+                if let Some(new) = added.get("a").and_then(Value::as_object) {
+                    if !entry["attributes"].is_object() {
+                        entry["attributes"] = json!({});
                     }
-                    if let Some(old) = attributes.get("-").and_then(Value::as_array) {
-                        for key in old.iter().filter_map(Value::as_str) {
-                            if let Some(attrs) = entry["attributes"].as_object_mut() {
-                                attrs.remove(key);
-                            }
-                        }
+                    for (key, value) in new {
+                        entry["attributes"][key] = value.clone();
                     }
+                    changed = true;
                 }
-                changed = true;
+            }
+            if let Some(old) = delta
+                .get("-")
+                .and_then(|removed| removed.get("a"))
+                .and_then(Value::as_array)
+                && let Some(attrs) = entry["attributes"].as_object_mut()
+            {
+                for key in old.iter().filter_map(Value::as_str) {
+                    changed |= attrs.remove(key).is_some();
+                }
             }
         }
     }
@@ -420,11 +430,23 @@ mod tests {
             &mut data
         ));
         assert_eq!(data["light.desk"]["state"], "on");
+        // Home Assistant's own shape: what changed under "+", removed attributes under "-".
         assert!(update_entities(
-            &json!({"c":{"light.desk":{"s":"off","a":{"+":{"brightness":0}}}}}),
+            &json!({"c":{"light.desk":{"+":{"s":"off","a":{"brightness":0},"lc":1.7e9}}}}),
             &mut data
         ));
+        assert_eq!(data["light.desk"]["state"], "off");
         assert_eq!(data["light.desk"]["attributes"]["brightness"], 0);
+        assert!(update_entities(
+            &json!({"c":{"light.desk":{"+":{"lu":1.7e9},"-":{"a":["brightness"]}}}}),
+            &mut data
+        ));
+        assert!(data["light.desk"]["attributes"].get("brightness").is_none());
+        // Only a time stamp moved, or the entity is unknown: nothing to redraw.
+        assert!(!update_entities(
+            &json!({"c":{"light.desk":{"+":{"lu":1.8e9}},"light.other":{"+":{"s":"on"}}}}),
+            &mut data
+        ));
         assert!(update_entities(&json!({"r":["light.desk"]}), &mut data));
         assert!(data.is_empty());
     }
