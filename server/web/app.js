@@ -923,4 +923,23 @@ window.addEventListener('hashchange', () => {
   if (state.follow) stopFollow(state.follow.split(':')[0]);
   route();
 });
-window.addEventListener('DOMContentLoaded', route);
+// Over plain HTTP from another machine the admin token crosses the network readable by anyone who
+// can watch it, and the admin token can install builds that run as root on every paired TV.
+function plainHttpWarning() {
+  const loopback = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
+  if (location.protocol !== 'http:' || loopback.test(location.hostname)) return;
+  const note = h(
+    'p',
+    { class: 'unencrypted', role: 'note' },
+    h('strong', {}, 'Not encrypted. '),
+    'This page uses plain HTTP, so anyone who can watch your network can read the admin token, ' +
+      'and the admin token can install builds that run as root on every paired TV. ' +
+      'Put the server behind an HTTPS reverse proxy and open it at its https:// address.',
+  );
+  document.querySelector('header.bar').after(note);
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  plainHttpWarning();
+  route();
+});

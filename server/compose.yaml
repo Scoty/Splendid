@@ -9,7 +9,8 @@
 # out to this server; nothing new listens on the TV.
 #
 # ⚠️ Don't make it reachable from the internet: no port forwarding, no tunnel. It can restart,
-# reconfigure and install builds on your TVs. It uses plain HTTP: for encryption, put it behind
+# reconfigure and install builds on your TVs. It uses plain HTTP, so anyone who can watch your
+# network can read the admin token, which is as good as root on every paired TV: put it behind
 # your own HTTPS reverse proxy and set SPLENDID_PUBLIC_URL to the proxy's https:// address.
 services:
   splendid-server:
