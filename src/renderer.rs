@@ -2230,6 +2230,10 @@ impl Renderer {
                     bytes -= t.width as usize * t.height as usize * 4;
                 }
             }
+            // The blurred CPU copy (about 130 KB) goes with its frosted texture.
+            let textures = &self.textures;
+            self.frost_pixels
+                .retain(|source, _| textures.contains_key(&format!("{source}#frost")));
         }
         self.trim_text_geometry();
         self.stats.vector_meshes = self.vectors.values().flatten().count();
