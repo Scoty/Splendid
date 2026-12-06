@@ -2370,8 +2370,10 @@ fn run() -> Result<(), String> {
             drivers.join(", ")
         ));
     }
-    let ui_sound = ui_sound::UiSound::new(&sdl);
-    let sounds_on = |state: &State| state.preferences.ui_sounds && ui_sound.is_some();
+    // UI sound opens after the first frame, and only while UI sounds are on: Home needs no
+    // audio to appear, and opening PulseAudio takes its time (longest at boot). It closes while
+    // Home is hidden, as an open device streams silence (three busy threads behind every app).
+    let mut ui_sound = ui_sound::Lazy::default();
     let video = sdl.video().map_err(|error| {
         format!(
             "SDL video initialization: {error}; drivers: {}; XDG_RUNTIME_DIR={:?}; WAYLAND_DISPLAY={:?}",
@@ -3337,6 +3339,7 @@ fn run() -> Result<(), String> {
                 } if window_id == window.id() => match win_event {
                     WindowEvent::Hidden | WindowEvent::Minimized => {
                         visible = false;
+                        ui_sound.close();
                         press = None;
                         drag = None;
                         if matches!(state.overlay, Some(Overlay::SystemKeyboard)) {
@@ -3464,9 +3467,9 @@ fn run() -> Result<(), String> {
                         }
                         _ => {}
                     }
-                    if sounds_on(&state)
+                    if state.preferences.ui_sounds
                         && (state.focus != focus_before || state.page != page_before)
-                        && let Some(sound) = &ui_sound
+                        && let Some(sound) = ui_sound.get()
                     {
                         sound.tick();
                     }
@@ -3481,8 +3484,8 @@ fn run() -> Result<(), String> {
                         && held.target == state.focus
                     {
                         pending = state.activate();
-                        if sounds_on(&state)
-                            && let Some(sound) = &ui_sound
+                        if state.preferences.ui_sounds
+                            && let Some(sound) = ui_sound.get()
                         {
                             sound.select();
                         }
@@ -4208,6 +4211,8 @@ fn run() -> Result<(), String> {
                     }
                 }
                 presented += 1;
+                // After a frame is up, never before: see `ui_sound` above.
+                ui_sound.open_if(&sdl, state.preferences.ui_sounds);
                 if let Some(limit) = prof_slow {
                     let now = Instant::now();
                     if let Some(previous) = slow_at {
