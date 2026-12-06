@@ -60,7 +60,7 @@ HDMI preview are add-ons: switch off what you do not use and Splendid stops star
 **TV controls** (from GlassHouse, in Splendid's style)
 
 Picture mode, OLED light, energy saving, sound output, sleep timer, screen shift and logo luminance
-(OLED care), panel hours, Quick Start+, LG's ads and promotions, blocking firmware updates, screen
+(OLED care), panel hours, Quick Start+, LG's ads and promotions, Smart Tips, blocking firmware updates, screen
 off, the screen saver, restart and power off, under Settings › System › TV controls.
 
 **Home and apps** (also from GlassHouse)
@@ -87,6 +87,14 @@ or any app on the TV, and all but ? can do nothing, under Settings › System �
 from the server page. Splendid changes them in LG's own settings and puts LG's back when you
 choose "As LG has it" or remove it. Needs root and webOS 11; a TV with the older key handling says
 so and is left as it is.
+
+**Privacy** (also from GlassHouse)
+
+Settings › System › Privacy keeps what LG collects off: viewing information (Live Plus and screen
+content recognition), ad tracking, usage reports, and LG's log uploads, which its menus don't
+show. LG turns some of these on again by itself, so Splendid checks after each switch-on and
+hourly. The page shows what is on now. It never turns anything on: that is for LG's menus, where
+the agreement is shown. Needs root.
 
 **Remote debugging**
 

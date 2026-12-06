@@ -50,6 +50,9 @@
   Hub and ? open, kept as preferences (`remote_keys`). The root helper carries them out in LG's
   own settings and keeps them there (`helper/src/remote_keys.rs`); the launcher reads how that
   went from `/var/run/splendid/remote-keys.json` while the page is open.
+- **Privacy** (`src/privacy.rs`): which kinds of collection to keep off (`privacy` preferences);
+  the root helper keeps them off (`helper/src/privacy.rs`, rules in
+  `protocol/src/settings/privacy.rs`) and says how it went in `/var/run/splendid/privacy.json`.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 
