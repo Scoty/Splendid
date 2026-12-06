@@ -369,7 +369,11 @@ pub fn load(path: &Path) -> Result<Preferences, String> {
             preferences.sanitize();
             Ok(preferences)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Preferences::default()),
+        // No settings file: a first start, which opens the setup.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Preferences {
+            setup_pending: true,
+            ..Preferences::default()
+        }),
         Err(e) => Err(format!("Preferences could not be read: {e}")),
     }
 }

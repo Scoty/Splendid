@@ -323,6 +323,10 @@ pub struct Preferences {
     pub tv_saver_handoff: bool,
     /// Hours without the remote on Home before the TV turns itself off (0 = never).
     pub idle_off_hours: u8,
+    /// The first-run setup is still to be done: Splendid started without a settings file, and
+    /// the setup was neither finished nor skipped. A file saved before the setup existed reads
+    /// as false, so an update never asks again.
+    pub setup_pending: bool,
 }
 
 impl Default for Preferences {
@@ -377,6 +381,7 @@ impl Default for Preferences {
             pixel_shift: true,
             tv_saver_handoff: true,
             idle_off_hours: 0,
+            setup_pending: false,
         }
     }
 }

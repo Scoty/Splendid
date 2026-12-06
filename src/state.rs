@@ -35,6 +35,8 @@ pub const CAMERA_WAIT: f32 = 8.;
 pub const SCENE_FIRED: f32 = 2.;
 pub const SMART_REVEAL_TOP: f32 = 186.;
 pub const SYSTEM_SECTION: usize = 5;
+/// Settings › General › Run setup again.
+pub const RUN_SETUP_ROW: usize = 16;
 /// Rows of Settings › System › Splendid as Home.
 pub const HOME_ROWS: usize = 5;
 pub const APPEARANCE_SECTION: usize = 6;
@@ -229,6 +231,19 @@ pub enum Target {
     PlayerNextEpisode,
     PlayerClose,
     PlayerPanelClose,
+    /// Setup: the step's main button (Continue, Get started, Done), Back, Skip, a choice
+    /// (language, greeting, clock), the name and place fields, Search, a place found, a
+    /// temperature unit, an app card (index in the TV's app list).
+    SetupNext,
+    SetupBack,
+    SetupSkip,
+    SetupChoice(usize),
+    SetupName,
+    SetupQuery,
+    SetupSearch,
+    SetupPlace(usize),
+    SetupUnit(usize),
+    SetupApp(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -517,6 +532,10 @@ pub struct State {
     /// The Library page opened from a row's View Library card.
     pub library: Option<crate::library::Library>,
     pub library_closing: Option<(Box<crate::library::Library>, Instant)>,
+    /// The setup over Home (first start, or Settings › General › Run setup again), and one
+    /// fading out after it closed.
+    pub setup: Option<crate::setup::Setup>,
+    pub setup_closing: Option<(Box<crate::setup::Setup>, Instant)>,
     pub page: Page,
     pub focus: Target,
     pub inventory: Inventory,
@@ -741,6 +760,8 @@ impl State {
             music: Default::default(),
             library: None,
             library_closing: None,
+            setup: None,
+            setup_closing: None,
             query: String::new(),
             filter: 0,
             section: 0,
@@ -1486,6 +1507,7 @@ impl State {
         self.movie_tick();
         self.album_tick();
         self.library_tick();
+        self.setup_tick();
         if !self.preferences.reduced_motion && self.kinetic_velocity.abs() >= 3. {
             let dt = self.kinetic_last.elapsed().as_secs_f32().min(0.05);
             self.kinetic_last = Instant::now();
@@ -1721,6 +1743,7 @@ impl State {
             || self.album_closing.is_some()
             || self.library.as_ref().is_some_and(|l| l.animating())
             || self.library_closing.is_some()
+            || self.setup_animating()
             || self
                 .bounce
                 .is_some_and(|(_, _, start)| start.elapsed().as_secs_f32() < BOUNCE_TIME)
@@ -1998,6 +2021,12 @@ impl State {
         if self.page == Page::Home {
             self.scroll_favorites(0.);
         }
+        // The app list changed under the setup's grid.
+        if let Target::SetupApp(index) = self.focus
+            && index >= self.inventory.apps.len()
+        {
+            self.focus = self.setup_entry();
+        }
         if let Target::App(id) = &self.focus
             && !self.apps().iter().any(|app| &app.id == id)
         {
@@ -2015,6 +2044,9 @@ impl State {
     }
 
     pub fn first_content(&self) -> Target {
+        if self.setup.is_some() {
+            return self.setup_entry();
+        }
         match self.page {
             Page::Home => self
                 .apps()
@@ -2480,6 +2512,9 @@ impl State {
         if matches!(self.overlay, Some(Overlay::SystemKeyboard)) {
             // The TV keyboard owns its arrows until Done/Back dismisses it.
             return vec![];
+        }
+        if self.setup.is_some() && self.overlay.is_none() {
+            return self.setup_direction(direction, controls);
         }
         if let Some(effects) = self.mini_direction(direction, controls) {
             return effects;
@@ -3164,7 +3199,7 @@ impl State {
             }
             if matches!(
                 self.focus,
-                Target::Setting(0 | 1 | 4 | 6)
+                Target::Setting(0 | 1 | 4 | 6 | RUN_SETUP_ROW)
                     | Target::InputMode(_)
                     | Target::WeatherLocation
                     | Target::WeatherTemperature
@@ -3457,6 +3492,10 @@ impl State {
     }
 
     pub fn hold(&mut self) -> Vec<Effect> {
+        // In the setup a long press is a press: there is nothing to move or open.
+        if self.setup.is_some() && self.overlay.is_none() {
+            return self.activate();
+        }
         if self.widget_hold() {
             return vec![];
         }
@@ -3636,6 +3675,9 @@ impl State {
     }
 
     fn commit_text_input(&mut self) -> Vec<Effect> {
+        if self.setup.is_some() && self.keyboard_field == TextField::Location {
+            return self.setup_text_done();
+        }
         if self.keyboard_field == TextField::Library {
             self.library_commit_search();
             return vec![];
@@ -3786,7 +3828,7 @@ impl State {
                 self.ha_address_draft.clear();
             }
             self.overlay = Some(Overlay::SystemKeyboard);
-            self.focus = match field {
+            self.focus = self.setup_text_target(field).unwrap_or(match field {
                 TextField::HomeAddress => Target::SmartAddress,
                 TextField::YouTubeCode => Target::WatchingRow(1),
                 TextField::Location => Target::WeatherQuery,
@@ -3794,7 +3836,7 @@ impl State {
                 TextField::InputName => Target::InputRename,
                 TextField::Apps => Target::Search,
                 TextField::Library => Target::LibSearch,
-            };
+            });
             self.panel_started = None;
             self.dirty = true;
             return;
@@ -3817,6 +3859,9 @@ impl State {
         self.dirty = true;
     }
     fn keyboard_return(&self) -> Target {
+        if let Some(target) = self.setup_text_target(self.keyboard_field) {
+            return target;
+        }
         match self.keyboard_field {
             TextField::HomeAddress => Target::SmartAddress,
             TextField::YouTubeCode => Target::WatchingRow(1),
@@ -3832,6 +3877,12 @@ impl State {
         if self.ambient_on() {
             self.leave_ambient();
             return vec![];
+        }
+        if self.setup.is_some()
+            && self.overlay.is_none()
+            && let Some(effects) = self.setup_activate()
+        {
+            return effects;
         }
         if self.page == Page::Home && self.focus == Target::VideoTitle && !self.ambient_on() {
             // The caption gives a short press, then the interface clears away.
@@ -4860,6 +4911,10 @@ impl State {
                         return vec![];
                     }
                     8 => return vec![Effect::Launch("uk.scoty.splendid.aerials".into())],
+                    RUN_SETUP_ROW => {
+                        self.open_setup(true);
+                        return vec![];
+                    }
                     6 => {
                         self.subpage = Some(Subpage::Greeting);
                         self.focus = Target::GreetingStyle;
@@ -5218,6 +5273,9 @@ impl State {
             self.focus = self.keyboard_return();
             return self.commit_text_input();
         }
+        if self.setup.is_some() {
+            return self.setup_back();
+        }
         if self.library.is_some() {
             self.library_back();
             return vec![];
@@ -5522,6 +5580,7 @@ impl State {
             && self.movie.is_none()
             && self.album.is_none()
             && self.library.is_none()
+            && self.setup.is_none()
             && self.overlay.is_none()
             && self.ha_detail.is_none()
             && self.ha_camera.is_none()

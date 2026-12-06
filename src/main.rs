@@ -31,6 +31,7 @@ mod renderer;
 mod safety_link;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
+mod setup;
 mod smart_home;
 mod smart_home_pairing;
 mod smart_home_ws;
@@ -707,6 +708,10 @@ fn script(
             state.open_settings();
             vec![]
         }
+        "setup" => {
+            state.open_setup(false);
+            vec![]
+        }
         "up" => state.direction(Direction::Up, controls),
         "down" => state.direction(Direction::Down, controls),
         "left" => state.direction(Direction::Left, controls),
@@ -747,6 +752,10 @@ fn script(
                 state.keyboard_field
             } else {
                 match state.subpage {
+                    _ if state.setup.is_some() => match state.focus {
+                        Target::SetupName => state::TextField::Name,
+                        _ => state::TextField::Location,
+                    },
                     Some(state::Subpage::Greeting) => state::TextField::Name,
                     Some(state::Subpage::WeatherLocation) => state::TextField::Location,
                     Some(state::Subpage::Input(_)) => state::TextField::InputName,
@@ -1952,6 +1961,12 @@ fn run() -> Result<(), String> {
         state.notify(
             "Safe start after repeated crashes: add-ons are paused. Settings › System › Splendid as Home",
         );
+    }
+    // First start (no settings file yet): the setup opens over Home. Not in a safe start, so a
+    // setup that crashed can't keep Home away. A scripted run starts from a known Home instead;
+    // its `setup` action opens it.
+    if state.preferences.setup_pending && options.script.is_empty() && !state.safe_start {
+        state.open_setup(false);
     }
     let mut heartbeat = safety_link::Heartbeat::new(run_dir.clone());
     // A first beat before the window and GL context: a launcher that dies while they start is
@@ -3507,6 +3522,13 @@ fn run() -> Result<(), String> {
                             } else {
                                 d.previous.1 - py
                             };
+                            if state.setup.is_some() {
+                                // Setup: a drag moves the app grid, never Home under it.
+                                state.setup_wheel(d.previous.1 - py);
+                                d.previous = (px, py);
+                                press = None;
+                                continue;
+                            }
                             if state.library.is_some() && state.movie.is_none() {
                                 state.library_drag(d.previous.1 - py);
                                 let seconds = d.previous_at.elapsed().as_secs_f32().max(0.006);
@@ -3650,6 +3672,8 @@ fn run() -> Result<(), String> {
                     {
                         state.library_release(d.velocity);
                         press = None;
+                    } else if state.setup.is_some() && drag.take_if(|d| d.moved).is_some() {
+                        press = None;
                     } else if let Some(d) = drag.take()
                         && d.moved
                     {
@@ -3730,6 +3754,12 @@ fn run() -> Result<(), String> {
                         });
                     let steps = (if x != 0 { x } else { -y }) as f32;
                     state.movie_wheel(movie_scroll(&state, over_similar || x != 0), steps);
+                    press = None;
+                    state.pointer = true;
+                }
+                Event::MouseWheel { y, .. } if state.overlay.is_none() && state.setup.is_some() => {
+                    // Setup: the wheel moves the app grid; focus stays put.
+                    state.setup_wheel(-y as f32 * 150.);
                     press = None;
                     state.pointer = true;
                 }

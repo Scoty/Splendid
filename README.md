@@ -20,6 +20,8 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
   YouTube to add what you watched on your other devices.
 - Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
 - One accent colour or gradient across the launcher and both players; fonts and UI resolution.
+- A short setup on first start: language, greeting, clock, weather place and your favorite apps.
+  Run it again any time from Settings › General.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
   temperature, OLED panel hours, uptime, storage wear), Home Assistant, **Home climate** (rooms,
   heating and air), HDMI preview, crypto.
