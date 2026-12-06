@@ -68,7 +68,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::HomeApps,
         title: "Home and apps",
         path: "Settings › System › TV controls",
-        summary: "Ready apps, remote battery, OLED care on Home, idle power-off",
+        summary: "Ready apps, remote battery, OLED care on Home, idle power-off, watch time",
     },
     PageInfo {
         page: Page::Playback,
@@ -696,6 +696,15 @@ pub const SETTINGS: &[Setting] = &[
         pref("/idle_off_hours", Raw::Number(0)),
     )
     .desc("After this long without the remote on Splendid"),
+    s(
+        "home.watch_time",
+        HomeApps,
+        "Record watch time",
+        TOGGLE,
+        pref("/watch_time", Raw::Flag(false)),
+    )
+    .desc("Time per app and input, kept 35 days on the TV for the server's Metrics. Off deletes it")
+    .root(),
     // Playback
     s(
         "playback.player",

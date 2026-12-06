@@ -102,6 +102,8 @@ pub struct Supervisor<'a, S: System> {
     agent_backoff: u64,
     agent_next: u64,
     played: crate::played::Tracker,
+    /// Watch time, when the person turned it on.
+    watch: crate::watch::Recorder,
     /// `splendid-helper youtube` while the YouTube app is in front.
     youtube: Option<Child>,
     youtube_next: u64,
@@ -169,6 +171,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             agent_backoff: 5_000,
             agent_next: 0,
             played: crate::played::Tracker::default(),
+            watch: crate::watch::Recorder::default(),
             youtube: None,
             registration: None,
             registration_next: 0,
@@ -271,6 +274,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
 
         if self.reap(now) {
+            self.watch.flush(system);
             return Next::Exit;
         }
 
@@ -308,6 +312,10 @@ impl<'a, S: System> Supervisor<'a, S> {
             let users = self.launcher_users();
             let front = self.track_played(now, &users);
             self.retire_old_launchers(now, front.as_deref());
+            if self.watch.on(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.watch.update(system, seen.as_deref());
+            }
             self.keep_ready(now, &users, front);
             if self.replaced() {
                 self.stop_children();
@@ -444,6 +452,7 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// Before handing over to a new helper: what this supervisor started ends with it, so the
     /// new one does not find them still running beside its own.
     fn stop_children(&mut self) {
+        self.watch.flush(self.system);
         self.stop_agent();
         self.stop_youtube();
         if let Some((_, mut child)) = self.registration.take() {

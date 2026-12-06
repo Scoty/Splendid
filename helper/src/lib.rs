@@ -24,6 +24,7 @@ pub mod supervise;
 pub mod system;
 pub mod telemetry;
 pub mod warmup;
+pub mod watch;
 pub mod webos;
 pub mod youtube;
 

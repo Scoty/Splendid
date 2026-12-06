@@ -2706,3 +2706,75 @@ mod ready {
         assert_eq!(saved["recent"], json!([]));
     }
 }
+
+// ---------------------------------------------------------------- watch time
+
+mod watch_time {
+    use super::*;
+    use crate::watch;
+
+    fn preferences(f: &Fixture, on: bool) {
+        f.put_json(
+            "/media/developer/uk.scoty.splendid/preferences.json",
+            json!({ "watch_time": on }),
+        );
+    }
+
+    #[test]
+    fn watch_time_counts_seconds_in_front_and_not_asleep() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut recorder = watch::Recorder::default();
+        assert!(!recorder.on(&f));
+        preferences(&f, true);
+        f.advance(60_000);
+        assert!(recorder.on(&f));
+        for _ in 0..4 {
+            f.reply(
+                "getPowerState",
+                Ok(json!({"returnValue": true, "state": "Active"})),
+            );
+        }
+        recorder.update(&f, Some("com.netflix.app"));
+        for _ in 0..6 {
+            f.advance(5_000);
+            recorder.update(&f, Some("com.netflix.app"));
+        }
+        // Asleep: a long gap counts for nothing.
+        f.advance(600_000);
+        recorder.update(&f, Some("com.netflix.app"));
+        let live = watch::read(&f);
+        assert!(live.on);
+        let total: u32 = live
+            .hours
+            .values()
+            .filter_map(|h| h.get("com.netflix.app"))
+            .sum();
+        assert_eq!(total, 30);
+        // Saved to flash after ten minutes.
+        assert!(system::exists(&f, watch::STORE));
+
+        // Off deletes the record.
+        preferences(&f, false);
+        f.advance(60_000);
+        assert!(!recorder.on(&f));
+        assert!(!system::exists(&f, watch::STORE));
+        assert!(!system::exists(&f, watch::LIVE));
+        assert!(watch::read(&f).hours.is_empty());
+    }
+
+    #[test]
+    fn the_supervisor_records_watch_time_only_when_asked() {
+        let f = Fixture::new();
+        enabled(&f);
+        let mut s = supervisor(&f);
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        for _ in 0..3 {
+            s.tick(&[]);
+            f.advance(5_000);
+        }
+        assert!(!f.calls().iter().any(|c| c.contains("getPowerState")));
+        assert!(!system::exists(&f, watch::LIVE));
+    }
+}

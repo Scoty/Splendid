@@ -329,6 +329,9 @@ pub struct Preferences {
     pub tv_saver_handoff: bool,
     /// Hours without the remote on Home before the TV turns itself off (0 = never).
     pub idle_off_hours: u8,
+    /// The root helper records how long each app and input is on screen (helper/src/watch.rs),
+    /// for the server's Metrics › Watch time. Off deletes the record.
+    pub watch_time: bool,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
     /// in place of LG's preload list (0: LG's own list).
     pub ready_apps: u8,
@@ -396,6 +399,7 @@ impl Default for Preferences {
             pixel_shift: true,
             tv_saver_handoff: true,
             idle_off_hours: 0,
+            watch_time: false,
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
