@@ -55,7 +55,27 @@ Without Docker: `cargo run --release -p splendid-server` (it then listens on 127
 
 ## What the page can do
 
-Each TV's page has two tabs: **Control** (below) and **Settings**.
+Each TV's page has three tabs: **Control** (below), **Metrics** and **Settings**.
+
+- **Metrics** (after GlassHouse's Metrics screen), with Volume, Mute and a Remote at the top:
+  - _Overview_: SoC temperature with its lowest and highest in the last hour and the CPU and GPU
+    clocks; CPU use per core (parked cores shown as such) and its split; memory, cache and swap
+    (zram); network rate, Wi-Fi signal and totals; app storage and flash health; the Magic
+    Remote's battery, model and signal; what is on screen (the input, its resolution and refresh,
+    HDR, Game mode, VRR, ALLM); panel hours, uptime and what switched the TV on.
+  - _Performance_: CPU, memory, temperature, clock and network over 5 minutes, an hour or 24
+    hours (the server keeps an hour of 5 s points and a day of minute means for each TV).
+  - _Storage_: partitions, the eMMC's own wear estimate and the apps using the most memory.
+  - _HDMI_: each input with a signal: resolution and refresh, colour format and depth, the
+    deepest colour the link could carry, pixel clock, the link (TMDS or FRL) and how full it is,
+    HDCP, VRR, ALLM, QMS, DSC, Dolby Vision, link errors.
+  - _Watch time_ (when **Record watch time** is on): time per app and input for today, 7 or 30
+    days, and the last 14 days. Off by default; turning it off deletes the record.
+  - _System info_: model, webOS and firmware, board and SoC, panel, Splendid and Homebrew Channel
+    versions, kernel, network addresses.
+
+  The live numbers come from the telemetry every TV sends; the rest is read from the TV only
+  while the tab is open. A TV with an older Splendid shows the live numbers only.
 
 - **Settings**: every setting of Splendid's own Settings on the TV, and the TV controls
   (picture mode, OLED light, energy saving, sound output, sleep timer, screen shift, logo
@@ -140,8 +160,15 @@ server. JSON over WebSocket at `/api/agent`, `Authorization: Bearer <device toke
 
 Commands: `status`, `telemetry`, `logs`, `follow`, `restart`, `lg-home`, `stock`, `resume`,
 `rollback`, `key`, `screenshot`, `install`, `get-preferences`, `set-preferences`, `launch`,
-`reboot`, `get-settings`, `set-settings`. Builds are downloaded from `/api/builds/<file>.ipk` with
-the device token.
+`reboot`, `get-settings`, `set-settings`, `metrics`, `watch-time`. Builds are downloaded from
+`/api/builds/<file>.ipk` with the device token.
+
+`metrics` answers `protocol::metrics::Metrics`: system info, what is on screen, the remote, each
+HDMI input (from the TV's HDMI status files, the way GlassHouse reads them), storage, flash
+health, network and the apps using the most memory. Luna answers are kept for a minute or more,
+so the page asking every few seconds costs the TV about two luna calls. `watch-time` answers
+seconds per app per UTC hour for the last 35 days, with the apps' names. The page uses them only
+when `hello.commands` lists them.
 
 Settings follow one schema, `protocol/src/settings.rs`: each setting's id, page, kind (toggle,
 choice, number, text, action, info) and where its value lives (a Splendid preference, an LG

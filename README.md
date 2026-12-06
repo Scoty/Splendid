@@ -24,7 +24,8 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
   Run it again any time from Settings › General.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
   temperature, OLED panel hours, uptime, storage wear), Home Assistant, **Home climate** (rooms,
-  heating and air), HDMI preview, crypto.
+  heating and air), HDMI preview, crypto. Settings › System › TV status shows all of it, per
+  core and with the last five minutes, plus clock, swap, app storage and Wi-Fi signal.
 - **Smart Home tab** (Home Assistant): scenes, cameras and devices, plus **Heating** (each room's
   temperature, target, humidity, heating demand and open windows; set the target, back to the
   schedule; Tado-style Boost / Resume buttons; the boiler), **Air** (purifiers and air sensors:
@@ -81,8 +82,10 @@ off, the screen saver, restart and power off, under Settings › System › TV c
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net
-on one page, with restart, roll back, remote keys and build installs. See
-[docs/REMOTE.md](docs/REMOTE.md).
+on one page, with restart, roll back, remote keys and build installs; a **Metrics** tab like
+GlassHouse's (per-core CPU, temperature, memory, network, storage and flash health, each HDMI
+input's signal, the Magic Remote, watch time, system info, and 24 hours of charts); and every
+setting of the TV's Settings. See [docs/REMOTE.md](docs/REMOTE.md).
 
 ![Server](docs/screenshots/server.jpg)
 
@@ -182,6 +185,8 @@ More in [development.md](development.md), [docs/ARCHITECTURE.md](docs/ARCHITECTU
 
 - No analytics, no accounts, no ads. The TV status widget and the remote server read the TV's own
   numbers and send them nowhere you did not set up.
+- Watch time (for the server's Metrics) is off unless you turn on Settings › System › TV controls
+  › Record watch time. It stays on the TV, readable by root alone, and turning it off deletes it.
 - Continue watching keeps its record on the TV: which apps were in front and when, and the YouTube
   videos this TV played (ids and positions). Titles and thumbnails come from YouTube's public pages;
   nothing is sent anywhere else. Switch the add-on off and nothing is recorded. The optional
