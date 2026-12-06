@@ -120,11 +120,15 @@ jobs:
           key: smoke
       - name: Finish installing desktop and asset dependencies
         run: tools/ci/background.sh wait apt
-      - name: Generate native assets
+      - name: Start generating native assets
         if: steps.assets.outputs.cache-hit != 'true'
-        run: pnpm assets
+        # In the background, while the launcher builds: the build does not read them.
+        run: tools/ci/background.sh start assets pnpm assets
       - name: Build the launcher for the smoke tests
         run: cargo build --locked --package splendid --profile smoke
+      - name: Finish generating native assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: tools/ci/background.sh wait assets
       - name: Exercise desktop rendering and mocked weather
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -197,6 +201,8 @@ jobs:
           [ ${#need[@]} -eq 0 ] || tools/ci/apt-install.sh "${need[@]}"
       - name: Generate native assets
         if: steps.assets.outputs.cache-hit != 'true'
+        # Not beside the cross-build, unlike in the smoke job: together the two took over twice as long
+        # as one after the other (the release build's LTO and the font tools' process pool).
         run: pnpm assets
       - name: Finish setting up the webOS SDK
         run: tools/ci/background.sh wait sdk

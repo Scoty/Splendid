@@ -449,7 +449,8 @@ which cross-links with a pinned Linux SDK, inspects/normalizes the actual ARM IP
 checksums/feed. Generated assets are cached by what `pnpm assets` reads (its tools, sources, lock
 files and the app version), the TV build's Rust dependencies by the toolchain pins in
 `tools/webos-sdk.json`, and Ubuntu's .debs per runner image. Package installs and the SDK download
-run in the background (`tools/ci/`) while the toolchains are set up. A newer push cancels a run still
+run in the background (`tools/ci/`) while the toolchains are set up, and the smoke job
+regenerates missing assets while it builds the launcher. A newer push cancels a run still
 going (release tags always finish). It uploads release/rendering artifacts on PRs,
 main-branch pushes and manual runs. `pnpm check` also validates synchronized release versions,
 and `pnpm test:release` covers version synchronization and the publish gate, including the real
