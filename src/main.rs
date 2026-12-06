@@ -1882,6 +1882,10 @@ fn run() -> Result<(), String> {
         if !options.webos_home && platform::redirect_to_home()? {
             return Ok(());
         }
+        // stderr goes to the launcher log from here on, so the log also has what happens before
+        // the safety net starts: which settings folder was chosen ("Splendid persistent
+        // storage:"), settings that had to be recovered, asset problems.
+        safety_link::capture_log(safety_link::run_dir(webos).as_deref());
         let surface_id = if options.webos_home {
             platform::HOME_ID
         } else {
@@ -1939,13 +1943,11 @@ fn run() -> Result<(), String> {
     if let Some(note) = preferences_note {
         state.notify(note);
     }
-    // The safety net: run directory, log capture and safe start after repeated crashes.
+    // The safety net: run directory and safe start after repeated crashes (the log is captured
+    // at the start of run).
     let run_dir = safety_link::run_dir(webos);
-    if webos {
-        safety_link::capture_log(run_dir.as_deref());
-        if options.webos_home {
-            safety_link::announce_relaunch_signal(run_dir.as_deref());
-        }
+    if webos && options.webos_home {
+        safety_link::announce_relaunch_signal(run_dir.as_deref());
     }
     state.safe_start = safety_link::degraded(run_dir.as_deref());
     if state.safe_start {
