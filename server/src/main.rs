@@ -200,20 +200,21 @@ fn subprotocol_token(headers: &HeaderMap) -> &str {
         .unwrap_or("")
 }
 
-/// Admin token check for the browser API; wrong tokens wait a second.
-async fn admin(app: &App, headers: &HeaderMap) -> Result<(), Response> {
+/// Admin token check for the browser API; wrong tokens wait a second. The refusal is boxed: a
+/// `Response` is large, and the check passes far more often than not.
+async fn admin(app: &App, headers: &HeaderMap) -> Result<(), Box<Response>> {
     check_admin(app, bearer(headers).unwrap_or("")).await
 }
 
-async fn check_admin(app: &App, given: &str) -> Result<(), Response> {
+async fn check_admin(app: &App, given: &str) -> Result<(), Box<Response>> {
     if store::same(given, &app.admin) {
         return Ok(());
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
-    Err(error(
+    Err(Box::new(error(
         StatusCode::UNAUTHORIZED,
         "Pair this browser with the link from the server log",
-    ))
+    )))
 }
 
 fn page(kind: &'static str, body: &'static str) -> impl IntoResponse {
@@ -228,7 +229,7 @@ fn page(kind: &'static str, body: &'static str) -> impl IntoResponse {
 
 async fn devices(State(app): State<Shared>, headers: HeaderMap) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     let list: Vec<Value> = app
         .store
@@ -256,7 +257,7 @@ async fn add_device(
     Json(body): Json<NewDevice>,
 ) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     let name = body.name.trim();
     if name.is_empty() {
@@ -281,7 +282,7 @@ async fn remove_device(
     Path(id): Path<String>,
 ) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     match app.store.remove_device(&id) {
         Ok(true) => {
@@ -299,7 +300,7 @@ fn known(app: &App, id: &str) -> bool {
 
 async fn device(State(app): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     if !known(&app, &id) {
         return error(StatusCode::NOT_FOUND, "No such TV");
@@ -321,7 +322,7 @@ async fn logs(
     Query(q): Query<LogQuery>,
 ) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     Json(json!({"lines": app.hub.logs(&id, q.source)})).into_response()
 }
@@ -340,7 +341,7 @@ async fn command(
     Json(body): Json<CommandBody>,
 ) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     if !known(&app, &id) {
         return error(StatusCode::NOT_FOUND, "No such TV");
@@ -396,7 +397,7 @@ async fn upload(
 ) -> Response {
     // The token is checked before a single byte of the body is read.
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     let Some(path) = app.store.build_path(&q.name) else {
         return error(StatusCode::BAD_REQUEST, "Use a plain .ipk file name");
@@ -466,7 +467,7 @@ async fn receive_build(
 
 async fn builds(State(app): State<Shared>, headers: HeaderMap) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     Json(json!({"builds": app.store.builds()})).into_response()
 }
@@ -477,7 +478,7 @@ async fn remove_build(
     Path(name): Path<String>,
 ) -> Response {
     if let Err(r) = admin(&app, &headers).await {
-        return r;
+        return *r;
     }
     match app.store.build_path(&name).map(std::fs::remove_file) {
         Some(Ok(())) => Json(json!({"removed": name})).into_response(),
@@ -592,7 +593,7 @@ async fn serve_agent(app: Shared, device: String, socket: WebSocket) {
 async fn events(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     let given = subprotocol_token(&headers).to_owned();
     if let Err(r) = check_admin(&app, &given).await {
-        return r;
+        return *r;
     }
     ws.protocols(["splendid"])
         .on_upgrade(move |mut socket| async move {
