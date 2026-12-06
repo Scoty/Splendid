@@ -229,9 +229,10 @@ try {
     'system-settings',
     'settings,down,down,down,down,down,down,down,down,enter,down',
   );
-  // Splendid's rows lead the System page: Add-ons, Splendid as Home, TV controls, Playback.
+  // Splendid's rows lead the System page: Add-ons, Splendid as Home, TV controls, TV status,
+  // Playback.
   assert.deepEqual(system.focus, { Setting: 12 });
-  for (const title of ['Add-ons', 'Splendid as Home', 'TV controls', 'Playback']) {
+  for (const title of ['Add-ons', 'Splendid as Home', 'TV controls', 'TV status', 'Playback']) {
     assert.ok(system.ui_text.includes(title), title);
   }
   assert.ok(system.ui_text.includes('Refresh apps & inputs'));
