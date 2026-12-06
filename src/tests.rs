@@ -321,7 +321,7 @@ fn preferences_round_trip_and_corrupt_data_is_not_silently_overwritten() {
         std::fs::read(path.with_extension("json.broken")).unwrap(),
         b"broken"
     );
-    // A setting this build doesn't know the value of is dropped; the rest is kept.
+    // A setting this build doesn't know the value of isn't used; the rest is.
     let mut saved = serde_json::to_value(&preferences).unwrap();
     saved["heading_font"] = json!("a-font-from-a-newer-build");
     std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -331,6 +331,72 @@ fn preferences_round_trip_and_corrupt_data_is_not_silently_overwritten() {
     assert_eq!(recovered.background, "forest");
     assert_eq!(recovered.input_modes["com.webos.app.hdmi1"], InputMode::Off);
     assert_eq!(recovered.heading_font, Preferences::default().heading_font);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn settings_a_newer_build_saved_outlive_a_rollback() {
+    use crate::typography::HeadingFont;
+    let directory =
+        std::env::temp_dir().join(format!("splendid-newer-settings-{}", std::process::id()));
+    let path = directory.join("preferences.json");
+    std::fs::create_dir_all(&directory).unwrap();
+    // What a newer build saved: a setting this build doesn't have, a font and a background it
+    // doesn't have, and a name.
+    let mut saved = serde_json::to_value(Preferences {
+        greeting_name: "Ana".into(),
+        ..Preferences::default()
+    })
+    .unwrap();
+    saved["a_setting_from_a_newer_build"] = json!({"on": true});
+    saved["heading_font"] = json!("a-font-from-a-newer-build");
+    saved["background"] = json!("a-background-from-a-newer-build");
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let file =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+
+    // This build runs on its own defaults for them...
+    let (mut preferences, note) = storage::load_or_recover(&path);
+    assert!(note.unwrap().contains("keeps them"));
+    assert_eq!(
+        preferences.heading_font,
+        Preferences::default().heading_font
+    );
+    assert_eq!(preferences.background, "dunes");
+    assert_eq!(preferences.greeting_name, "Ana");
+    // ...and saving a change of its own keeps them in the file for the newer build.
+    preferences.show_seconds = !preferences.show_seconds;
+    storage::save(&path, &preferences).unwrap();
+    let after = file();
+    assert_eq!(after["a_setting_from_a_newer_build"], json!({"on": true}));
+    assert_eq!(after["heading_font"], json!("a-font-from-a-newer-build"));
+    assert_eq!(
+        after["background"],
+        json!("a-background-from-a-newer-build")
+    );
+    assert_eq!(after["greeting_name"], json!("Ana"));
+    assert_eq!(after["show_seconds"], json!(preferences.show_seconds));
+    let (again, _) = storage::load_or_recover(&path);
+    assert_eq!(again.show_seconds, preferences.show_seconds);
+
+    // A setting chosen here replaces the newer build's.
+    assert_ne!(Preferences::default().heading_font, HeadingFont::Inter);
+    preferences.heading_font = HeadingFont::Inter;
+    preferences.background = "forest".into();
+    storage::save(&path, &preferences).unwrap();
+    let after = file();
+    assert_eq!(
+        after["heading_font"],
+        serde_json::to_value(HeadingFont::Inter).unwrap()
+    );
+    assert_eq!(after["background"], json!("forest"));
+    assert_eq!(after["a_setting_from_a_newer_build"], json!({"on": true}));
+
+    // A file this build reads whole keeps the newer build's settings too, with no note.
+    let (current, note) = storage::load_or_recover(&path);
+    assert!(note.is_none());
+    storage::save(&path, &current).unwrap();
+    assert_eq!(file()["a_setting_from_a_newer_build"], json!({"on": true}));
     std::fs::remove_dir_all(directory).unwrap();
 }
 

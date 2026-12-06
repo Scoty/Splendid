@@ -353,7 +353,7 @@ fn effects(
                 let inbox = safety_link::run_dir(platform.webos).map(|d| d.join("inbox"));
                 match inbox.filter(|d| d.is_dir()) {
                     Some(inbox)
-                        if storage::write_file(&inbox.join("youtube-code"), &code).is_ok() =>
+                        if safety_link::write_inbox(&inbox.join("youtube-code"), &code).is_ok() =>
                     {
                         state.notify("Code saved. Open YouTube on the TV to link it".to_owned());
                     }
@@ -1597,7 +1597,7 @@ fn continue_flag(state: &State) {
     if state.addon_on(addons::Addon::ContinueWatching) {
         let _ = std::fs::remove_file(flag);
     } else if inbox.is_dir() {
-        let _ = storage::write_file(&flag, b"");
+        let _ = safety_link::write_inbox(&flag, "");
     }
 }
 
@@ -1610,7 +1610,7 @@ fn ready_flag(state: &State) {
     let plan = home_care::ready_plan(state);
     let path = inbox.join("warmup");
     if inbox.is_dir() && std::fs::read(&path).ok().as_deref() != Some(plan.as_bytes()) {
-        let _ = storage::write_file(&path, plan);
+        let _ = safety_link::write_inbox(&path, &plan);
     }
 }
 

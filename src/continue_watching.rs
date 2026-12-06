@@ -549,7 +549,8 @@ impl InfoService {
                             known.clear();
                         }
                         if let Ok(bytes) = serde_json::to_vec(&known) {
-                            let _ = std::fs::write(&file, bytes);
+                            // All at once: a launcher ended mid-write leaves the old file whole.
+                            let _ = crate::storage::replace_file(&file, &bytes, 0o644);
                         }
                     }
                 }

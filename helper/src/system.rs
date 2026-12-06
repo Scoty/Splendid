@@ -516,6 +516,23 @@ pub fn remove_tree(system: &impl System, path: impl AsRef<Path>) -> Result<()> {
     }
 }
 
+/// A file's identity (device, inode), through links: a running program's `/proc/<pid>/exe`
+/// keeps the identity of the file it was started from, even once that file was replaced.
+pub fn file_id(system: &impl System, path: impl AsRef<Path>) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(system.path(path.as_ref()))
+            .ok()
+            .map(|m| (m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (system, path);
+        None
+    }
+}
+
 pub fn same_file(system: &impl System, a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
     #[cfg(unix)]
     {

@@ -919,6 +919,221 @@ fn the_reaper_purges_everything_once_the_package_is_really_gone() {
     assert!(!Home::new(&f).mounted());
 }
 
+// ---------------------------------------------------------------- updates leave nothing behind
+
+fn home_launch_args() -> [String; 2] {
+    [
+        "/usr/palm/applications/com.webos.app.home/splendid".into(),
+        r#"{"nid":"com.webos.app.home"}"#.into(),
+    ]
+}
+
+#[test]
+fn home_registrations_an_earlier_supervisor_left_are_ended_at_start() {
+    let f = Fixture::new();
+    let registration = |app: &str| {
+        f.spawn(
+            "/usr/bin/luna-send",
+            &[
+                "/usr/bin/luna-send",
+                "-i",
+                "-a",
+                app,
+                "luna://com.webos.applicationManager/registerNativeApp",
+                "{}",
+            ],
+        )
+    };
+    let old = [registration(HOME), registration(HOME)];
+    let other_app = registration(APP);
+    let launch = f.spawn(
+        "/usr/bin/luna-send",
+        &[
+            "/usr/bin/luna-send",
+            "-n",
+            "1",
+            "-a",
+            HOME,
+            "luna://com.webos.applicationManager/launch",
+            "{}",
+        ],
+    );
+    let s = supervisor(&f);
+    s.end_old_registrations();
+    for pid in old {
+        assert!(f.calls().contains(&format!("kill -15 {pid}")));
+        assert!(!f.alive(pid));
+    }
+    assert!(f.alive(other_app) && f.alive(launch));
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(log.contains("ended 2 Home registration(s) left by an earlier supervisor"));
+    // None left: nothing to do, nothing logged.
+    let calls = f.calls().len();
+    s.end_old_registrations();
+    assert_eq!(f.calls().len(), calls);
+}
+
+#[test]
+fn after_an_update_the_old_launcher_ends_while_another_app_is_in_front() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    // The package was replaced under the running launcher: its executable shows as deleted.
+    let args = home_launch_args();
+    let args = [args[0].as_str(), args[1].as_str()];
+    let old = f.spawn(&format!("{DIR}/{EXE} (deleted)"), &args);
+    let new = f.launcher();
+    *f.front.borrow_mut() = HOME.into();
+    for _ in 0..10 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(f.alive(old), "never while Home is on screen");
+    // Not over one of LG's overlays, nor before the package has been there half a minute.
+    *f.front.borrow_mut() = "com.webos.app.screensaver".into();
+    for _ in 0..40 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(f.alive(old), "never under an overlay over Home");
+    *f.front.borrow_mut() = "netflix".into();
+    for _ in 0..10 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(!f.alive(old));
+    assert!(f.alive(new), "the new build's launcher stays");
+    let kills = f
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("kill"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(kills, [format!("kill -15 {old}")]);
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(log.contains(&format!(
+        "launcher {old} is the build before the update: ended while netflix is in front"
+    )));
+}
+
+#[test]
+fn the_old_launcher_is_left_alone_while_the_package_is_still_being_written() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let args = home_launch_args();
+    let args = [args[0].as_str(), args[1].as_str()];
+    let old = f.spawn(&format!("{DIR}/{EXE} (deleted)"), &args);
+    fs::remove_file(f.p(&format!("{DIR}/{EXE}"))).unwrap();
+    *f.front.borrow_mut() = "netflix".into();
+    for _ in 0..40 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(f.alive(old));
+    // In place now, but only just: it waits another half minute.
+    f.install("0.2.0", b"launcher-0.2.0");
+    for _ in 0..20 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(f.alive(old));
+    for _ in 0..15 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(!f.alive(old));
+}
+
+#[test]
+fn only_an_app_covering_home_counts() {
+    use crate::supervise::covers_home;
+    for front in [
+        "netflix",
+        "youtube.leanback.v4",
+        "org.litefin.app",
+        "com.webos.app.livetv",
+        "com.webos.app.hdmi2",
+        "com.webos.app.externalinput.av1",
+    ] {
+        assert!(covers_home(front), "{front}");
+    }
+    for front in [
+        "",
+        HOME,
+        APP,
+        "com.webos.app.screensaver",
+        "com.webos.app.volume",
+        "com.webos.app.quicksettings",
+        "com.webos.app.notificationcenter",
+        "org.webosbrew.hbchannel",
+    ] {
+        assert!(!covers_home(front), "{front}");
+    }
+}
+
+#[test]
+fn the_supervisor_hands_over_to_the_helper_a_confirmed_update_installs() {
+    let f = Fixture::new();
+    enabled(&f);
+    // This supervisor runs the installed helper. A hard link keeps the file's identity once a new
+    // helper is renamed over it, as `/proc/self/exe` does on the TV.
+    fs::hard_link(
+        f.p("/var/lib/splendid/bin/splendid-helper"),
+        f.p("/proc/self/exe"),
+    )
+    .unwrap();
+    let mut s = supervisor(&f);
+    // The same helper copied again (`enable` run twice): nothing to hand over.
+    safety::install_tools(&f, DIR).unwrap();
+    for _ in 0..10 {
+        assert_eq!(s.tick(&[]), Next::Continue);
+        f.advance(1_000);
+    }
+    // An update with a new helper, whose launcher runs healthy until it is confirmed.
+    f.install("0.2.0", b"launcher-0.2.0");
+    f.put(&format!("{DIR}/splendid-helper"), b"helper 0.2.0");
+    let pid = f.launcher();
+    let mut ticks = 0;
+    let next = loop {
+        f.beat(pid, "0.2.0");
+        let next = s.tick(&[]);
+        if next != Next::Continue || ticks > 200 {
+            break next;
+        }
+        ticks += 1;
+        f.advance(1_000);
+    };
+    assert_eq!(next, Next::Replace);
+    assert_eq!(safety::confirmed_version(&f).as_deref(), Some("0.2.0"));
+    assert_eq!(
+        f.read("/var/lib/splendid/bin/splendid-helper"),
+        b"helper 0.2.0"
+    );
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(log.contains("a new helper was installed: the supervisor restarts on it"));
+    // If the new helper could not be run, this one carries on and does not try again.
+    s.replace_failed("test");
+    for _ in 0..10 {
+        f.beat(pid, "0.2.0");
+        assert_eq!(s.tick(&[]), Next::Continue);
+        f.advance(1_000);
+    }
+}
+
+#[test]
+fn a_supervisor_started_elsewhere_never_hands_over() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    f.put(&format!("{DIR}/splendid-helper"), b"helper 0.2.0");
+    safety::install_tools(&f, DIR).unwrap();
+    for _ in 0..10 {
+        assert_eq!(s.tick(&[]), Next::Continue);
+        f.advance(1_000);
+    }
+}
+
 #[test]
 fn boot_attempts_are_cleared_after_two_minutes_up() {
     let f = Fixture::new();
