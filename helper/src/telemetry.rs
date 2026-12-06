@@ -6,10 +6,12 @@ use splendid_protocol::telemetry::{self as parse, CpuSample, Telemetry};
 pub struct Sampler {
     cpu: Option<CpuSample>,
     net: Option<((u64, u64), u64)>,
-    panel: Option<(f32, u64)>,
+    /// The last panel-hours lookup and when it ran, answered or not.
+    panel: Option<(Option<f32>, u64)>,
 }
 
-/// Panel hours change slowly and cost a luna call: refresh every ten minutes.
+/// Panel hours change slowly and cost up to two luna calls of several seconds each: look them up
+/// every ten minutes, and on a TV that has none, ask again only as often.
 const PANEL_REFRESH_MS: u64 = 600_000;
 
 impl Sampler {
@@ -48,12 +50,10 @@ impl Sampler {
             self.net = Some((bytes, now));
         }
         t.panel_hours = match self.panel {
-            Some((hours, at)) if now.saturating_sub(at) < PANEL_REFRESH_MS => Some(hours),
+            Some((hours, at)) if now.saturating_sub(at) < PANEL_REFRESH_MS => hours,
             _ => {
                 let hours = panel_hours(system);
-                if let Some(h) = hours {
-                    self.panel = Some((h, now));
-                }
+                self.panel = Some((hours, now));
                 hours
             }
         };

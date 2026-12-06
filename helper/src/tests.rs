@@ -1865,3 +1865,27 @@ fn holding_home_keeps_a_crash_loop_release_held() {
     }
     assert!(!Home::new(&f).mounted());
 }
+
+#[test]
+fn a_tv_without_panel_hours_is_not_asked_every_sample() {
+    let f = Fixture::new();
+    let mut sampler = crate::telemetry::Sampler::default();
+    let asked = |f: &Fixture| {
+        f.calls()
+            .iter()
+            .filter(|c| c.contains("getPanelUsageTime"))
+            .count()
+    };
+    for _ in 0..10 {
+        f.reply("getPanelUsageTime", Err("Unknown method".into()));
+        f.reply("getSystemProperties", Err("Unknown method".into()));
+    }
+    for _ in 0..5 {
+        assert_eq!(sampler.sample(&f).panel_hours, None);
+        f.advance(5_000);
+    }
+    assert_eq!(asked(&f), 1);
+    f.advance(600_000);
+    sampler.sample(&f);
+    assert_eq!(asked(&f), 2);
+}
