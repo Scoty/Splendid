@@ -753,6 +753,11 @@ fn fetch_snapshot(
         (data, "")
     };
     let folder = auth_path.parent()?.join("ha-camera-cache");
+    // Pictures are numbered from 0 in each run: the last run's would otherwise stay for good.
+    static FRESH: std::sync::Once = std::sync::Once::new();
+    FRESH.call_once(|| {
+        let _ = std::fs::remove_dir_all(&folder);
+    });
     std::fs::create_dir_all(&folder).ok()?;
     let file = folder.join(format!("{id}-{kind}{n}.jpg"));
     std::fs::write(&file, data).ok()?;
