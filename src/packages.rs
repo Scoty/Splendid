@@ -34,6 +34,9 @@ pub struct Progress {
     pub total: u64,
     #[serde(default)]
     pub error: Option<String>,
+    /// The helper process doing the install.
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 /// What Settings knows about the players.
@@ -103,10 +106,21 @@ pub fn read(catalog: Vec<Package>, root: &Path) -> Packages {
             })
         })
         .collect();
-    let progress = std::fs::read(rooted(PROGRESS))
+    let mut progress: BTreeMap<String, Progress> = std::fs::read(rooted(PROGRESS))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    // An install whose helper is gone (its service was stopped, the TV slept) will never move
+    // on: say so instead of showing "Downloading" until the next reboot.
+    for p in progress.values_mut() {
+        if matches!(p.state.as_str(), "downloading" | "installing")
+            && p.pid
+                .is_some_and(|pid| !rooted(&format!("/proc/{pid}")).exists())
+        {
+            p.state = "error".into();
+            p.error = Some("The install stopped. Try again".into());
+        }
+    }
     Packages {
         catalog,
         installed,
@@ -284,14 +298,21 @@ mod tests {
         std::fs::create_dir_all(dir.join("var/run/splendid")).unwrap();
         std::fs::write(
             dir.join("var/run/splendid/packages.json"),
-            format!(r#"{{"{WEB_PLAYER}":{{"state":"downloading","done":300,"total":90000}}}}"#),
+            format!(r#"{{"{WEB_PLAYER}":{{"state":"downloading","done":300,"total":90000,"pid":4321}}}}"#),
         )
         .unwrap();
-        let packages = read(catalog, &dir);
+        std::fs::create_dir_all(dir.join("proc/4321")).unwrap();
+        let packages = read(catalog.clone(), &dir);
         assert_eq!(packages.status(PLAYER, true), Status::Installed);
         assert_eq!(
             packages.status(WEB_PLAYER, true),
             Status::Downloading(300, 90000)
+        );
+        // The helper doing it is gone: the install has stopped, not "Downloading" for ever.
+        std::fs::remove_dir(dir.join("proc/4321")).unwrap();
+        assert_eq!(
+            read(catalog, &dir).status(WEB_PLAYER, true),
+            Status::Failed("The install stopped. Try again".into())
         );
         let _ = std::fs::remove_dir_all(dir);
     }

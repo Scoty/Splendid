@@ -376,7 +376,7 @@ fn package_command(action: PackageAction, id: &str) -> Result<(), String> {
     let root = "[ \"$(id -u)\" = 0 ] || { echo 'Installing players needs a rooted TV (Homebrew Channel)'; exit 1; }";
     let command = match action {
         PackageAction::Install => format!(
-            "{root}; cd / && nohup {helper} package install {id} </dev/null >/dev/null 2>&1 & echo started"
+            "{root}; cd / && if command -v systemd-run >/dev/null 2>&1; then run=\"systemd-run --scope --quiet --\"; else run=nohup; fi; $run {helper} package install {id} </dev/null >/dev/null 2>&1 & echo started"
         ),
         PackageAction::Remove => format!("{root}; {helper} package remove {id} 2>&1"),
     };
