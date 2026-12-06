@@ -131,6 +131,16 @@ jobs:
         with:
           path: ~/.cache/nativejelly/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('player/upstream.env', 'player/work/jellyrust/ci/build-ffmpeg.sh', 'player/work/jellyrust/ci/arm-cc.py', 'player/work/jellyrust/ci/check-link-evidence.py', 'player/work/jellyrust/ci/stage-link-evidence.py') }}
+      - name: Cache the subtitle font stack
+        if: github.ref_type != 'tag'
+        # FreeType, FriBidi, HarfBuzz and libass, which the .ipk's library links and which took over
+        # two minutes to build. JellyRust's build-libass.py rebuilds them unless the prefix's
+        # .dependencies-key matches its pins, its own source, the NDK's compiler and its flags, so a
+        # stale restore only means a rebuild; the libass facade is relinked from them every run.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: player/work/jellyrust/vendor/libass-prefix
+          key: libass-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('player/upstream.env', 'player/work/jellyrust/ci/build-libass.py', 'player/work/jellyrust/ci/libass-dependencies.json', 'player/work/jellyrust/ci/arm-cc.py', 'player/work/jellyrust/ci/check-link-evidence.py') }}
       - name: Restore the webOS NDK
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
