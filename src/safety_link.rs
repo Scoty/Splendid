@@ -95,25 +95,15 @@ pub fn write_inbox(path: &Path, text: &str) -> std::io::Result<()> {
         .or_else(|_| crate::storage::replace_file(path, text.as_bytes(), 0o644))
 }
 
-/// The build the safety net tells apart: the version, plus `+b<number>` for a dev build (every
-/// dev build carries the version being worked on). Read from the package's own `build.json`,
-/// next to the executable; the helper derives the same from the installed package.
+/// The build the safety net tells apart (`splendid_protocol::build::identity`), read from the
+/// package's own `build.json` next to the executable; the helper derives the same from the
+/// installed package.
 pub fn build_identity() -> String {
     let build = std::env::current_exe()
         .ok()
         .and_then(|exe| std::fs::read(exe.with_file_name("build.json")).ok())
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    identity(env!("CARGO_PKG_VERSION"), build.as_ref())
-}
-
-fn identity(version: &str, build: Option<&serde_json::Value>) -> String {
-    match build {
-        Some(b) if b["channel"] == "dev" => match b["build"].as_u64() {
-            Some(n) if n > 0 && n < 1_000_000_000 => format!("{version}+b{n}"),
-            _ => version.to_owned(),
-        },
-        _ => version.to_owned(),
-    }
+    splendid_protocol::build::identity(env!("CARGO_PKG_VERSION"), build.as_ref())
 }
 
 /// Tells the supervisor this launcher takes SIGUSR1 as "relaunched" (`lifecycle::catch_relaunch`),
@@ -329,17 +319,6 @@ mod tests {
         assert_eq!(paused.summary(), "Paused");
         assert_eq!(paused.safe_mode.as_deref(), Some("Home pressed 5 times"));
         assert!(!paused.takeover_supported());
-    }
-
-    #[test]
-    fn dev_builds_are_told_apart() {
-        let dev = serde_json::json!({"channel": "dev", "build": 18, "tag": "dev-b18-abc1234"});
-        assert_eq!(identity("0.1.0", Some(&dev)), "0.1.0+b18");
-        let release = serde_json::json!({"channel": "release", "tag": "v0.1.0"});
-        assert_eq!(identity("0.1.0", Some(&release)), "0.1.0");
-        let odd = serde_json::json!({"channel": "dev", "build": "18; rm"});
-        assert_eq!(identity("0.1.0", Some(&odd)), "0.1.0");
-        assert_eq!(identity("0.1.0", None), "0.1.0");
     }
 
     #[cfg(unix)]

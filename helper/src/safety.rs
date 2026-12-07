@@ -258,21 +258,14 @@ pub fn mark_bad(system: &impl System, version: &str) {
     }
 }
 
-/// The installed build as the safety net tells builds apart: its version, plus `+b<number>` for
-/// a dev build (they all carry the version being worked on). The launcher's heartbeat reports
-/// the same.
+/// The installed build as the safety net tells builds apart (`splendid_protocol::build::identity`).
+/// The launcher's heartbeat reports the same.
 pub fn installed_version(system: &impl System, app_dir: &str) -> Option<String> {
     let version = system::json(system, format!("{app_dir}/appinfo.json"))
         .ok()
         .and_then(|v| v["version"].as_str().map(str::to_owned))?;
     let build = system::json(system, format!("{app_dir}/build.json")).ok();
-    let id = match build {
-        Some(b) if b["channel"] == "dev" => match b["build"].as_u64() {
-            Some(n) if n > 0 && n < 1_000_000_000 => format!("{version}+b{n}"),
-            _ => version,
-        },
-        _ => version,
-    };
+    let id = splendid_protocol::build::identity(&version, build.as_ref());
     valid_version(&id).then_some(id)
 }
 
