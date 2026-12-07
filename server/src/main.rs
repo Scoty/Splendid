@@ -9,8 +9,10 @@
 //! TVs may also ask to connect from the TV itself (`/api/pair`, see `splendid_protocol::pairing`):
 //! the request waits on the page until an admin approves it there.
 mod announce;
+mod bridge;
 mod config;
 mod hub;
+mod mqtt;
 mod pairing;
 mod scan;
 mod store;
@@ -43,6 +45,7 @@ use store::Store;
 const INDEX: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!("../web/app.js");
 const SETTINGS_SCRIPT: &str = include_str!("../web/settings.js");
+const METRICS_SCRIPT: &str = include_str!("../web/metrics.js");
 const STYLE: &str = include_str!("../web/app.css");
 
 struct App {
@@ -335,6 +338,7 @@ async fn device(State(app): State<Shared>, headers: HeaderMap, Path(id): Path<St
     }
     let mut state = app.hub.snapshot(&id);
     state["history"] = app.hub.history(&id);
+    state["historyDay"] = app.hub.history_day(&id);
     Json(state).into_response()
 }
 
@@ -862,6 +866,10 @@ fn router(app: Shared) -> Router {
             get(|| async { page("text/javascript; charset=utf-8", SETTINGS_SCRIPT) }),
         )
         .route(
+            "/metrics.js",
+            get(|| async { page("text/javascript; charset=utf-8", METRICS_SCRIPT) }),
+        )
+        .route(
             "/app.css",
             get(|| async { page("text/css; charset=utf-8", STYLE) }),
         )
@@ -995,6 +1003,9 @@ async fn main() {
         server_key,
         pairings: Pairings::default(),
     });
+    if let Some(mqtt) = app.config.mqtt.clone() {
+        tokio::spawn(bridge::run(app.clone(), mqtt));
+    }
     // Announced so TVs find the server by themselves; not when only this machine may connect.
     let _announced = (!app.config.listen.is_loopback())
         .then(|| {

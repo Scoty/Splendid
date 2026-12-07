@@ -1097,37 +1097,7 @@ fn coin_row(out: &mut Scene, state: &State, assets: &Assets, symbol: &str, r: Re
 
 const CPU_LINE: u32 = 0x7fcdeb;
 
-fn hours_text(hours: f32) -> String {
-    let h = hours.round() as u64;
-    if h >= 1000 {
-        format!("{},{:03} h", h / 1000, h % 1000)
-    } else {
-        format!("{h} h")
-    }
-}
-
-fn uptime_text(seconds: u64) -> String {
-    let (d, h, m) = (
-        seconds / 86_400,
-        seconds % 86_400 / 3600,
-        seconds % 3600 / 60,
-    );
-    if d > 0 {
-        format!("{d} d {h} h")
-    } else if h > 0 {
-        format!("{h} h {m} min")
-    } else {
-        format!("{m} min")
-    }
-}
-
-fn rate_text(kbps: f32) -> String {
-    if kbps >= 1000. {
-        format!("{:.1} Mb/s", kbps / 1000.)
-    } else {
-        format!("{kbps:.0} kb/s")
-    }
-}
+use crate::tv_status::{hours_text, rate_text, uptime_text};
 
 /// Rows a TV status block lists right of the CPU chart: (label, value, fill 0..1).
 fn telemetry_rows(state: &State, wide: bool) -> Vec<(&'static str, String, Option<f32>)> {

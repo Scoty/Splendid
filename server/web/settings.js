@@ -1,4 +1,4 @@
-// Splendid server page: the device page's tabs, and the Settings tab. The settings come from the
+// Splendid server page: the device page's tabs (Metrics is in metrics.js), and the Settings tab. The settings come from the
 // TV itself (get-settings: the shared schema and every value), so a TV and this server can run
 // different builds; each change is sent at once with set-settings and shows on the TV at once.
 // Uses app.js's helpers (h, api, toast, fail, ask, state).
@@ -6,6 +6,7 @@
 
 const TABS = [
   ['control', 'Control'],
+  ['metrics', 'Metrics'],
   ['settings', 'Settings'],
 ];
 
@@ -47,12 +48,14 @@ function showTab(id, tab) {
     if (panel) panel.hidden = key !== tab;
   }
   if (tab === 'settings') loadSettings(id);
+  if (tab === 'metrics') metricsOpen(id);
+  else metricsClose();
 }
 
 // ---- Settings ---------------------------------------------------------------------------------
 
 const settingsState = {
-  /** Device id → { schema, values, root, launcher }. */
+  /** Device id → { schema, values, root, launcher, apps, pageNotes }. */
   byDevice: new Map(),
   page: 'general',
   loading: null,
@@ -95,6 +98,9 @@ async function loadSettings(id, quiet) {
       values: result.values || {},
       root: !!result.root,
       launcher: !!result.launcher,
+      // The TV's apps, for settings that open one; notes the TV has for a page.
+      apps: Array.isArray(result.apps) ? result.apps : [],
+      pageNotes: result.pageNotes && typeof result.pageNotes === 'object' ? result.pageNotes : {},
     });
     renderSettings(id);
   } catch (error) {
@@ -138,6 +144,9 @@ function renderSettings(id, message) {
       "Splendid isn't running on the TV: its settings are saved and apply when it starts.",
     );
   if (!data.root) notes.push('The TV is not rooted: some settings are not available.');
+  // What the TV says about this page (why its remote buttons can't be changed, say).
+  const pageNote = data.pageNotes && data.pageNotes[page.page];
+  if (pageNote) notes.push(pageNote);
   panel.replaceChildren(
     h(
       'div',
@@ -201,11 +210,15 @@ function settingRows(id, data, page) {
   return out;
 }
 
-const label = (s, value) => {
+const label = (s, value, apps) => {
   if (value === null || value === undefined) return '—';
   if (Array.isArray(s.options)) {
     const option = s.options.find((o) => same(o.value, value));
     if (option) return option.label;
+  }
+  if (s.type === 'app') {
+    const app = (apps || []).find((a) => a.id === value);
+    if (app) return app.title;
   }
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
   if (s.type === 'number') return value + (s.unit ? (s.unit === '%' ? ' %' : ' ' + s.unit) : '');
@@ -276,6 +289,37 @@ function control(id, data, s) {
       );
       if (!options.some((o) => same(o.value, value)))
         select.prepend(h('option', { value: '', selected: true, disabled: true }, label(s, value)));
+      return select;
+    }
+    case 'app': {
+      // The options, then the TV's apps by name. Values are indexes into this list.
+      const options = s.options || [];
+      const apps = (data.apps || []).filter((a) => !options.some((o) => same(o.value, a.id)));
+      const all = [...options.map((o) => [o.value, o.label]), ...apps.map((a) => [a.id, a.title])];
+      const select = h(
+        'select',
+        Object.assign({ onchange: () => change(id, s, all[Number(select.value)][0]) }, labelled),
+        ...options.map((o, i) =>
+          h('option', { value: String(i), selected: same(o.value, value) }, o.label),
+        ),
+        apps.length
+          ? h(
+              'optgroup',
+              { label: 'Apps' },
+              ...apps.map((a, i) =>
+                h(
+                  'option',
+                  { value: String(options.length + i), selected: a.id === value },
+                  a.title,
+                ),
+              ),
+            )
+          : null,
+      );
+      if (!all.some(([v]) => same(v, value)))
+        select.prepend(
+          h('option', { value: '', selected: true, disabled: true }, label(s, value, data.apps)),
+        );
       return select;
     }
     case 'number': {

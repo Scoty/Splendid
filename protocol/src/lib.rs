@@ -5,6 +5,7 @@
 //! to reach the TV, so it works across NAT and from a Docker host), authenticated with the
 //! device token in `Authorization: Bearer`. Every frame is one JSON [`AgentMessage`] or
 //! [`ServerMessage`]. Requests carry an id; replies echo it.
+pub mod metrics;
 pub mod pairing;
 pub mod settings;
 pub mod telemetry;
@@ -196,11 +197,16 @@ pub enum Command {
         /// A sorted map, so the signed text is the same whichever map type serde_json uses.
         changes: std::collections::BTreeMap<String, Value>,
     },
+    /// The Metrics screen's read ([`metrics::Metrics`]): HDMI links, the remote, what is on
+    /// screen, storage, network and system details.
+    Metrics,
+    /// Recorded watch time ([`metrics::WatchTime`]).
+    WatchTime,
 }
 
 impl Command {
     /// Names as listed in [`Hello::commands`].
-    pub const ALL: [&'static str; 18] = [
+    pub const ALL: [&'static str; 20] = [
         "status",
         "telemetry",
         "logs",
@@ -219,6 +225,8 @@ impl Command {
         "reboot",
         "get-settings",
         "set-settings",
+        "metrics",
+        "watch-time",
     ];
 
     /// Commands that change the TV. The server asks for confirmation before sending them.
@@ -334,8 +342,11 @@ mod tests {
         assert!(changes("tv.restart").destructive());
         // A newer TV's setting the server doesn't know asks first.
         assert!(changes("future.thing").destructive());
-        assert_eq!(Command::ALL.len(), 18);
-        assert!(serde_json::from_str::<Command>(r#"{"name":"get-settings"}"#).is_ok());
+        assert_eq!(Command::ALL.len(), 20);
+        for name in ["get-settings", "metrics", "watch-time"] {
+            let command: Command = serde_json::from_value(json!({"name": name})).unwrap();
+            assert!(!command.destructive());
+        }
     }
 }
 

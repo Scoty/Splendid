@@ -443,6 +443,15 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
         }
         Command::GetSettings => crate::settings::get(system),
         Command::SetSettings { changes } => crate::settings::set(system, changes),
+        Command::Metrics => {
+            let mut reader = crate::metrics::shared()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            serde_json::to_value(reader.read(system)).map_err(|e| e.to_string())
+        }
+        Command::WatchTime => {
+            serde_json::to_value(crate::watch::read(system)).map_err(|e| e.to_string())
+        }
     }
 }
 

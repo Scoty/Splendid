@@ -10,21 +10,29 @@
 //! - [`packages`]: Splendid Player and the web player, installed from Splendid's GitHub release.
 //! - [`webos`]: LG behaviour answered for Home: the screen-saver timer and the preload manager.
 //! - [`warmup`]: ready apps, the last apps used kept loaded in place of LG's preload list.
+//! - [`remote_keys`]: what the remote's app buttons, Guide and ? open, in LG's own settings.
 //!
 //! No SDL, GL, image decoding or browser engine is linked here: the thing that restores LG Home
 //! must not depend on the thing that might have broken it.
+pub mod adblock;
 pub mod agent;
+pub mod game;
 pub mod home;
 pub mod keys;
+pub mod metrics;
 pub mod packages;
 pub mod pair;
 pub mod played;
+pub mod privacy;
+pub mod remote_keys;
 pub mod safety;
+pub mod screen_time;
 pub mod settings;
 pub mod supervise;
 pub mod system;
 pub mod telemetry;
 pub mod warmup;
+pub mod watch;
 pub mod webos;
 pub mod youtube;
 

@@ -88,6 +88,24 @@ function memPct(t) {
     return null;
   return 100 * (1 - t.memAvailableMb / t.memTotalMb);
 }
+/** One point of the charts, as the server's history gives them. */
+function historyPoint(t, data) {
+  return {
+    t,
+    cpu: data.cpuPercent,
+    user: data.cpuUserPercent,
+    sys: data.cpuSystemPercent,
+    io: data.cpuIowaitPercent,
+    mem: memPct(data),
+    cache:
+      data.memTotalMb && data.memCacheMb != null ? (100 * data.memCacheMb) / data.memTotalMb : null,
+    temp: data.temperatureC,
+    mhz: data.cpuMhz,
+    rx: data.netRxKbps,
+    tx: data.netTxKbps,
+    cores: data.corePercent,
+  };
+}
 function hours(v) {
   if (v === null || v === undefined) return '–';
   return Math.round(v).toLocaleString() + ' h';
@@ -215,11 +233,7 @@ function onEvent({ device, type, data }) {
   if (type === 'status') d.status = data;
   if (type === 'telemetry') {
     d.telemetry = data;
-    d.history = (d.history || [])
-      .concat([
-        { t: Date.now() / 1000, cpu: data.cpuPercent, mem: memPct(data), temp: data.temperatureC },
-      ])
-      .slice(-720);
+    d.history = (d.history || []).concat([historyPoint(Date.now() / 1000, data)]).slice(-720);
   }
   if (type === 'log') {
     const key = device + ':' + data.source;
@@ -915,6 +929,7 @@ async function showDevice(id) {
           ),
         ),
       ),
+      h('div', { id: 'tab-metrics', hidden: true }),
       h('div', { id: 'tab-settings', hidden: true }),
     ),
   );
@@ -1019,6 +1034,7 @@ function refresh(id, type) {
   }
   if (shownDevice()?.id !== id) return;
   settingsRefresh(id, type);
+  metricsRefresh(id, type);
   const d = state.devices.get(id) || {};
   if (type === 'log') return renderLog(id);
   const dot = document.getElementById('dot');

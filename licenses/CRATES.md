@@ -22,7 +22,7 @@ crates' own sources.
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Launcher (TV) | https://github.com/Lokathor/bytemuck |
 | byteorder-lite | 0.1.0 | Unlicense OR MIT | Launcher (TV) | https://github.com/image-rs/byteorder-lite |
 | bytes | 1.12.1 | MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/tokio-rs/bytes |
-| cc | 1.10.0 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rust-lang/cc-rs |
+| cc | 1.10.0 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rust-lang/cc-rs |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rust-lang/cfg-if |
 | chacha20 | 0.10.2 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/RustCrypto/stream-ciphers |
 | const-oid | 0.10.2 | Apache-2.0 OR MIT | Launcher (TV), Helper and safety net (TV) | https://github.com/RustCrypto/formats |
@@ -44,7 +44,7 @@ crates' own sources.
 | euclid | 0.22.14 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/servo/euclid |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Launcher (TV), Server (Docker) | https://github.com/smol-rs/fastrand |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/image-rs/fdeflate |
-| find-msvc-tools | 0.1.15 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rust-lang/cc-rs |
+| find-msvc-tools | 0.1.15 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rust-lang/cc-rs |
 | flate2 | 1.1.10 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/rust-lang/flate2-rs |
 | float_next_after | 1.0.0 | MIT | Launcher (TV) | https://gitlab.com/bronsonbdevost/next_afterf |
 | flume | 0.12.0 | Apache-2.0/MIT | Launcher (TV), Server (Docker) | https://github.com/zesterer/flume |
@@ -54,7 +54,7 @@ crates' own sources.
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rust-lang/futures-rs |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rust-lang/futures-rs |
 | generic-array | 0.14.7 | MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/fizyk20/generic-array.git |
-| getrandom | 0.2.17 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rust-random/getrandom |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rust-random/getrandom |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rust-random/getrandom |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rust-random/getrandom |
 | gl | 0.14.0 | Apache-2.0 | Launcher (TV) | https://github.com/brendanzab/gl-rs/ |
@@ -124,11 +124,11 @@ crates' own sources.
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rust-random/rand_core |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/rust-random/rand |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rust-random/rand |
-| ring | 0.17.14 | Apache-2.0 AND ISC | Launcher (TV), Helper and safety net (TV) | https://github.com/briansmith/ring |
+| ring | 0.17.14 | Apache-2.0 AND ISC | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/briansmith/ring |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/djc/rustc-version-rs |
-| rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/rustls |
-| rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/pki-types |
-| rustls-webpki | 0.103.16 | ISC | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/webpki |
+| rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rustls/rustls |
+| rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rustls/pki-types |
+| rustls-webpki | 0.103.16 | ISC | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rustls/webpki |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | Server (Docker) | https://github.com/dtolnay/ryu |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | Launcher (TV), Server (Docker) | https://github.com/bluss/scopeguard |
 | sdl2 | 0.38.0 | MIT | Launcher (TV) | https://github.com/Rust-SDL2/rust-sdl2 |
@@ -143,7 +143,7 @@ crates' own sources.
 | sha1 | 0.10.7 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/RustCrypto/hashes |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/RustCrypto/hashes |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/hashes |
-| shlex | 2.0.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/comex/rust-shlex |
+| shlex | 2.0.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/comex/rust-shlex |
 | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/vorner/signal-hook |
 | signature | 2.2.0 | Apache-2.0 OR MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/RustCrypto/traits/tree/master/signature |
 | simd-adler32 | 0.3.10 | MIT | Launcher (TV) | https://github.com/mcountryman/simd-adler32 |
@@ -166,6 +166,7 @@ crates' own sources.
 | tinystr | 0.8.5 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
 | tokio | 1.54.1 | MIT | Server (Docker) | https://github.com/tokio-rs/tokio |
 | tokio-macros | 2.7.2 | MIT | Server (Docker) | https://github.com/tokio-rs/tokio |
+| tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/rustls/tokio-rustls |
 | tokio-tungstenite | 0.29.0 | MIT | Server (Docker) | https://github.com/snapview/tokio-tungstenite |
 | tokio-util | 0.7.20 | MIT | Server (Docker) | https://github.com/tokio-rs/tokio |
 | tower | 0.5.3 | MIT | Server (Docker) | https://github.com/tower-rs/tower |
@@ -179,7 +180,7 @@ crates' own sources.
 | tungstenite | 0.30.0 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/snapview/tungstenite-rs |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/paholg/typenum |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/dtolnay/unicode-ident |
-| untrusted | 0.9.0 | ISC | Launcher (TV), Helper and safety net (TV) | https://github.com/briansmith/untrusted |
+| untrusted | 0.9.0 | ISC | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/briansmith/untrusted |
 | ureq | 3.5.0 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/algesten/ureq |
 | ureq-proto | 0.6.5 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/algesten/ureq-proto |
 | url | 2.5.8 | MIT OR Apache-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/servo/rust-url |
@@ -188,7 +189,7 @@ crates' own sources.
 | version_check | 0.9.5 | MIT/Apache-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/SergioBenitez/version_check |
 | version-compare | 0.1.1 | MIT | Launcher (TV) | https://gitlab.com/timvisee/version-compare |
 | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/webpki-roots |
-| webpki-roots | 1.0.11 | CDLA-Permissive-2.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/rustls/webpki-roots |
+| webpki-roots | 1.0.11 | CDLA-Permissive-2.0 | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/rustls/webpki-roots |
 | writeable | 0.6.4 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |
 | xml-rs | 0.8.29 | MIT | Launcher (TV) | https://github.com/kornelski/xml-rs |
 | yoke | 0.8.4 | Unicode-3.0 | Launcher (TV), Helper and safety net (TV) | https://github.com/unicode-org/icu4x |

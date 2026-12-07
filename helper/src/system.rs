@@ -416,6 +416,31 @@ pub fn text_and_owner(system: &impl System, path: impl AsRef<Path>) -> Option<(S
     Some((String::from_utf8_lossy(&bytes).trim().to_owned(), uid))
 }
 
+/// Total and free bytes of the filesystem that holds `path` (`statvfs`); free counts what an
+/// unprivileged process may use.
+pub fn space(system: &impl System, path: impl AsRef<Path>) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path =
+            std::ffi::CString::new(system.path(path.as_ref()).as_os_str().as_bytes()).ok()?;
+        // SAFETY: statvfs writes only into the zeroed struct it is given.
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+            return None;
+        }
+        let unit = stat.f_frsize as u64;
+        let total = (stat.f_blocks as u64).checked_mul(unit)?;
+        let free = (stat.f_bavail as u64).checked_mul(unit)?;
+        (total > 0).then_some((total, free.min(total)))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (system, path);
+        None
+    }
+}
+
 pub fn exists(system: &impl System, path: impl AsRef<Path>) -> bool {
     fs::symlink_metadata(system.path(path.as_ref())).is_ok()
 }

@@ -92,6 +92,13 @@ pub fn transform(draw: &mut Draw, x: f32, y: f32, alpha: f32) {
             shift_rect(r, x, y);
             apply(c);
         }
+        Draw::Segment(from, to, _, _, c) => {
+            for p in [from, to] {
+                p[0] += x;
+                p[1] += y;
+            }
+            apply(c);
+        }
         Draw::Image(path, r, radius, contain) => {
             shift_rect(r, x, y);
             if alpha < 1. {

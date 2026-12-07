@@ -23,6 +23,7 @@ async fn start() -> (SocketAddr, Shared, std::path::PathBuf) {
         token: Some(ADMIN.into()),
         networks: vec![],
         any_network: false,
+        mqtt: None,
     };
     let store = Store::open(&data).unwrap();
     let admin = store.admin_token(config.token.as_deref()).unwrap();
@@ -194,7 +195,7 @@ async fn browser_guards() {
     );
     assert!(!page.headers.contains("unsafe-inline"));
     // The page's scripts are served from here (the policy allows no other).
-    for script in ["/app.js", "/settings.js"] {
+    for script in ["/app.js", "/settings.js", "/metrics.js"] {
         let got = http(addr, "GET", script, &[], b"").await;
         assert_eq!(got.status, 200, "{script}");
         assert!(got.headers.contains("text/javascript"), "{script}");
@@ -611,6 +612,314 @@ async fn clients_without_a_token_neither_hold_request_slots_nor_have_their_bodie
     for stranger in strangers {
         assert_eq!(stranger.await.unwrap().status, 401);
     }
+}
+
+/// A broker's side of one MQTT connection: what the bridge sent, packet by packet.
+struct Broker {
+    conn: tokio::net::TcpStream,
+    buf: Vec<u8>,
+    /// Retained state seen so far, by topic.
+    seen: std::collections::HashMap<String, String>,
+}
+
+impl Broker {
+    async fn packet(&mut self) -> crate::mqtt::Packet {
+        loop {
+            if let Some(packet) = crate::mqtt::take(&mut self.buf).unwrap() {
+                if let crate::mqtt::Packet::Publish { topic, payload, .. } = &packet {
+                    self.seen
+                        .insert(topic.clone(), String::from_utf8_lossy(payload).into_owned());
+                }
+                return packet;
+            }
+            let mut chunk = [0u8; 8192];
+            let n = tokio::time::timeout(Duration::from_secs(10), self.conn.read(&mut chunk))
+                .await
+                .expect("the bridge went quiet")
+                .unwrap();
+            assert!(n > 0, "the bridge closed the connection");
+            self.buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    /// Reads until `topic` carries `payload`.
+    async fn until(&mut self, topic: &str, payload: impl Fn(&str) -> bool) -> String {
+        loop {
+            if let Some(found) = self.seen.get(topic).filter(|p| payload(p)) {
+                return found.clone();
+            }
+            self.packet().await;
+        }
+    }
+
+    async fn publish(&mut self, topic: &str, payload: &str) {
+        self.conn
+            .write_all(&crate::mqtt::publish_packet(
+                topic,
+                payload.as_bytes(),
+                false,
+            ))
+            .await
+            .unwrap();
+    }
+}
+
+fn settings_reply(id: u64, backlight: i64) -> AgentMessage {
+    AgentMessage::Reply(Reply {
+        id,
+        ok: true,
+        result: json!({
+            "schema": splendid_protocol::settings::schema(),
+            "values": {
+                "tv.backlight": backlight,
+                "tv.screen_shift": true,
+                "general.hour_24": false,
+                "service.allowed": true,
+            },
+            "root": true,
+            "launcher": true,
+            "apps": [
+                {"id": "org.jellyfin.webos", "title": "Jellyfin"},
+                {"id": "youtube.leanback.v4", "title": "YouTube"},
+            ],
+        }),
+        error: None,
+    })
+}
+
+fn metrics_reply(id: u64, app_id: &str) -> AgentMessage {
+    AgentMessage::Reply(Reply {
+        id,
+        ok: true,
+        result: json!({
+            "screen": {"appId": app_id, "hdr": "HDR10"},
+            "remote": {"batteryPercent": 80},
+        }),
+        error: None,
+    })
+}
+
+/// The bridge's read of a TV: its settings, then its Metrics.
+async fn answer_read(tv: &mut Agent, backlight: i64, app_id: &str) {
+    let (rid, command) = next_request(tv).await;
+    assert_eq!(command, Command::GetSettings);
+    send(tv, &settings_reply(rid, backlight)).await;
+    let (rid, command) = next_request(tv).await;
+    assert_eq!(command, Command::Metrics);
+    send(tv, &metrics_reply(rid, app_id)).await;
+}
+
+#[tokio::test]
+async fn home_assistant_sees_and_changes_a_tv_over_mqtt() {
+    let (addr, app, data) = start().await;
+    let added = post(addr, "/api/devices", json!({"name": "Bedroom"}))
+        .await
+        .json();
+    let (id, token) = (
+        added["id"].as_str().unwrap().to_owned(),
+        added["token"].as_str().unwrap().to_owned(),
+    );
+    let mut tv = agent(addr, &token).await.unwrap();
+    send(&mut tv, &hello(PROTOCOL)).await;
+    until(async || app.hub.snapshot(&id)["online"] == true).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cfg = crate::bridge::MqttConfig {
+        host: "127.0.0.1".into(),
+        port: listener.local_addr().unwrap().port(),
+        username: Some("ha".into()),
+        password: Some("broker-password".into()),
+        discovery: "homeassistant".into(),
+        base: "splendid".into(),
+        poll: Duration::from_secs(120),
+        tls: None,
+    };
+    tokio::spawn(crate::bridge::run(app.clone(), cfg));
+    let (conn, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut broker = Broker {
+        conn,
+        buf: vec![],
+        seen: Default::default(),
+    };
+    // CONNECT with the credentials and a last will; the broker accepts.
+    assert_eq!(broker.packet().await, crate::mqtt::Packet::Other(1));
+    broker.conn.write_all(&[0x20, 2, 0, 0]).await.unwrap();
+    assert_eq!(
+        broker.until("splendid/bridge/availability", |_| true).await,
+        "online"
+    );
+    let avail = format!("splendid/{id}/availability");
+    assert_eq!(broker.until(&avail, |_| true).await, "online");
+    broker.conn.write_all(&[0x90, 4, 0, 1, 0, 0]).await.unwrap();
+
+    // The bridge reads the TV's settings and offers them to Home Assistant.
+    answer_read(&mut tv, 80, "youtube.leanback.v4").await;
+    let object = id.replace('-', "_");
+    let config = broker
+        .until(
+            &format!("homeassistant/number/splendid_{object}/tv_backlight/config"),
+            |_| true,
+        )
+        .await;
+    let config: Value = serde_json::from_str(&config).unwrap();
+    assert_eq!(config["name"], "OLED light");
+    assert_eq!(config["device"]["name"], "Bedroom");
+    assert_eq!(config["device"]["model"], "OLED65C5");
+    assert_eq!(
+        config["command_topic"],
+        format!("splendid/{id}/set/tv.backlight")
+    );
+    assert_eq!(
+        (config["min"].clone(), config["max"].clone()),
+        (json!(0), json!(100))
+    );
+    let state = format!("splendid/{id}/state/tv.backlight");
+    assert_eq!(broker.until(&state, |_| true).await, "80");
+    let hour = broker
+        .until(
+            &format!("homeassistant/switch/splendid_{object}/general_hour_24/config"),
+            |_| true,
+        )
+        .await;
+    assert!(
+        hour.contains(r#""entity_category":"config""#)
+            && hour.contains(r#""enabled_by_default":false"#)
+    );
+    assert!(
+        !broker.seen.keys().any(|t| t.contains("service")),
+        "the service menu is never offered"
+    );
+    assert!(!broker.seen.values().any(|p| p.contains("broker-password")));
+
+    // A command from Home Assistant goes to the TV; the new value comes back.
+    broker
+        .publish(&format!("splendid/{id}/set/tv.backlight"), "40")
+        .await;
+    let (rid, command) = next_request(&mut tv).await;
+    assert_eq!(
+        command,
+        Command::SetSettings {
+            changes: [("tv.backlight".to_owned(), json!(40))].into()
+        }
+    );
+    send(
+        &mut tv,
+        &AgentMessage::Reply(Reply {
+            id: rid,
+            ok: true,
+            result: json!({"results": {"tv.backlight": "ok"}}),
+            error: None,
+        }),
+    )
+    .await;
+    answer_read(&mut tv, 40, "youtube.leanback.v4").await;
+    assert_eq!(broker.until(&state, |p| p != "80").await, "40");
+
+    // What is on screen, the remote's battery, the app picker and the remote's keys.
+    let on_screen = format!("splendid/{id}/sensor/on_screen");
+    assert_eq!(broker.until(&on_screen, |_| true).await, "YouTube");
+    assert_eq!(
+        broker
+            .until(&format!("splendid/{id}/sensor/remote_battery"), |_| true)
+            .await,
+        "80"
+    );
+    let picker = broker
+        .until(
+            &format!("homeassistant/select/splendid_{object}/open_app/config"),
+            |_| true,
+        )
+        .await;
+    let picker: Value = serde_json::from_str(&picker).unwrap();
+    assert_eq!(picker["options"], json!(["Jellyfin", "YouTube"]));
+    assert_eq!(picker["command_topic"], format!("splendid/{id}/app"));
+    assert_eq!(
+        broker
+            .until(&format!("splendid/{id}/state/app"), |_| true)
+            .await,
+        "YouTube"
+    );
+    let volume = broker
+        .until(
+            &format!("homeassistant/button/splendid_{object}/key_volume_up/config"),
+            |_| true,
+        )
+        .await;
+    let volume: Value = serde_json::from_str(&volume).unwrap();
+    assert_eq!(
+        (&volume["command_topic"], &volume["payload_press"]),
+        (&json!(format!("splendid/{id}/key")), &json!("volume-up"))
+    );
+    broker
+        .publish(&format!("splendid/{id}/key"), "volume-up")
+        .await;
+    let (rid, command) = next_request(&mut tv).await;
+    assert_eq!(
+        command,
+        Command::Key {
+            key: splendid_protocol::Key::VolumeUp
+        }
+    );
+    send(
+        &mut tv,
+        &AgentMessage::Reply(Reply {
+            id: rid,
+            ok: true,
+            result: Value::Null,
+            error: None,
+        }),
+    )
+    .await;
+    broker
+        .publish(&format!("splendid/{id}/app"), "Jellyfin")
+        .await;
+    let (rid, command) = next_request(&mut tv).await;
+    assert_eq!(
+        command,
+        Command::Launch {
+            app_id: "org.jellyfin.webos".into()
+        }
+    );
+    send(
+        &mut tv,
+        &AgentMessage::Reply(Reply {
+            id: rid,
+            ok: true,
+            result: Value::Null,
+            error: None,
+        }),
+    )
+    .await;
+    answer_read(&mut tv, 40, "org.jellyfin.webos").await;
+    assert_eq!(
+        broker.until(&on_screen, |p| p != "YouTube").await,
+        "Jellyfin"
+    );
+
+    // The service menu, a value out of range, an unknown key or app never reach the TV.
+    for (topic, payload) in [
+        ("set/service.in_start", "PRESS"),
+        ("set/tv.backlight", "400"),
+        ("key", "power"),
+        ("app", "com.webos.app.factorywin"),
+    ] {
+        broker
+            .publish(&format!("splendid/{id}/{topic}"), payload)
+            .await;
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), next_request(&mut tv))
+            .await
+            .is_err()
+    );
+
+    // The TV goes away: Home Assistant shows it unavailable.
+    tv.close(None).await.unwrap();
+    assert_eq!(broker.until(&avail, |p| p == "offline").await, "offline");
+    let _ = std::fs::remove_dir_all(data);
 }
 
 /// A TV asks to connect without a token, the page sees the request and its code, an admin

@@ -9,7 +9,7 @@
 //!   back) to the supervisor through `/var/run/splendid/request`.
 //!
 //! On the desktop the directory is `$SPLENDID_RUN` when set, and nothing otherwise.
-use splendid_protocol::telemetry::{self as parse, CpuSample, Telemetry};
+use splendid_protocol::telemetry::{self as parse, Telemetry};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -278,8 +278,40 @@ pub fn read_status(dir: Option<&Path>) -> Option<SafetyStatus> {
 /// OLED panel hours), otherwise the launcher samples what it can read itself.
 #[derive(Default)]
 pub struct TelemetryReader {
-    cpu: Option<CpuSample>,
-    net: Option<((u64, u64), Instant)>,
+    sampler: parse::Sampler,
+    started: Option<Instant>,
+}
+
+/// The launcher's own reads for the shared sampler.
+struct OwnFiles(Instant);
+
+impl parse::Source for OwnFiles {
+    fn text(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+    fn space(&self, path: &str) -> Option<(u64, u64)> {
+        #[cfg(all(unix, feature = "webos"))]
+        {
+            let path = std::ffi::CString::new(path).ok()?;
+            // SAFETY: statvfs writes only into the zeroed struct it is given.
+            let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+            if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+                return None;
+            }
+            let unit = stat.f_frsize as u64;
+            let total = (stat.f_blocks as u64).checked_mul(unit)?;
+            let free = (stat.f_bavail as u64).checked_mul(unit)?;
+            (total > 0).then_some((total, free.min(total)))
+        }
+        #[cfg(not(all(unix, feature = "webos")))]
+        {
+            let _ = path;
+            None
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        self.0.elapsed().as_millis() as u64
+    }
 }
 
 impl TelemetryReader {
@@ -291,35 +323,8 @@ impl TelemetryReader {
         {
             return Some(t);
         }
-        let read = |p: &str| std::fs::read_to_string(p).ok();
-        let mut t = Telemetry::default();
-        if let Some(stat) = read("/proc/stat") {
-            let sample = CpuSample::parse(&stat);
-            t.cpu_percent = self.cpu.as_ref().and_then(|p| sample.percent_since(p));
-            self.cpu = Some(sample);
-        }
-        t.cores_online =
-            read("/sys/devices/system/cpu/online").and_then(|s| parse::online_cores(&s));
-        if let Some(mem) = read("/proc/meminfo") {
-            (t.mem_total_mb, t.mem_available_mb, t.swap_used_mb) = parse::meminfo(&mem);
-        }
-        t.temperature_c = read("/proc/lg/pm/temperature")
-            .and_then(|s| parse::temperature(&s))
-            .or_else(|| {
-                read("/sys/class/thermal/thermal_zone0/temp").and_then(|s| parse::temperature(&s))
-            });
-        t.uptime_s = read("/proc/uptime").and_then(|s| parse::uptime_seconds(&s));
-        t.load1 = read("/proc/loadavg").and_then(|s| parse::load1(&s));
-        if let Some(dev) = read("/proc/net/dev") {
-            let bytes = parse::net_bytes(&dev);
-            if let Some(((rx, tx), at)) = self.net {
-                let seconds = at.elapsed().as_secs_f32().max(0.001);
-                t.net_rx_kbps = Some(bytes.0.saturating_sub(rx) as f32 * 8. / 1000. / seconds);
-                t.net_tx_kbps = Some(bytes.1.saturating_sub(tx) as f32 * 8. / 1000. / seconds);
-            }
-            self.net = Some((bytes, Instant::now()));
-        }
-        Some(t)
+        let started = *self.started.get_or_insert_with(Instant::now);
+        Some(self.sampler.sample(&OwnFiles(started)))
     }
 }
 

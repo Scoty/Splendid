@@ -102,6 +102,8 @@ pub struct Supervisor<'a, S: System> {
     agent_backoff: u64,
     agent_next: u64,
     played: crate::played::Tracker,
+    /// Watch time, when the person turned it on.
+    watch: crate::watch::Recorder,
     /// `splendid-helper youtube` while the YouTube app is in front.
     youtube: Option<Child>,
     youtube_next: u64,
@@ -128,6 +130,15 @@ pub struct Supervisor<'a, S: System> {
     preload_refused: bool,
     /// Ready apps: the last apps used, kept loaded in the background (`inbox/warmup`).
     warmup: crate::warmup::Warmup,
+    /// Remote buttons the person changed, kept in place when LG writes its own back.
+    remote_keys: crate::remote_keys::Keeper,
+    /// What LG collects, kept off where the person asked.
+    privacy: crate::privacy::Keeper,
+    /// LG's ad servers blocked through the hosts file, where the person asked.
+    adblock: crate::adblock::Keeper,
+    game: crate::game::Keeper,
+    /// Screen time limits, where the person set them.
+    screen_time: crate::screen_time::Keeper,
     /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
     /// it was started from there, as the boot hook and `enable` do.
     helper: Option<(u64, u64)>,
@@ -169,6 +180,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             agent_backoff: 5_000,
             agent_next: 0,
             played: crate::played::Tracker::default(),
+            watch: crate::watch::Recorder::default(),
             youtube: None,
             registration: None,
             registration_next: 0,
@@ -183,6 +195,19 @@ impl<'a, S: System> Supervisor<'a, S> {
             preload_off: false,
             preload_refused: false,
             warmup: crate::warmup::Warmup::default(),
+            remote_keys: {
+                let mut keeper = crate::remote_keys::Keeper::default();
+                keeper.woke(now);
+                keeper
+            },
+            privacy: {
+                let mut keeper = crate::privacy::Keeper::default();
+                keeper.woke(now);
+                keeper
+            },
+            adblock: crate::adblock::Keeper::default(),
+            game: crate::game::Keeper::default(),
+            screen_time: crate::screen_time::Keeper::default(),
             helper: system::file_id(system, installed_helper())
                 .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
             replace_failed: false,
@@ -253,6 +278,12 @@ impl<'a, S: System> Supervisor<'a, S> {
             // The preload manager forgets Home's switch at each switch-on.
             self.preload_next = 0;
             self.warmup.woke();
+            // LG writes its remote buttons back at each switch-on.
+            self.remote_keys.woke(now);
+            // And may switch its log uploads and consents on again.
+            self.privacy.woke(now);
+            // A limit that switched it off may still hold.
+            self.screen_time.woke();
         }
         self.last_tick = Some(now);
 
@@ -271,6 +302,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
 
         if self.reap(now) {
+            self.watch.flush(system);
             return Next::Exit;
         }
 
@@ -308,7 +340,25 @@ impl<'a, S: System> Supervisor<'a, S> {
             let users = self.launcher_users();
             let front = self.track_played(now, &users);
             self.retire_old_launchers(now, front.as_deref());
+            if self.watch.on(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.watch.update(system, seen.as_deref());
+            }
+            if self.game.needs_front(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.game.step(system, seen.as_deref());
+            }
+            let limits = crate::screen_time::wanted(system);
+            if limits.is_some() || self.screen_time.active(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.screen_time
+                    .step(system, now, limits, seen.as_deref(), &mut self.watch);
+            }
             self.keep_ready(now, &users, front);
+            let mounted = self.home().mounted();
+            self.remote_keys.step(system, now, mounted);
+            self.privacy.step(system, now);
+            self.adblock.step(system, now);
             if self.replaced() {
                 self.stop_children();
                 return Next::Replace;
@@ -444,6 +494,7 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// Before handing over to a new helper: what this supervisor started ends with it, so the
     /// new one does not find them still running beside its own.
     fn stop_children(&mut self) {
+        self.watch.flush(self.system);
         self.stop_agent();
         self.stop_youtube();
         if let Some((_, mut child)) = self.registration.take() {
@@ -912,6 +963,11 @@ impl<'a, S: System> Supervisor<'a, S> {
             let _ = webos::preload_home(system, true);
         }
         self.warmup.give_back(system);
+        self.remote_keys.give_back(system);
+        self.privacy.give_back(system);
+        self.adblock.give_back(system);
+        let front = self.home().foreground().ok();
+        self.game.give_back(system, front.as_deref());
         crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),

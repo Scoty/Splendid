@@ -566,7 +566,8 @@ impl Scene {
                 | Draw::Sheen(_, _, _, color)
                 | Draw::Text(_, _, _, color, _)
                 | Draw::TintedImage(_, _, _, _, color)
-                | Draw::AppImage(_, _, color) => apply(color),
+                | Draw::AppImage(_, _, color)
+                | Draw::Segment(_, _, _, _, color) => apply(color),
                 Draw::RoundedGradient(_, _, a, b)
                 | Draw::DiagonalGradient(_, _, a, b)
                 | Draw::HGradient(_, _, a, b)
@@ -918,7 +919,7 @@ pub fn scene_with_pill(
                 | Draw::Image(_, rect, _, _)
                 | Draw::TintedImage(_, rect, _, _, _)
                 | Draw::AppImage(_, rect, _) => Some(*rect),
-                Draw::Clip(_) | Draw::RoundClip(_) | Draw::EdgeFade(_) => None,
+                Draw::Clip(_) | Draw::RoundClip(_) | Draw::EdgeFade(_) | Draw::Segment(..) => None,
             };
             let Some(rect) = rect else {
                 continue;
@@ -1115,6 +1116,11 @@ pub fn scene_with_pill(
         let mut layer = previous.clone();
         motion::transform_group(&mut layer, 0., dy, 1. - t);
         out.draw.extend(layer);
+    }
+    if let Some(showing) = &state.saver {
+        // Over everything but a notice; keys only end it.
+        let area = Rect::new(0., 0., 1920., 1080.);
+        crate::screensaver::draw(&mut out.draw, state, showing, area, now);
     }
     if let Some((notice, _)) = &state.notice {
         toast(&mut out, state, assets, notice);
@@ -3133,6 +3139,15 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 None => "Needs root",
             };
             let playback = crate::playback::summary(&state.preferences.playback);
+            let buttons = crate::remote_buttons::row_value(state);
+            let privacy = crate::privacy::row_value(state);
+            let game = crate::game::row_value(state);
+            let ambient = crate::ambient::row_value(state);
+            let screen_time = crate::screen_time::row_value(state);
+            let status = crate::tv_status::summary(
+                state.addon_on(crate::addons::Addon::Telemetry),
+                state.telemetry.as_ref(),
+            );
             let watching = if !state.addon_on(crate::addons::Addon::ContinueWatching) {
                 "Off"
             } else if state.preferences.youtube.linked() {
@@ -3140,10 +3155,52 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
             } else {
                 "On"
             };
-            for (position, (index, title, icon, value, chevron)) in [
+            let rows = [
                 (11, "Add-ons", "puzzle", Some(addons.as_str()), true),
                 (12, "Splendid as Home", "shield", Some(home), true),
                 (13, "TV controls", "tv", None, true),
+                (
+                    crate::state::TV_STATUS_ROW,
+                    "TV status",
+                    "cpu",
+                    Some(status.as_str()),
+                    true,
+                ),
+                (
+                    crate::state::REMOTE_BUTTONS_ROW,
+                    "Remote buttons",
+                    "remote",
+                    Some(buttons.as_str()),
+                    true,
+                ),
+                (
+                    crate::state::PRIVACY_ROW,
+                    "Privacy",
+                    "eye-off",
+                    Some(privacy.as_str()),
+                    true,
+                ),
+                (
+                    crate::state::GAME_ROW,
+                    "Game",
+                    "gaming",
+                    Some(game.as_str()),
+                    true,
+                ),
+                (
+                    crate::state::AMBIENT_ROW,
+                    "Ambient light",
+                    "smart-light",
+                    Some(ambient.as_str()),
+                    true,
+                ),
+                (
+                    crate::state::SCREEN_TIME_ROW,
+                    "Screen time",
+                    "clock",
+                    Some(screen_time.as_str()),
+                    true,
+                ),
                 (
                     14,
                     "Playback",
@@ -3166,10 +3223,9 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 (7, "Original LG Home", "tv", None, false),
                 (8, "Video library · full screen", "tv", None, false),
                 (5, language.t("quitApp"), "power", None, false),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            ];
+            let count = rows.len();
+            for (position, (index, title, icon, value, chevron)) in rows.into_iter().enumerate() {
                 row(
                     out,
                     state,
@@ -3187,24 +3243,27 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 );
             }
             if let Some(root) = state.root {
-                root_feature_rows(out, state, assets, root);
+                root_feature_rows(out, state, assets, root, count);
             }
         }
         _ => input_settings_groups(out, state, assets),
     }
 }
 
-/// Settings › System › Root features: shown only when Homebrew has root.
+/// Settings › System › Root features: shown only when Homebrew has root, under the `above`
+/// rows of the section.
 fn root_feature_rows(
     out: &mut Scene,
     state: &State,
     assets: &Assets,
     root: crate::platform::RootStatus,
+    above: usize,
 ) {
     let language = state.preferences.language;
     let x = tvos_settings_view::RIGHT + tvos_settings_view::S32;
     let w = tvos_settings_view::WIDTH - 2. * tvos_settings_view::S32;
-    let mut y = tvos_settings_view::TOP + tvos_settings_view::S32 + 7. * 92. + 16. - state.scroll;
+    let mut y =
+        tvos_settings_view::TOP + tvos_settings_view::S32 + above as f32 * 92. + 16. - state.scroll;
     out.text(
         "ROOT FEATURES",
         Rect::new(x + 32., y + 6., w - 64., 36.),

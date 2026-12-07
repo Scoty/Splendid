@@ -39,6 +39,14 @@ struct Fixture {
     shows: RefCell<Vec<String>>,
     /// A launcher that answers settings requests (`settings::REQUEST`) at the next nap.
     answers: Cell<bool>,
+    /// `mount --bind` fails, as on a TV whose kernel refuses it.
+    refuses_bind: Cell<bool>,
+    /// The wall clock at uptime 0, when a test sets it (else the real one).
+    wall: Cell<Option<u64>>,
+    /// The TV's UTC offset in minutes (`getSystemTime`).
+    utc_offset: Cell<i64>,
+    /// tvpower's state (`getPowerState`); `turnOffScreen` and `powerOff` change it.
+    power: RefCell<String>,
 }
 
 impl Fixture {
@@ -64,6 +72,10 @@ impl Fixture {
             policy: RefCell::new(vec![]),
             shows: RefCell::new(vec![]),
             answers: Cell::new(false),
+            refuses_bind: Cell::new(false),
+            wall: Cell::new(None),
+            utc_offset: Cell::new(0),
+            power: RefCell::new("Active".into()),
         };
         for dir in [
             "/var/lib/webosbrew/init.d",
@@ -244,6 +256,14 @@ impl System for Fixture {
     fn uptime_ms(&self) -> u64 {
         self.uptime.get()
     }
+    fn now_s(&self) -> u64 {
+        match self.wall.get() {
+            Some(wall) => wall + self.uptime.get() / 1000,
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        }
+    }
     fn signal(&self, pid: u32, hard: bool) -> crate::Result<()> {
         self.calls
             .borrow_mut()
@@ -260,6 +280,14 @@ impl System for Fixture {
             .borrow_mut()
             .push(format!("{program} {}", args.join(" ")));
         match program {
+            "/bin/mount" if args[0].starts_with("--make-") => return Ok(ok(json!({}))),
+            "/bin/mount" if self.refuses_bind.get() => {
+                return Ok(Output {
+                    stdout: vec![],
+                    stderr: b"mount: permission denied\n".to_vec(),
+                    success: false,
+                });
+            }
             "/bin/mount" => {
                 self.mount(&args[1], &args[2]);
                 return Ok(ok(json!({})));
@@ -337,18 +365,51 @@ impl System for Fixture {
             | "createToast"
             | "setPreloadPolicy"
             | "removeNopTimer"
-            | "setSystemSettings"
-            | "turnOffScreen" => {
+            | "setSystemSettings" => {
                 json!({"returnValue": true})
+            }
+            "turnOffScreen" => {
+                *self.power.borrow_mut() = "Screen Off".into();
+                json!({"returnValue": true})
+            }
+            "powerOff" => {
+                *self.power.borrow_mut() = "Active Standby".into();
+                json!({"returnValue": true})
+            }
+            "getPowerState" => json!({"returnValue": true, "state": *self.power.borrow()}),
+            "getSystemTime" => {
+                let utc = self.now_s() as i64;
+                let local = utc + self.utc_offset.get() * 60;
+                let (days, second) = (local.div_euclid(86_400), local.rem_euclid(86_400));
+                let (year, month, day) = civil_from_days(days);
+                json!({"returnValue": true, "utc": utc, "localtime": {
+                    "year": year, "month": month, "day": day,
+                    "hour": second / 3600, "minute": second / 60 % 60, "second": second % 60}})
             }
             "getSystemSettings" => {
                 json!({"returnValue": true, "settings": {"screenSaverTimer": "10"}})
             }
             "getPanelUsageTime" => json!({"returnValue": true, "panelUsageTime": 28614}),
+            "getConfigs" => json!({"returnValue": true, "configs": {}}),
+            "setConfigs" => json!({"returnValue": true}),
+            "listApps" => json!({"returnValue": true, "apps": []}),
             other => panic!("Unexpected luna method {other}"),
         };
         Ok(ok(reply))
     }
+}
+
+/// A date from days since 1970-01-01 (Howard Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
 fn enabled(f: &Fixture) -> home::Config {
@@ -1212,6 +1273,7 @@ fn status_and_telemetry_are_published_for_the_launcher() {
         b"MemTotal: 2048000 kB\nMemAvailable: 1024000 kB\n",
     );
     f.put("/proc/lg/pm/temperature", b"55\n");
+    fs::create_dir_all(f.p("/mnt/lg/appstore")).unwrap();
     let mut s = supervisor(&f);
     s.tick(&[]);
     let status = system::json(&f, safety::STATUS).unwrap();
@@ -1221,6 +1283,13 @@ fn status_and_telemetry_are_published_for_the_launcher() {
     assert_eq!(telemetry["memTotalMb"], 2000);
     assert_eq!(telemetry["temperatureC"], 55.0);
     assert_eq!(telemetry["panelHours"], 4769.0);
+    // App storage comes from the filesystem the app partition is on (here the test's own).
+    assert!(
+        telemetry["storageTotalMb"]
+            .as_u64()
+            .is_some_and(|mb| mb > 0)
+    );
+    assert_eq!(telemetry["temperatureMaxC"], 55.0);
 }
 
 #[test]
@@ -1986,6 +2055,7 @@ fn settings_replies(f: &Fixture) {
     // tv::read asks one category at a time, in name order, then the promotion keys.
     for settings in [
         json!({"quickStartMode": "on"}),
+        json!({"gameGenre": "FPS", "inputOptimization": "on"}),
         json!({"pictureMode": "cinema", "backlight": "85", "screenShift": "off"}),
         json!({"soundOutput": "external_arc"}),
         json!({"sleepTimer": "0"}),
@@ -2019,6 +2089,9 @@ fn settings_reach_the_page_from_preferences_and_the_tv() {
     );
     assert_eq!(values["tv.picture_mode"], "cinema");
     assert_eq!(values["tv.backlight"], 85);
+    // The game input's settings, as the TV gives them for what is on screen.
+    assert_eq!(values["game.genre"], "FPS");
+    assert_eq!(values["game.input_delay"], "on");
     assert_eq!(values["tv.quick_start"], true);
     assert_eq!(values["tv.promotions"], false);
     assert_eq!(values["tv.panel_hours"], "4769 h");
@@ -2096,6 +2169,53 @@ fn settings_changes_go_to_the_tv_the_launcher_or_the_file() {
     assert!(set(json!({"nope.x": 1})).is_err());
     assert!(set(json!({"tv.backlight": 300})).is_err());
     assert!(set(json!({"tv.panel_hours": "1"})).is_err());
+}
+
+#[test]
+fn the_service_menu_opens_only_while_allowed() {
+    use splendid_protocol::Command;
+    let f = Fixture::new();
+    let path = "/media/developer/uk.scoty.splendid/preferences.json";
+    f.put_json(path, json!({}));
+    let set = |changes: Value| {
+        let changes = serde_json::from_value(changes).unwrap();
+        crate::agent::execute(&f, &Command::SetSettings { changes }, "", "").unwrap()
+    };
+    let opened = || {
+        f.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.contains("com.webos.app.factorywin"))
+            .count()
+    };
+    // Not allowed: nothing reaches the TV, and the page says why.
+    let got = set(json!({"service.in_start": null, "service.locked": false}));
+    assert_eq!(
+        got["results"]["service.in_start"],
+        "Open In Start: turn on Allow opening first"
+    );
+    assert!(
+        got["results"]["service.locked"]
+            .as_str()
+            .unwrap()
+            .ends_with("turn on Allow opening first")
+    );
+    assert_eq!(opened(), 0);
+    assert!(!f.calls.borrow().iter().any(|c| c.contains("svcMenuFlag")));
+    // Allowed (in Splendid's file, with no launcher running): it opens.
+    assert_eq!(
+        set(json!({"service.allowed": true}))["results"]["service.allowed"],
+        "ok"
+    );
+    let got = set(json!({"service.ez_adjust": null}));
+    assert_eq!(got["results"]["service.ez_adjust"], "ok");
+    assert_eq!(opened(), 1);
+    assert!(
+        f.calls
+            .borrow()
+            .iter()
+            .any(|c| c.contains(r#""irKey":"ezAdjust""#))
+    );
 }
 
 #[test]
@@ -2696,6 +2816,1352 @@ mod ready {
         s.tick(&[]);
         let saved = system::json(&f, warmup::SAVED).unwrap();
         assert_eq!(saved["recent"], json!([]));
+    }
+}
+
+// ---------------------------------------------------------------- watch time
+
+mod watch_time {
+    use super::*;
+    use crate::watch;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn preferences(f: &Fixture, on: bool) {
+        f.put_json(
+            "/media/developer/uk.scoty.splendid/preferences.json",
+            json!({ "watch_time": on }),
+        );
+    }
+
+    #[test]
+    fn watch_time_counts_seconds_in_front_and_not_asleep() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut recorder = watch::Recorder::default();
+        assert!(!recorder.on(&f));
+        preferences(&f, true);
+        f.advance(60_000);
+        assert!(recorder.on(&f));
+        for _ in 0..4 {
+            f.reply(
+                "getPowerState",
+                Ok(json!({"returnValue": true, "state": "Active"})),
+            );
+        }
+        recorder.update(&f, Some("com.netflix.app"));
+        for _ in 0..6 {
+            f.advance(5_000);
+            recorder.update(&f, Some("com.netflix.app"));
+        }
+        // Asleep: a long gap counts for nothing.
+        f.advance(600_000);
+        recorder.update(&f, Some("com.netflix.app"));
+        f.put_json(
+            "/media/cryptofs/apps/usr/palm/applications/com.netflix.app/appinfo.json",
+            json!({"id": "com.netflix.app", "title": "Netflix"}),
+        );
+        let live = watch::read(&f);
+        assert!(live.on);
+        assert_eq!(live.titles["com.netflix.app"], "Netflix");
+        let total: u32 = live
+            .hours
+            .values()
+            .filter_map(|h| h.get("com.netflix.app"))
+            .sum();
+        assert_eq!(total, 30);
+        // Saved to flash after ten minutes, readable by root alone.
+        assert!(system::exists(&f, watch::STORE));
+        for path in [watch::STORE, watch::LIVE] {
+            let mode = fs::metadata(f.p(path)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{path}");
+        }
+
+        // Off deletes the record.
+        preferences(&f, false);
+        f.advance(60_000);
+        assert!(!recorder.on(&f));
+        assert!(!system::exists(&f, watch::STORE));
+        assert!(!system::exists(&f, watch::LIVE));
+        assert!(watch::read(&f).hours.is_empty());
+    }
+
+    #[test]
+    fn the_supervisor_records_watch_time_only_when_asked() {
+        let f = Fixture::new();
+        enabled(&f);
+        let mut s = supervisor(&f);
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        for _ in 0..3 {
+            s.tick(&[]);
+            f.advance(5_000);
+        }
+        assert!(!f.calls().iter().any(|c| c.contains("getPowerState")));
+        assert!(!system::exists(&f, watch::LIVE));
+    }
+}
+
+// ---------------------------------------------------------------- metrics
+
+mod metrics {
+    use super::*;
+    use crate::metrics::Reader;
+
+    const C4_2160P: &str =
+        include_str!("../../protocol/tests/fixtures/hdmi20-c4/port3-2160p.status");
+
+    fn replies(f: &Fixture) {
+        f.reply(
+            "getSystemProperties",
+            Ok(
+                json!({"returnValue": true, "modelName": "OLED48C4", "firmwareVersion": "33.21.65",
+                      "boardType": "K24", "sdkVersion": "9.2.0"}),
+            ),
+        );
+        f.reply(
+            "getOledCellInfo",
+            Ok(json!({"returnValue": true, "cellInfo": "LD48A"})),
+        );
+        f.reply(
+            "getPowerOnReason",
+            Ok(json!({"returnValue": true, "reason": "remoteKey"})),
+        );
+        f.reply(
+            "getAllInputStatus",
+            Ok(json!({"returnValue": true, "devices": [
+            {"id": "HDMI_1", "label": "HDMI 1", "deviceName": "Apple TV"}]})),
+        );
+        f.reply(
+            "getDeviceInfo",
+            Ok(json!({"returnValue": true, "batteryLevel": "MID"})),
+        );
+        f.reply("getConfigs", Ok(json!({"returnValue": false})));
+    }
+
+    #[test]
+    fn metrics_read_the_tv_and_ask_luna_only_when_needed() {
+        let f = Fixture::new();
+        *f.front.borrow_mut() = "com.webos.app.hdmi1".into();
+        // HDMI 1 is on receiver 3 by default.
+        f.put("/proc/lg/hdmi20/port3/status", C4_2160P.as_bytes());
+        f.put(
+            "/proc/lg/hdmi20/port2/status",
+            b"is5Vconnected[0] PHY Lock[0]",
+        );
+        f.put(
+            "/mnt/lg/cmn_data/mrcu/mrcu1.info",
+            b"Name = MR24GN\nBattery = 52(M) 35(L)\n",
+        );
+        f.put_json(
+            "/var/run/nyx/device_info.json",
+            json!({"storage_size": "32GB", "serial_number": "SER1AL", "nduid": "secret-id"}),
+        );
+        f.put("/proc/sys/kernel/osrelease", b"5.4.268\n");
+        fs::create_dir_all(f.p("/mnt/lg/appstore")).unwrap();
+        f.put(
+            "/proc/mounts",
+            b"/dev/mmcblk0p30 /mnt/lg/appstore ext4 rw 0 0\n",
+        );
+        f.put("/proc/77/comm", b"surface-manager\n");
+        f.put("/proc/77/statm", b"50000 2560 0 0 0 0 0\n");
+        replies(&f);
+        f.reply(
+            "getStatus",
+            Ok(json!({"returnValue": true, "video": [{"connected": true,
+            "videoInfo": {"hdrType": "HDR10", "isGameMode": false}}]})),
+        );
+        f.reply(
+            "getStatus",
+            Ok(json!({"returnValue": true,
+            "wifi": {"state": "connected", "ssid": "Home", "ipAddress": "192.0.2.10"}})),
+        );
+
+        let mut reader = Reader::default();
+        let m = reader.read(&f);
+        assert_eq!(m.system.model.as_deref(), Some("OLED48C4"));
+        assert_eq!(m.system.webos.as_deref(), Some("10.3.1"));
+        assert_eq!(m.system.kernel.as_deref(), Some("5.4.268"));
+        assert_eq!(m.system.serial.as_deref(), Some("SER1AL"));
+        assert_eq!(m.system.oled_cell.as_deref(), Some("LD48A"));
+        assert_eq!(m.system.power_on_reason.as_deref(), Some("remoteKey"));
+        assert!(!serde_json::to_string(&m).unwrap().contains("secret-id"));
+        assert_eq!(m.screen.app_id.as_deref(), Some("com.webos.app.hdmi1"));
+        assert_eq!(m.screen.hdmi, Some(1));
+        assert_eq!(m.screen.input_label.as_deref(), Some("Apple TV"));
+        assert_eq!(m.screen.hdr.as_deref(), Some("HDR10"));
+        let remote = m.remote.unwrap();
+        assert_eq!(remote.model.as_deref(), Some("MR24GN"));
+        assert_eq!(
+            (remote.battery_percent, remote.battery_step.as_deref()),
+            (Some(50), Some("mid"))
+        );
+        assert_eq!(m.hdmi.len(), 1);
+        let hdmi = &m.hdmi[0];
+        assert_eq!((hdmi.input, hdmi.receiver), (1, 3));
+        assert_eq!(hdmi.label.as_deref(), Some("Apple TV"));
+        assert_eq!(
+            (hdmi.width, hdmi.height, hdmi.hz),
+            (Some(3840), Some(2160), Some(60))
+        );
+        assert_eq!(m.storage.partitions.len(), 1);
+        assert!(m.storage.partitions[0].total_mb > 0);
+        assert_eq!(m.network.ssid.as_deref(), Some("Home"));
+        assert_eq!(m.network.ipv4.as_deref(), Some("192.0.2.10"));
+        assert_eq!(m.processes[0].name, "surface-manager");
+        assert!(!m.watch_time);
+
+        // A second read a few seconds later asks only what is on screen.
+        f.advance(5_000);
+        f.reply("getStatus", Ok(json!({"returnValue": true, "video": []})));
+        let before = f.calls().len();
+        let again = reader.read(&f);
+        let asked: Vec<String> = f.calls()[before..].to_vec();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(again.system.model.as_deref(), Some("OLED48C4"));
+    }
+}
+
+// ---------------------------------------------------------------- remote buttons
+
+mod remote_keys {
+    use super::*;
+    use crate::remote_keys::{JOURNAL, Keeper, STATUS};
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+
+    fn choose(f: &Fixture, keys: Value) {
+        f.put_json(PREFS, json!({ "remote_keys": keys }));
+    }
+
+    fn lg_list() -> Value {
+        json!([
+            {"netflix": {"app_id": "netflix", "launch_param": null, "isActive": true}},
+            {"amazon": {"app_id": "amazon", "launch_param": {"src": "remote"}, "isActive": true}},
+            {"hulu": {"app_id": "hulu", "launch_param": null, "isActive": false}},
+        ])
+    }
+
+    /// A webOS 11 TV: native key filters, LG's Guide action, the ? button.
+    fn webos11(f: &Fixture, list: Value) {
+        f.reply(
+            "getConfigs",
+            Ok(json!({"returnValue": true, "configs": {
+                "com.webos.surfacemanager.keyFiltersCpp": [{"lib": "libappLaunch.so"}],
+                "com.webos.keyaction.tvGuide": {"action": "launch", "id": "com.webos.app.tvguide",
+                                                 "fgAppIdsForByPass": ["com.webos.app.livetv"]},
+            }})),
+        );
+        // Home Hub and the held ? are not on this TV: the answer says false, with what it has.
+        f.reply(
+            "getSystemSettings",
+            Ok(json!({"returnValue": false, "settings": {
+                "mapping_info": list,
+                "customShortPress": {"id": "com.webos.app.accessibility", "type": "app", "params": {}},
+            }})),
+        );
+    }
+
+    fn payloads(f: &Fixture, method: &str) -> Vec<Value> {
+        luna_calls(f, method)
+            .iter()
+            .map(|c| {
+                let (_, payload) = c.split_once(&format!("/{method} ")).unwrap();
+                serde_json::from_str(payload).unwrap()
+            })
+            .collect()
+    }
+
+    fn entry<'a>(list: &'a Value, name: &str) -> &'a Value {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find_map(|i| i.get(name))
+            .unwrap()
+    }
+
+    #[test]
+    fn nothing_chosen_costs_nothing() {
+        let f = Fixture::new();
+        let mut keeper = Keeper::default();
+        keeper.woke(f.uptime_ms());
+        choose(&f, json!({"netflix": "lg", "guide": "lg"}));
+        for _ in 0..3 {
+            keeper.step(&f, f.uptime_ms(), false);
+            f.advance(5_000);
+        }
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn buttons_open_the_chosen_apps_and_lg_gets_its_own_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(
+            &f,
+            json!({"netflix": "org.jellyfin.webos", "amazon": "nothing", "guide": "splendid",
+                   "help": "splendid", "help_hold": "nothing", "movies": "lg"}),
+        );
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), true);
+
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets.len(), 1, "one write for every LG setting");
+        let list = &sets[0]["settings"]["mapping_info"];
+        assert_eq!(
+            entry(list, "netflix"),
+            &json!({"app_id": "org.jellyfin.webos", "launch_param": null, "isActive": true})
+        );
+        // Nothing: LG's own entry, switched off.
+        assert_eq!(
+            entry(list, "amazon"),
+            &json!({"app_id": "amazon", "launch_param": {"src": "remote"}, "isActive": false})
+        );
+        assert_eq!(entry(list, "hulu"), entry(&lg_list(), "hulu"));
+        // Splendid is Home: the ? button opens Home's id.
+        assert_eq!(
+            sets[0]["settings"]["customShortPress"],
+            json!({"id": HOME, "type": "app", "params": {}})
+        );
+        let configs = payloads(&f, "setConfigs");
+        assert_eq!(
+            configs[0]["configs"]["com.webos.keyaction.tvGuide"],
+            json!({"action": "launch", "id": HOME, "fgAppIdsForByPass": ["com.webos.app.livetv"]})
+        );
+        // LG's values are kept, root's alone; the status lists what this TV has.
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(
+            journal["held"]["netflix"]["lg"],
+            json!({"app_id": "netflix", "launch_param": null, "isActive": true})
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(f.p(JOURNAL)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let status = crate::remote_keys::read_status(&f).unwrap();
+        assert_eq!(status.mechanism, "native");
+        assert_eq!(
+            status.buttons,
+            ["netflix", "amazon", "guide", "help"].map(String::from)
+        );
+        assert_eq!(
+            status.held,
+            ["netflix", "amazon", "guide", "help"].map(String::from)
+        );
+
+        // Nothing changes: no check until the next is due.
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms(), true);
+        assert_eq!(payloads(&f, "getConfigs").len(), 1);
+
+        // LG writes its own back at power-on; the checks after the wake put ours back.
+        keeper.woke(f.uptime_ms());
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), true);
+        let sets = payloads(&f, "setSystemSettings");
+        // After a wake: a nudge with launch_param flipped, then the list as wanted.
+        let nudge = &sets[sets.len() - 2]["settings"]["mapping_info"];
+        assert_eq!(entry(nudge, "netflix")["launch_param"], json!(""));
+        let list = &sets[sets.len() - 1]["settings"]["mapping_info"];
+        assert_eq!(entry(list, "netflix")["app_id"], "org.jellyfin.webos");
+
+        assert_eq!(payloads(&f, "setConfigs").len(), 2, "the Guide too");
+
+        // Back to LG's: its values go back and nothing is left.
+        choose(&f, json!({}));
+        let held_list = list.clone();
+        f.reply(
+            "getConfigs",
+            Ok(json!({"returnValue": true, "configs": {
+                "com.webos.surfacemanager.keyFiltersCpp": [{"lib": "libappLaunch.so"}],
+                "com.webos.keyaction.tvGuide": configs[0]["configs"]["com.webos.keyaction.tvGuide"],
+            }})),
+        );
+        f.reply(
+            "getSystemSettings",
+            Ok(json!({"returnValue": true, "settings": {
+                "mapping_info": held_list,
+                "customShortPress": {"id": HOME, "type": "app", "params": {}},
+            }})),
+        );
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms(), true);
+        let sets = payloads(&f, "setSystemSettings");
+        let last = &sets[sets.len() - 1]["settings"];
+        assert_eq!(last["mapping_info"], lg_list());
+        assert_eq!(
+            last["customShortPress"],
+            json!({"id": "com.webos.app.accessibility", "type": "app", "params": {}})
+        );
+        let configs = payloads(&f, "setConfigs");
+        assert_eq!(
+            configs[configs.len() - 1]["configs"]["com.webos.keyaction.tvGuide"]["id"],
+            "com.webos.app.tvguide"
+        );
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn a_new_lg_value_is_the_one_given_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        // An LG update points the button somewhere new.
+        let mut updated = lg_list();
+        updated[0]["netflix"]["launch_param"] = json!({"v": 2});
+        webos11(&f, updated.clone());
+        f.advance(PERIODIC);
+        keeper.step(&f, f.uptime_ms(), false);
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(journal["held"]["netflix"]["lg"], updated[0]["netflix"]);
+    }
+
+    const PERIODIC: u64 = 30 * 60_000;
+
+    #[test]
+    fn older_key_filters_are_left_alone() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put("/usr/lib/qt5/qml/KeyFilters/appLaunch.js", b"// LG's");
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        f.reply(
+            "getConfigs",
+            Ok(json!({"returnValue": true, "configs": {}})),
+        );
+        keeper.step(&f, f.uptime_ms(), false);
+        assert!(luna_calls(&f, "setSystemSettings").is_empty());
+        assert!(luna_calls(&f, "getSystemSettings").is_empty());
+        assert_eq!(
+            crate::remote_keys::read_status(&f).unwrap().mechanism,
+            "filter"
+        );
+        assert!(
+            crate::remote_keys::page_note(&f)
+                .unwrap()
+                .contains("webOS 11")
+        );
+    }
+
+    #[test]
+    fn removing_splendid_gives_every_button_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        let ours = payloads(&f, "setSystemSettings")[0]["settings"]["mapping_info"].clone();
+        webos11(&f, ours);
+        keeper.give_back(&f);
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets[sets.len() - 1]["settings"]["mapping_info"], lg_list());
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn at_most_twelve_writes_a_minute() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        // A choice that changes at every step (the server page, say): each is a write.
+        for i in 0..20 {
+            choose(
+                &f,
+                json!({"netflix": if i % 2 == 0 { "youtube.leanback.v4" } else { "org.jellyfin.webos" }}),
+            );
+            webos11(&f, lg_list());
+            keeper.step(&f, f.uptime_ms(), false);
+            f.advance(1_000);
+        }
+        assert_eq!(luna_calls(&f, "setSystemSettings").len(), 12);
+        // A minute after the first, writes go on.
+        f.advance(60_000);
+        choose(&f, json!({"netflix": "com.example.app"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        assert_eq!(luna_calls(&f, "setSystemSettings").len(), 13);
+    }
+
+    #[test]
+    fn choices_are_checked_before_use() {
+        let f = Fixture::new();
+        choose(
+            &f,
+            json!({"netflix": "rm -rf /", "help": "nothing", "guide": "com.example.app",
+                   "unknown": "x", "amazon": "lg"}),
+        );
+        let wanted = crate::remote_keys::wanted(&f);
+        assert_eq!(
+            wanted.into_iter().collect::<Vec<_>>(),
+            [("guide".to_owned(), "com.example.app".to_owned())]
+        );
+    }
+}
+
+// ---------------------------------------------------------------- privacy
+
+mod privacy {
+    use super::*;
+    use crate::privacy::{Keeper, STATUS};
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+
+    fn keep_off(f: &Fixture, kinds: Value) {
+        f.put_json(PREFS, json!({ "privacy": kinds }));
+    }
+
+    fn payloads(f: &Fixture, method: &str) -> Vec<Value> {
+        luna_calls(f, method)
+            .iter()
+            .map(|c| {
+                let (_, payload) = c.split_once(&format!("/{method} ")).unwrap();
+                serde_json::from_str(payload).unwrap()
+            })
+            .collect()
+    }
+
+    fn settings(value: Value) -> crate::Result<Value> {
+        Ok(json!({"returnValue": true, "settings": value}))
+    }
+
+    fn mapping(f: &Fixture) {
+        f.put_json(
+            "/var/palm/license/eulaInfoNetwork.json",
+            json!({"eulaMappingList": {"eulaInfo": [
+                {"settingKey": "generalTermsAllowed", "mandatory": ["terms"]},
+                {"settingKey": "acrAllowed", "mandatory": ["acr"]},
+                {"settingKey": "customAdAllowed", "mandatory": ["ads", "terms"]},
+                {"settingKey": "voiceAllowed", "mandatory": ["voice"]},
+            ]}}),
+        );
+    }
+
+    fn documents() -> Value {
+        json!({"eulaList": [
+            {"id": "terms", "accepted": true},
+            {"id": "acr", "accepted": true},
+            {"id": "ads", "accepted": true},
+            {"id": "voice", "accepted": true},
+        ]})
+    }
+
+    #[test]
+    fn nothing_kept_off_costs_nothing() {
+        let f = Fixture::new();
+        let mut keeper = Keeper::default();
+        keeper.woke(f.uptime_ms());
+        keep_off(&f, json!({"viewing": "lg", "logs": "lg"}));
+        for _ in 0..20 {
+            keeper.step(&f, f.uptime_ms());
+            f.advance(5_000);
+        }
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn each_kind_kept_off_goes_off_and_nothing_else_does() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        mapping(&f);
+        keep_off(
+            &f,
+            json!({"viewing": "off", "ads": "off", "logs": "off", "reports": "lg"}),
+        );
+        // general (lmt), option (Live Plus, logs), the flags, the documents, the flags again.
+        f.reply("getSystemSettings", settings(json!({"lmt": "off"})));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"livePlus": "on", "dbgLogUpload": true, "faultLogUpload": false})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(
+                json!({"eulaStatus": {"generalTermsAllowed": true, "acrAllowed": true,
+                "customAdAllowed": true, "voiceAllowed": true, "remoteDiagAllowed": true}}),
+            ),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaInfoNetwork": documents()})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(
+                json!({"eulaStatus": {"generalTermsAllowed": true, "acrAllowed": false,
+                "customAdAllowed": false, "voiceAllowed": true, "remoteDiagAllowed": true}}),
+            ),
+        );
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets.len(), 3, "{sets:?}");
+        assert_eq!(
+            sets[0],
+            json!({"category": "general", "settings": {"lmt": "on"}})
+        );
+        // faultLogUpload already off: only what is on is written.
+        assert_eq!(
+            sets[1],
+            json!({"category": "option", "settings": {"livePlus": "off", "dbgLogUpload": false}})
+        );
+        let consent = &sets[2]["settings"];
+        assert!(sets[2].get("category").is_none());
+        assert_eq!(consent["eulaStatus"]["acrAllowed"], false);
+        assert_eq!(consent["eulaStatus"]["customAdAllowed"], false);
+        // Voice and the usage reports (left to LG) stay on; the terms stay accepted.
+        assert_eq!(consent["eulaStatus"]["voiceAllowed"], true);
+        assert_eq!(consent["eulaStatus"]["remoteDiagAllowed"], true);
+        let accepted: Vec<&str> = consent["eulaInfoNetwork"]["eulaList"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["accepted"] == true)
+            .map(|d| d["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(accepted, ["terms", "voice"]);
+        let status = crate::privacy::read_status(&f).unwrap();
+        assert_eq!(status.held, ["viewing", "ads", "logs"]);
+        // The ad consent shares the terms' document: said so.
+        assert!(status.notes["ads"].contains("LG may turn it back on"));
+        assert!(!status.notes.contains_key("viewing"));
+        assert!(
+            String::from_utf8(f.read(safety::LOG))
+                .unwrap()
+                .contains("privacy: consents off acrAllowed, customAdAllowed")
+        );
+
+        // Not due again for a while: nothing is read.
+        let before = f.calls().len();
+        for _ in 0..10 {
+            f.advance(5_000);
+            keeper.step(&f, f.uptime_ms());
+        }
+        assert_eq!(f.calls().len(), before);
+        // A minute after a wake it is read again; all off, nothing is written.
+        keeper.woke(f.uptime_ms());
+        f.advance(60_000);
+        f.reply("getSystemSettings", settings(json!({"lmt": "on"})));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"livePlus": "off", "dbgLogUpload": false, "faultLogUpload": false})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"acrAllowed": false, "customAdAllowed": false}})),
+        );
+        keeper.step(&f, f.uptime_ms());
+        assert!(f.calls().len() > before);
+        assert_eq!(payloads(&f, "setSystemSettings").len(), 3);
+
+        // Back to LG's setting: no longer held, and nothing switched on.
+        keep_off(&f, json!({}));
+        keeper.step(&f, f.uptime_ms());
+        assert!(!system::exists(&f, STATUS));
+        assert_eq!(payloads(&f, "setSystemSettings").len(), 3);
+    }
+
+    #[test]
+    fn without_lgs_map_no_consent_is_written() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        keep_off(&f, json!({"reports": "off"}));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"additionalDataAllowed": true}})),
+        );
+        Keeper::default().step(&f, f.uptime_ms());
+        assert!(payloads(&f, "setSystemSettings").is_empty());
+        assert!(
+            crate::privacy::page_note(&f)
+                .unwrap()
+                .starts_with("Usage reports: This TV doesn't map")
+        );
+    }
+
+    #[test]
+    fn a_refused_or_unkept_change_is_reported() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        mapping(&f);
+        keep_off(&f, json!({"viewing": "off"}));
+        f.reply("getSystemSettings", settings(json!({})));
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"acrAllowed": true}})),
+        );
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaInfoNetwork": documents()})),
+        );
+        // Accepted, but still on when read back.
+        f.reply(
+            "getSystemSettings",
+            settings(json!({"eulaStatus": {"acrAllowed": true}})),
+        );
+        Keeper::default().step(&f, f.uptime_ms());
+        let status = crate::privacy::read_status(&f).unwrap();
+        assert!(status.notes["viewing"].contains("kept it on"));
+    }
+}
+
+// ---------------------------------------------------------------- ad blocker
+
+mod adblock {
+    use super::*;
+    use crate::adblock::{HOSTS, Keeper, STATUS, TABLE, names, table};
+    use std::os::unix::fs::PermissionsExt;
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+    const LG_HOSTS: &str = "127.0.0.1\tlocalhost.localdomain\tlocalhost\n::1\tlocalhost ip6-localhost\n192.0.2.5\tbox.example\n";
+    const JAIL: &str = "/var/palm/jail/netflix/etc/hosts";
+
+    fn blocker(f: &Fixture, on: bool) {
+        f.put_json(PREFS, json!({"privacy": {"blocker": on}}));
+    }
+
+    #[test]
+    fn names_cover_regions_and_never_the_clock() {
+        let all = names(Some("se"), false);
+        for name in [
+            "ad.lgappstv.com",
+            "eulacheck.alphonso.tv",
+            "gb.info.lgsmartad.com",
+            "eu7.info.lgsmartad.com",
+            "se.ads.lgtvcommon.com",
+            "aic.api.adts.lgtvcommon.com",
+        ] {
+            assert!(all.iter().any(|n| n == name), "{name}");
+        }
+        assert!(
+            all.iter()
+                .all(|n| !n.ends_with("nextlgsdp.com") && !n.ends_with("tv.wiselg.com"))
+        );
+        assert!(!all.iter().any(|n| n == "su.lge.com"));
+        assert!(names(None, true).iter().any(|n| n == "su.lge.com"));
+        let unique: std::collections::BTreeSet<_> = all.iter().collect();
+        assert_eq!(unique.len(), all.len());
+    }
+
+    #[test]
+    fn the_table_keeps_the_tvs_lines_and_is_rebuilt_cleanly() {
+        let list = vec!["ad.example".to_owned()];
+        let once = table(LG_HOSTS, &list);
+        assert!(once.starts_with(LG_HOSTS));
+        assert!(once.contains("0.0.0.0\tad.example\n::\tad.example\n"));
+        // Built again from itself: the same, not a second block.
+        assert_eq!(table(&once, &list), once);
+        assert_eq!(once.matches("# splendid-adblock begin").count(), 1);
+        // No localhost at all: one is added.
+        assert!(table("192.0.2.5 box\n", &list).starts_with("127.0.0.1\tlocalhost\n"));
+    }
+
+    #[test]
+    fn safe_mode_takes_the_table_off() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        assert!(crate::adblock::mounted(&f));
+        crate::safety::enter_safe_mode(&f, "test").unwrap();
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(!crate::adblock::mounted(&f));
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        assert!(!system::exists(&f, TABLE));
+    }
+
+    #[test]
+    fn a_refused_mount_is_reported_left_alone_and_tried_again_later() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        f.put(JAIL, b"127.0.0.1 localhost\n");
+        f.refuses_bind.set(true);
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        let status = crate::adblock::read_status(&f).unwrap();
+        assert!(!status.on);
+        assert!(status.error.unwrap().contains("permission denied"));
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        // The app's copy isn't given the TV's file instead of the table.
+        assert_eq!(
+            fs::read_to_string(f.p(JAIL)).unwrap(),
+            "127.0.0.1 localhost\n"
+        );
+        assert!(
+            crate::adblock::page_note(&f)
+                .unwrap()
+                .contains("couldn't block")
+        );
+        // Not tried every few seconds; tried again after a rest.
+        let tries = |f: &Fixture| f.calls().iter().filter(|c| c.contains("--bind")).count();
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert_eq!(tries(&f), 1);
+        f.refuses_bind.set(false);
+        f.advance(10 * 60_000);
+        keeper.step(&f, f.uptime_ms());
+        assert_eq!(tries(&f), 2);
+        assert!(crate::adblock::mounted(&f));
+        assert!(crate::adblock::read_status(&f).unwrap().on);
+    }
+
+    #[test]
+    fn on_mounts_a_private_table_and_off_gives_everything_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        f.put(JAIL, LG_HOSTS.as_bytes());
+        fs::set_permissions(f.p(JAIL), fs::Permissions::from_mode(0o640)).unwrap();
+        // The mount under /etc/hosts is shared: it is made a slave before the bind.
+        f.put(
+            "/proc/self/mountinfo",
+            b"20 1 0:1 / / rw shared:1 - ext4 /dev/root rw\n30 20 0:5 /hosts /etc/hosts rw shared:7 - tmpfs tmpfs rw\n",
+        );
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        let mounts: Vec<String> = f
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("/bin/mount"))
+            .collect();
+        assert_eq!(
+            mounts,
+            [
+                format!("/bin/mount --make-slave {HOSTS}"),
+                format!("/bin/mount --bind {TABLE} {HOSTS}"),
+                format!("/bin/mount --make-slave {HOSTS}"),
+            ]
+        );
+        let seen = fs::read_to_string(f.p(HOSTS)).unwrap();
+        assert!(seen.starts_with(LG_HOSTS), "the TV's own lines stay first");
+        assert!(seen.contains("0.0.0.0\tad.lgappstv.com\n::\tad.lgappstv.com\n"));
+        assert!(crate::adblock::mounted(&f));
+        assert!(crate::adblock::read_status(&f).unwrap().on);
+        // A running app's copy follows, keeping its mode.
+        assert_eq!(fs::read_to_string(f.p(JAIL)).unwrap(), seen);
+        assert_eq!(
+            fs::metadata(f.p(JAIL)).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert!(
+            crate::adblock::page_note(&f)
+                .unwrap()
+                .starts_with("Ad blocker: blocking")
+        );
+
+        // Nothing changes: no new mount.
+        let before = f.calls().len();
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(
+            f.calls()[before..]
+                .iter()
+                .all(|c| !c.contains("/bin/mount"))
+        );
+
+        // The Homebrew Channel starts blocking updates: rewritten in place, its names kept.
+        let inode = system::file_id(&f, TABLE);
+        f.put("/var/luna/preferences/webosbrew_block_updates", b"");
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert_eq!(
+            system::file_id(&f, TABLE),
+            inode,
+            "the mount holds this inode"
+        );
+        assert!(
+            fs::read_to_string(f.p(HOSTS))
+                .unwrap()
+                .contains("0.0.0.0\tsu.lge.com\n")
+        );
+        assert!(f.calls()[before..].iter().all(|c| !c.contains("--bind")));
+
+        // Off: unmounted, the table gone, the app's copy LG's again.
+        blocker(&f, false);
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(
+            f.calls()
+                .iter()
+                .any(|c| c == &format!("/bin/umount {HOSTS}"))
+        );
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        assert!(!system::exists(&f, TABLE));
+        assert!(!system::exists(&f, STATUS));
+        assert_eq!(fs::read_to_string(f.p(JAIL)).unwrap(), LG_HOSTS);
+        // And nothing more after that.
+        let before = f.calls().len();
+        f.advance(60_000);
+        keeper.step(&f, f.uptime_ms());
+        assert!(f.calls()[before..].iter().all(|c| !c.contains("mount")));
+    }
+
+    #[test]
+    fn removal_takes_the_table_off() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        blocker(&f, true);
+        let mut keeper = Keeper::default();
+        keeper.step(&f, f.uptime_ms());
+        assert!(crate::adblock::mounted(&f));
+        keeper.give_back(&f);
+        assert!(!crate::adblock::mounted(&f));
+        assert_eq!(fs::read_to_string(f.p(HOSTS)).unwrap(), LG_HOSTS);
+        assert!(!system::exists(&f, TABLE));
+    }
+
+    #[test]
+    fn off_and_never_on_costs_nothing() {
+        let f = Fixture::new();
+        f.put(HOSTS, LG_HOSTS.as_bytes());
+        blocker(&f, false);
+        let mut keeper = Keeper::default();
+        for _ in 0..5 {
+            keeper.step(&f, f.uptime_ms());
+            f.advance(5_000);
+        }
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+    }
+}
+
+mod game {
+    use super::*;
+    use crate::game::{JOURNAL, Keeper, MOONLIGHT, STATUS, game_mode};
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+
+    fn moonlight(f: &Fixture, on: bool) {
+        f.put_json(PREFS, json!({"game": {"moonlight": on}}));
+    }
+    fn mode_now(f: &Fixture, mode: &str) {
+        f.reply(
+            "getSystemSettings",
+            Ok(json!({"returnValue": true, "settings": {"pictureMode": mode}})),
+        );
+    }
+    fn offers(f: &Fixture, modes: &[&str]) {
+        let list: Vec<Value> = modes.iter().map(|m| json!({"value": m})).collect();
+        f.reply(
+            "getSystemSettingDesc",
+            Ok(json!({"returnValue": true, "results": [
+                {"key": "pictureMode", "values": {"arrayExt": list}}
+            ]})),
+        );
+    }
+    fn writes(f: &Fixture) -> Vec<String> {
+        f.calls()
+            .into_iter()
+            .filter(|c| c.contains("setSystemSettings"))
+            .collect()
+    }
+
+    #[test]
+    fn moonlight_plays_in_game_optimizer_and_the_mode_comes_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        moonlight(&f, true);
+        let mut keeper = Keeper::default();
+        assert!(keeper.needs_front(&f));
+        keeper.step(&f, Some(crate::APP));
+        assert!(
+            f.calls().is_empty(),
+            "nothing asked while another app plays"
+        );
+
+        mode_now(&f, "cinema");
+        offers(&f, &["cinema", "game", "expert1"]);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        assert_eq!(writes(&f).len(), 1);
+        assert!(writes(&f)[0].contains(r#""pictureMode":"game""#));
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(journal, json!({"was": "cinema", "set": "game"}));
+        let status = crate::game::read_status(&f).unwrap();
+        assert!(status.on);
+        assert_eq!(status.was.as_deref(), Some("cinema"));
+        assert!(crate::game::page_note(&f).is_some());
+
+        // Still playing, then an HDMI input: nothing written (that input has its own mode).
+        let before = f.calls().len();
+        keeper.step(&f, Some(MOONLIGHT));
+        keeper.step(&f, Some("com.webos.app.hdmi2"));
+        assert_eq!(f.calls().len(), before);
+        assert!(system::exists(&f, JOURNAL));
+
+        // An app again: the old mode back, the journal and status gone.
+        mode_now(&f, "game");
+        keeper.step(&f, Some(crate::APP));
+        assert_eq!(writes(&f).len(), 2);
+        assert!(writes(&f)[1].contains(r#""pictureMode":"cinema""#));
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn a_mode_chosen_meanwhile_stays_and_off_gives_back_at_once() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        moonlight(&f, true);
+        let mut keeper = Keeper::default();
+        mode_now(&f, "standard");
+        offers(&f, &["standard", "game"]);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        // The person picks Vivid in LG's menu while streaming: kept.
+        mode_now(&f, "vivid");
+        keeper.step(&f, Some(crate::APP));
+        assert_eq!(writes(&f).len(), 1);
+        assert!(!system::exists(&f, JOURNAL));
+
+        // Switched off while Moonlight plays: the mode comes back straight away.
+        mode_now(&f, "standard");
+        offers(&f, &["standard", "game"]);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        moonlight(&f, false);
+        mode_now(&f, "game");
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(
+            writes(&f)
+                .last()
+                .unwrap()
+                .contains(r#""pictureMode":"standard""#)
+        );
+        assert!(!system::exists(&f, JOURNAL));
+        // And not again while it stays in front.
+        let before = writes(&f).len();
+        keeper.step(&f, Some(MOONLIGHT));
+        assert_eq!(writes(&f).len(), before);
+    }
+
+    #[test]
+    fn a_tv_without_game_optimizer_for_apps_is_left_alone() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        moonlight(&f, true);
+        let mut keeper = Keeper::default();
+        mode_now(&f, "standard");
+        offers(&f, &["standard", "vivid", "cinema"]);
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(writes(&f).is_empty());
+        assert!(!system::exists(&f, JOURNAL));
+        let status = crate::game::read_status(&f).unwrap();
+        assert!(status.error.unwrap().contains("no Game Optimizer"));
+        // Not asked again while Moonlight stays in front.
+        let before = f.calls().len();
+        keeper.step(&f, Some(MOONLIGHT));
+        assert_eq!(f.calls().len(), before);
+        // Already in a game mode: nothing to do or put back.
+        keeper.step(&f, Some(crate::APP));
+        assert!(!system::exists(&f, STATUS));
+        mode_now(&f, "hdrGame");
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(writes(&f).is_empty());
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(crate::game::read_status(&f).unwrap().on);
+    }
+
+    #[test]
+    fn the_game_mode_matches_the_picture_and_off_costs_nothing() {
+        assert_eq!(game_mode("standard"), "game");
+        assert_eq!(game_mode("hdrStandard"), "hdrGame");
+        assert_eq!(game_mode("dolbyHdrCinema"), "dolbyHdrGame");
+        let f = Fixture::new();
+        moonlight(&f, false);
+        let mut keeper = Keeper::default();
+        assert!(!keeper.needs_front(&f));
+        keeper.step(&f, Some(MOONLIGHT));
+        assert!(f.calls().is_empty());
+    }
+
+    #[test]
+    fn removal_never_changes_an_inputs_own_mode() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::STATE);
+        f.put_json(JOURNAL, json!({"was": "cinema", "set": "game"}));
+        let mut keeper = Keeper::default();
+        keeper.give_back(&f, Some("com.webos.app.hdmi1"));
+        assert!(writes(&f).is_empty());
+        assert!(!system::exists(&f, JOURNAL));
+        f.put_json(JOURNAL, json!({"was": "cinema", "set": "game"}));
+        mode_now(&f, "game");
+        keeper.give_back(&f, Some(crate::APP));
+        assert!(writes(&f)[0].contains(r#""pictureMode":"cinema""#));
+    }
+}
+
+// ---------------------------------------------------------------- screen time
+
+mod screen_time {
+    use super::*;
+    use crate::screen_time::{self as st, Keeper, Limits, STATE, STATUS};
+    use crate::watch;
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+    /// 2026-12-07 00:00 UTC.
+    const MIDNIGHT: u64 = 1_796_601_600;
+
+    fn limits(f: &Fixture, limits: Value) {
+        f.put_json(PREFS, json!({"watch_time": true, "screen_time": limits}));
+    }
+
+    /// The TV's clock at this local time of 7 December (UTC+2), and watch time so far today.
+    fn tv_at(f: &Fixture, hour: u64, minute: u64, watched: &[(&str, u32)]) {
+        let _ = system::mkdir(f, crate::RUN);
+        let _ = system::mkdir(f, crate::STATE);
+        f.utc_offset.set(120);
+        let now = MIDNIGHT + hour * 3600 + minute * 60 - 7200;
+        f.wall.set(Some(now - f.uptime_ms() / 1000));
+        let hour = (now / 3600).to_string();
+        let apps: serde_json::Map<String, Value> = watched
+            .iter()
+            .map(|(k, s)| ((*k).into(), json!(s)))
+            .collect();
+        f.put_json(watch::LIVE, json!({"on": true, "hours": {hour: apps}}));
+    }
+
+    /// The supervisor's 5 s steps for `ms`, the front app counted first.
+    fn run(f: &Fixture, keeper: &mut Keeper, recorder: &mut watch::Recorder, ms: u64) {
+        let mut left = ms;
+        loop {
+            let front = f.front.borrow().clone();
+            if recorder.on(f) {
+                recorder.update(f, Some(&front));
+            }
+            keeper.step(f, f.uptime_ms(), st::wanted(f), Some(&front), recorder);
+            if left < 5_000 {
+                break;
+            }
+            f.advance(5_000);
+            left -= 5_000;
+        }
+    }
+
+    fn toasts(f: &Fixture) -> Vec<String> {
+        f.calls()
+            .into_iter()
+            .filter(|c| c.contains("createToast"))
+            .map(|c| {
+                let json = &c[c.find('{').unwrap()..];
+                serde_json::from_str::<Value>(json).unwrap()["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    fn count(f: &Fixture, method: &str) -> usize {
+        f.calls()
+            .iter()
+            .filter(|c| c.contains(&format!("/{method} ")))
+            .count()
+    }
+
+    #[test]
+    fn bedtime_runs_past_midnight_and_limits_warn_first() {
+        let mut l = Limits {
+            bedtime: "22:30".into(),
+            wake: "07:00".into(),
+            ..Limits::default()
+        };
+        let at = |h: i64, m: i64| h * 3600 + m * 60;
+        assert_eq!(st::bedtime(&l, at(23, 0)), Some((true, 23 * 3600 + 1800)));
+        assert!(st::bedtime(&l, at(6, 59)).unwrap().0);
+        assert_eq!(st::bedtime(&l, at(7, 0)), Some((false, at(15, 30))));
+        l.bedtime.clear();
+        assert_eq!(st::bedtime(&l, at(23, 0)), None);
+
+        l.daily = 60;
+        l.app_1 = "com.netflix.app".into();
+        l.app_1_minutes = 30;
+        let today: BTreeMap<String, u64> = [
+            ("com.netflix.app".into(), 1500),
+            ("com.webos.app.hdmi1".into(), 1800),
+            ("screen-off".into(), 9000),
+        ]
+        .into();
+        let a = st::assess(&l, at(20, 0), &today, Some("com.netflix.app"), true);
+        assert_eq!(a.tv, None);
+        assert_eq!(a.left, Some(300));
+        assert_eq!(
+            a.warnings,
+            vec![
+                (
+                    "soon:daily".into(),
+                    "5 minutes of screen time left today.".into()
+                ),
+                (
+                    "soon:app:com.netflix.app".into(),
+                    "5 minutes left for this app today.".into()
+                ),
+            ]
+        );
+        let more: BTreeMap<String, u64> = [("com.netflix.app".into(), 3600)].into();
+        let a = st::assess(&l, at(20, 0), &more, Some("com.netflix.app"), true);
+        assert_eq!(a.tv.unwrap().id, "daily");
+        assert_eq!(a.app.unwrap().action, "home");
+        // Bedtime sooner than the day's limit is what the notice is about.
+        l.bedtime = "20:03".into();
+        let a = st::assess(&l, at(20, 0), &BTreeMap::new(), None, true);
+        assert_eq!(a.warnings[0].1, "Bedtime in 3 minutes.");
+        assert_eq!(st::duration(3900), "1 h 05 min");
+        assert_eq!(
+            st::utc_offset(&json!({"utc": 1_796_601_600 - 7200,
+                "localtime": {"year": 2026, "month": 12, "day": 7, "hour": 0, "minute": 0, "second": 7}})),
+            Some(120)
+        );
+    }
+
+    #[test]
+    fn the_days_limit_warns_then_turns_the_screen_off_and_keeps_it_off() {
+        let f = Fixture::new();
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        tv_at(&f, 20, 0, &[("com.netflix.app", 30 * 60 - 290)]);
+        limits(&f, json!({"on": true, "daily": 30, "action": "screen_off"}));
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 10_000);
+        assert_eq!(toasts(&f), ["5 minutes of screen time left today."]);
+        let status = st::read_status(&f).unwrap();
+        assert!(status.left.unwrap() <= 290);
+        // The limit (290 s on): a notice, then the screen off a minute later.
+        let mut waited = 0;
+        while count(&f, "turnOffScreen") == 0 && waited < 400_000 {
+            run(&f, &mut keeper, &mut recorder, 0);
+            f.advance(5_000);
+            waited += 5_000;
+        }
+        assert_eq!(
+            toasts(&f)[1],
+            "Today's screen time is used up. The screen goes off in a minute."
+        );
+        assert!((340_000..=360_000).contains(&waited), "{waited}");
+        assert_eq!(count(&f, "powerOff"), 0);
+        // LG's screen saver brought it straight back: off again.
+        *f.power.borrow_mut() = "Screen Saver".into();
+        run(&f, &mut keeper, &mut recorder, 0);
+        assert_eq!(count(&f, "turnOffScreen"), 2);
+        // Turned on again later: told again, and off again a minute after.
+        *f.power.borrow_mut() = "Active".into();
+        run(&f, &mut keeper, &mut recorder, 100_000);
+        assert_eq!(toasts(&f).len(), 3);
+        assert_eq!(count(&f, "turnOffScreen"), 3);
+        let note = st::page_note(&f).unwrap();
+        assert!(note.starts_with("Today: 3"), "{note}");
+        assert!(note.ends_with(" min · 0 min left · Today's screen time is used up."));
+    }
+
+    #[test]
+    fn bedtime_switches_the_tv_off_and_again_after_it_is_switched_on() {
+        let f = Fixture::new();
+        tv_at(&f, 22, 10, &[]);
+        limits(
+            &f,
+            json!({"on": true, "bedtime": "22:00", "wake": "07:00", "action": "off"}),
+        );
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 70_000);
+        assert_eq!(
+            toasts(&f),
+            ["It's bedtime. The TV switches off in a minute."]
+        );
+        assert_eq!(count(&f, "powerOff"), 1);
+        assert_eq!(
+            system::json(&f, STATE).unwrap()["switched_off"],
+            json!(["bedtime"])
+        );
+        // Asleep: nothing.
+        run(&f, &mut keeper, &mut recorder, 60_000);
+        assert_eq!(count(&f, "powerOff"), 1);
+
+        // Switched on again, still bedtime: told, the screen off 10 s later, the TV off in 5 min.
+        *f.power.borrow_mut() = "Active".into();
+        keeper.woke();
+        run(&f, &mut keeper, &mut recorder, 20_000);
+        assert!(toasts(&f)[1].starts_with("It's bedtime. The screen goes off now"));
+        assert_eq!(count(&f, "turnOffScreen"), 1);
+        run(&f, &mut keeper, &mut recorder, 300_000);
+        assert_eq!(count(&f, "powerOff"), 2);
+
+        // A changed limit ends it, and forgets the switch-off.
+        *f.power.borrow_mut() = "Active".into();
+        limits(&f, json!({"on": true, "bedtime": "", "action": "off"}));
+        run(&f, &mut keeper, &mut recorder, 30_000);
+        assert!(!system::exists(&f, STATE));
+        assert_eq!(count(&f, "powerOff"), 2);
+    }
+
+    #[test]
+    fn an_apps_limit_goes_home_and_off_or_safe_mode_clears_everything() {
+        let f = Fixture::new();
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        tv_at(&f, 18, 0, &[("com.netflix.app", 15 * 60)]);
+        limits(
+            &f,
+            json!({"on": true, "app_1": "com.netflix.app", "app_1_minutes": 15}),
+        );
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 70_000);
+        assert_eq!(
+            toasts(&f),
+            ["Today's time for this app is used up. Going to Home in a minute."]
+        );
+        assert_eq!(f.front.borrow().as_str(), HOME);
+        // Home itself has no limit: nothing more.
+        run(&f, &mut keeper, &mut recorder, 60_000);
+        assert_eq!(toasts(&f).len(), 1);
+        assert!(system::exists(&f, STATUS));
+
+        // Safe mode: the limits stop and their files go.
+        let _ = safety::enter_safe_mode(&f, "test");
+        run(&f, &mut keeper, &mut recorder, 5_000);
+        assert!(!system::exists(&f, STATUS));
+        assert!(!keeper.active(&f));
+    }
+
+    #[test]
+    fn limits_wait_for_watch_time_and_cost_nothing_when_off() {
+        let f = Fixture::new();
+        tv_at(&f, 12, 0, &[]);
+        f.put_json(PREFS, json!({"screen_time": {"on": true, "daily": 30}}));
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 10_000);
+        assert_eq!(
+            st::page_note(&f).unwrap(),
+            "Paused: Record watch time is off"
+        );
+        assert!(f.calls().iter().all(|c| !c.contains("getPowerState")));
+
+        // Off: the supervisor never asks the TV for any of it.
+        f.put_json(PREFS, json!({"screen_time": {"on": false}}));
+        let mut s = supervisor(&f);
+        for _ in 0..3 {
+            s.tick(&[]);
+            f.advance(5_000);
+        }
+        assert!(!system::exists(&f, STATUS));
+        assert!(f.calls().iter().all(|c| !c.contains("getSystemTime")));
     }
 }
 

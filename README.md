@@ -24,7 +24,8 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
   Assistant and your favorite apps. Run it again any time from Settings › General.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
   temperature, OLED panel hours, uptime, storage wear), Home Assistant, **Home climate** (rooms,
-  heating and air), HDMI preview, crypto.
+  heating and air), HDMI preview, crypto. Settings › System › TV status shows all of it, per
+  core and with the last five minutes, plus clock, swap, app storage and Wi-Fi signal.
 - **Smart Home tab** (Home Assistant): scenes, cameras and devices, plus **Heating** (each room's
   temperature, target, humidity, heating demand and open windows; set the target, back to the
   schedule; Tado-style Boost / Resume buttons; the boiler), **Air** (purifiers and air sensors:
@@ -59,8 +60,14 @@ HDMI preview are add-ons: switch off what you do not use and Splendid stops star
 **TV controls** (from GlassHouse, in Splendid's style)
 
 Picture mode, OLED light, energy saving, sound output, sleep timer, screen shift and logo luminance
-(OLED care), panel hours, Quick Start+, LG's ads and promotions, blocking firmware updates, screen
+(OLED care), panel hours, Quick Start+, LG's ads and promotions, Smart Tips, blocking firmware updates, screen
 off, the screen saver, restart and power off, under Settings › System › TV controls.
+
+Its **Service menu** page opens LG's own service menus, In Start (diagnostics, power-on hours,
+error logs, OLED panel care) and EZ Adjust (hardware and Tool Options), and switches LG's lock that
+cuts the menu down. Changes made there can harm the TV, so it takes two confirmations: Allow
+opening must be on (it is off until you turn it on), and each open asks once more, on the TV and
+on the server page alike. LG then asks for its PIN, often 0413. Needs root.
 
 **Home and apps** (also from GlassHouse)
 
@@ -78,10 +85,77 @@ off, the screen saver, restart and power off, under Settings › System › TV c
 - Turn the TV off after 1, 2 or 4 hours without the remote on Splendid, with a notice a minute
   before. It never turns off while another app or an input is in front.
 
+**Remote buttons** (also from GlassHouse)
+
+The Magic Remote's app buttons (Netflix, Prime Video, Disney+, LG Channels, Rakuten TV, Movies),
+Guide, Home Hub and ? (pressed or held) can open Splendid, the input list, Live TV, an HDMI input
+or any app on the TV, and all but ? can do nothing, under Settings › System › Remote buttons or
+from the server page. Splendid changes them in LG's own settings and puts LG's back when you
+choose "As LG has it" or remove it. Needs root and webOS 11; a TV with the older key handling says
+so and is left as it is.
+
+**Privacy** (also from GlassHouse)
+
+Settings › System › Privacy keeps what LG collects off: viewing information (Live Plus and screen
+content recognition), ad tracking, usage reports, and LG's log uploads, which its menus don't
+show. LG turns some of these on again by itself, so Splendid checks after each switch-on and
+hourly. The page shows what is on now. It never turns anything on: that is for LG's menus, where
+the agreement is shown. Needs root.
+
+Its ad blocker (off until switched on) answers LG's ad, tracking and screen-recognition servers
+with nowhere, for every app, through the TV's hosts file. The file itself is never written:
+Splendid's copy is mounted over it and taken off again when switched off or removed. LG's store,
+updates and the servers that set the TV's clock are never blocked. Apps that use their own DNS
+are not covered.
+
+**Game** (also from GlassHouse)
+
+The server page's Game tab shows what the HDMI input on screen sends (frame rate, VRR and its
+range, ALLM, HDR, whether Game Optimizer is on) and changes LG's Game Optimizer for it while you
+play: genre, Boost, VRR & G-Sync, FreeSync, ALLM, dark room mode, the stabilizers and AI Game
+Sound. A change LG's own menu would grey out is refused. New in Splendid: Game Optimizer for
+Moonlight (Settings › System › Game, also on the server page) switches the picture to LG's Game
+Optimizer while Moonlight streams and puts your picture mode back after. Needs root.
+
+**Screensavers** (also from GlassHouse)
+
+After the chosen minutes without the remote on Home, the interface clears away to the wallpaper,
+or one of six screensavers drawn on black by Splendid itself: Clock, Starfield, Bokeh,
+Tesseract, Filament and Rain, or a different one each time. Like GlassHouse's they never stand
+still, start somewhere new each time and turn their colours round the whole wheel every five
+minutes, to spare the OLED panel. Choose the style, its brightness and how long it runs before
+LG's own screen saver takes over (which also lets the TV look after the panel) under Settings ›
+Appearance › Screensaver, with a live preview, or from the server page. Any key ends it. They
+show only while Splendid is on screen; LG's screen saver itself is left as it is.
+
+**Ambient light** (also from GlassHouse)
+
+Settings › System › Ambient light, and the server page, switch lights that follow the picture on
+and off: PicCap (the Homebrew Channel's screen capture for a Hyperion server) and LG's Philips Hue
+Sync app, with Hue Sync's own settings (mode, intensity, brightness, background lights, starting
+with the TV) and whether its bridge is connected. Starting Hue Sync is checked and sent again
+until it streams, as its service often says yes without starting. An app that isn't installed is
+never asked. Needs root.
+
+**Screen time** (also from GlassHouse)
+
+Settings › System › Screen time, and the server page, set a daily limit for everything on screen,
+a bedtime, and limits for up to three apps or inputs (live TV, an HDMI port). Five minutes before
+a limit the TV says so; a minute after it, it switches off, turns the screen off, goes Home (for
+an app) or only warns, as chosen. Switched back on while the limit still holds, the TV says so and
+switches off again after 5 minutes, time enough to change the limit. Time is counted from Record
+watch time, which turns on with the limits; the page shows today's time and what is left. Safe
+mode (hold Home, press it five times) stops it. Needs root.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net
-on one page, with restart, roll back, remote keys and build installs. See
+on one page, with restart, roll back, remote keys and build installs; a **Metrics** tab like
+GlassHouse's (per-core CPU, temperature, memory, network, storage and flash health, each HDMI
+input's signal, the Magic Remote, watch time, system info, and 24 hours of charts); and every
+setting of the TV's Settings. It can also put every TV in **Home Assistant** over MQTT (also from
+GlassHouse): its settings, what is on screen, an app list to open, the remote's keys and battery,
+and its health, through MQTT discovery, with TLS if you want it. See
 [docs/REMOTE.md](docs/REMOTE.md).
 
 ![Server](docs/screenshots/server.jpg)
@@ -182,12 +256,16 @@ More in [development.md](development.md), [docs/ARCHITECTURE.md](docs/ARCHITECTU
 
 - No analytics, no accounts, no ads. The TV status widget and the remote server read the TV's own
   numbers and send them nowhere you did not set up.
+- Watch time (for the server's Metrics) is off unless you turn on Settings › System › TV controls
+  › Record watch time. It stays on the TV, readable by root alone, and turning it off deletes it.
 - Continue watching keeps its record on the TV: which apps were in front and when, and the YouTube
   videos this TV played (ids and positions). Titles and thumbnails come from YouTube's public pages;
   nothing is sent anywhere else. Switch the add-on off and nothing is recorded. The optional
   YouTube sign-in reads only your watch history; its token stays on the TV.
 - Settings, favorites and tokens stay in a local JSON file on the TV. The remote server keeps TV
   tokens only as hashes.
+- Home Assistant over MQTT is off unless you give the server a broker. Then your broker gets each
+  TV's settings, what is on screen and its health, and keeps the last of each.
 - No API keys are built in. Ratings come from your own Jellyfin server's plugin.
 - Weather uses the location you choose, never IP geolocation.
 

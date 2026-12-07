@@ -9,6 +9,8 @@
 //! - `SPLENDID_ALLOWED_NETWORKS`: extra CIDRs allowed besides loopback and private ranges
 //! - `SPLENDID_ALLOW_ANY_NETWORK=1`: accept clients from any address (behind your own
 //!   authenticating reverse proxy only)
+//! - `SPLENDID_MQTT_*`: the Home Assistant bridge (see `bridge.rs`), off unless
+//!   `SPLENDID_MQTT_HOST` is set
 use std::{net::IpAddr, path::PathBuf};
 
 #[derive(Clone, Debug)]
@@ -20,6 +22,7 @@ pub struct Config {
     pub token: Option<String>,
     pub networks: Vec<(IpAddr, u8)>,
     pub any_network: bool,
+    pub mqtt: Option<crate::bridge::MqttConfig>,
 }
 
 pub fn parse_cidr(text: &str) -> Option<(IpAddr, u8)> {
@@ -130,6 +133,7 @@ impl Config {
             token,
             networks,
             any_network: var("SPLENDID_ALLOW_ANY_NETWORK").as_deref() == Some("1"),
+            mqtt: crate::bridge::MqttConfig::from_env(&var)?,
         })
     }
 
