@@ -9,6 +9,7 @@
 #   splendidctl rollback          restore the last-known-good build
 #   splendidctl logs [N]          last N lines of the supervisor and boot logs
 #   splendidctl remote set URL TOKEN|- KEY | remote off   (- reads the token from stdin)
+#   splendidctl remote pair URL | remote pair-cancel   (ask the server; approve it on its page)
 #   splendidctl package list | install ID | remove ID | sync   (the players, from GitHub)
 #   splendidctl uninstall [--purge]
 #

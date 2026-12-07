@@ -37,6 +37,25 @@ Without Docker: `cargo run --release -p splendid-server` (it then listens on 127
 
 ## Pair a TV
 
+### From the TV
+
+1. On the TV, open **Settings › System › Splendid as Home › Splendid server** (it needs a rooted
+   TV). Splendid looks for the server: its mDNS announcement (`_splendid._tcp`, sent by the server
+   when it listens on the network), else port 5299 on the TV's own /24. Each answer must say it
+   is a Splendid server (`GET /api/hello`). One server is asked at once; with several, choose one.
+2. The TV shows a six-digit code. On the server's page the request appears under **Waiting to
+   connect** with the same code. Check that the codes match, name the TV and **Approve** (or
+   **Deny**). The TV picks up its device token, pins the server's key and connects by itself.
+3. **Back** on the TV takes the request back; a request no one decides ends after ten minutes.
+   Once connected, the same Settings row offers **Disconnect**.
+
+The page also lists **TVs on your network**: LG TVs that answer an SSDP search (webOS's
+second-screen and DIAL services, as LG Dev Manager finds them), each marked connected, asking to
+connect, or not connected. The server needs host networking for the announcement and the search;
+in a bridged container neither reaches the network, and pairing over SSH (below) still works.
+
+### Over SSH
+
 1. On the page, **Add a TV** and name it. The page shows a command with a one-time device token
    and the server's public key.
 2. Run it on the TV as root (SSH, or the Homebrew Channel's terminal):
@@ -108,6 +127,20 @@ The server follows LG Dev Manager's LAN model:
   from another machine. Put the server behind an HTTPS reverse proxy (below) unless you trust
   everything on your network. A sniffed TV token lets someone pose as that TV to the server (show
   false status, receive the commands meant for it, download builds), but not command the TV.
+- **Pairing from the TV.** Anyone on the local network may ask to connect (`POST /api/pair`
+  needs no token), so requests only wait for an admin: they live in memory, at most eight at a
+  time and two per address, for ten minutes, with a 4 KiB body. Nothing is added until an admin
+  approves on the page. The device token then goes once, to the holder of the request's secret.
+  The code both sides show is derived from the server key the TV received, the request id and the
+  TV's own random nonce: approve only the request whose code the TV shows, and someone else's
+  request (or a server key swapped on the way by something that cannot also choose the request
+  id) shows a different code. Over plain HTTP, pairing trusts the network as much as the admin
+  token does: someone who can rewrite the traffic between the TV and the server while you pair
+  can still stand in between. With an `https://` address the TV checks the server's certificate.
+  The TV keeps the request's secret root-only in `/var/run/splendid` and drops it when pairing
+  ends; the code is on a world-readable board there for Settings.
+- **Finding TVs.** The server only sends SSDP searches and reads the description of a TV that
+  answered, from that TV's own address (never another host an answer names), 64 KiB at most.
 - **Typed commands only.** App ids, build paths, hashes and log sizes are validated on the server
   and again on the TV. There is no shell or luna passthrough. One command is powerful by design:
   **install** puts a build on the TV that the safety net later trusts and runs, including its
@@ -158,7 +191,15 @@ action that asks first or an id it doesn't know (a newer TV's).
 Browser API (all with `Authorization: Bearer <admin token>`): `GET/POST /api/devices`,
 `GET/DELETE /api/devices/{id}`, `GET /api/devices/{id}/logs?source=`,
 `POST /api/devices/{id}/command` (`{"command": {...}, "confirm": true}`), `GET/POST /api/builds`,
-`DELETE /api/builds/{name}`, and the live event socket `/api/events`.
+`DELETE /api/builds/{name}`, `GET /api/pair` (requests waiting), `POST /api/pair/{id}/approve`
+(`{"name": ...}`), `POST /api/pair/{id}/deny`, `GET /api/scan` (LG TVs on the network), and the
+live event socket `/api/events`.
+
+Pairing from the TV (`splendid_protocol::pairing`, no admin token): `GET /api/hello`,
+`POST /api/pair` (`{name, model, webos, nonce}` → `{id, secret, key}`), and with
+`Authorization: Bearer <secret>` `GET /api/pair/{id}` (`pending`, `approved` with the token once,
+or `denied`) and `DELETE /api/pair/{id}` (take it back). On the TV:
+`splendidctl remote pair URL` and `remote pair-cancel`.
 
 ## Publishing the image
 

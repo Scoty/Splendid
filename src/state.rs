@@ -135,6 +135,10 @@ pub enum Target {
     JellyfinServer(usize),
     JellyfinNewCode,
     JellyfinCancel,
+    /// Splendid server page: a server found (or, when connected, Disconnect), Look again, Cancel.
+    ServerRow(usize),
+    ServerSearch,
+    ServerCancel,
     PlexNewCode,
     PlexCancel,
     /// Album card: close, Play, Shuffle, a song row.
@@ -281,6 +285,8 @@ pub enum SettingsLevel {
     Addons,
     /// Settings › System › Splendid as Home (the safety net).
     HomeTakeover,
+    /// Splendid as Home › Splendid server: find a server and ask it to connect this TV.
+    ServerLink,
     /// Settings › System › TV controls.
     Tv,
     /// Settings › System › Playback (player, skip segments, ratings).
@@ -438,6 +444,14 @@ pub enum Effect {
     Tv(Option<crate::tv_controls::Change>),
     /// Safety-net command run as root (enable, disable, lg-home, resume, rollback, stock).
     Safety(&'static str),
+    /// Look for Splendid servers on the network.
+    ServerFind,
+    /// Ask the server at this address to connect this TV (as root, through the helper).
+    ServerPair(String),
+    /// Take a waiting request back.
+    ServerCancel,
+    /// Disconnect this TV from its server.
+    ServerOff,
     /// Switch a built-in add-on on or off.
     Addon(crate::addons::Addon, bool),
 }
@@ -511,6 +525,8 @@ pub struct State {
     /// Last link or fetch problem, shown on the link page.
     /// Jellyfin servers found on the network or entered on the phone.
     pub jellyfin_servers: Vec<crate::jellyfin::Server>,
+    /// Settings › Splendid server: servers found and how pairing stands.
+    pub server_link: crate::server_link::Link,
     /// Address Quick Connect runs against.
     pub jellyfin_selected: Option<String>,
     pub jellyfin_code: Option<String>,
@@ -748,6 +764,7 @@ impl State {
             youtube_error: false,
             youtube_tv_code: String::new(),
             jellyfin_servers: vec![],
+            server_link: Default::default(),
             jellyfin_selected: None,
             jellyfin_code: None,
             jellyfin_status: None,
@@ -1389,11 +1406,125 @@ impl State {
                 }
             },
             3 => vec![Effect::Safety("lg-home")],
+            _ => self.server_open(),
+        }
+    }
+
+    /// Splendid as Home › Splendid server: the server it is connected to, or a search for one.
+    fn server_open(&mut self) -> Vec<Effect> {
+        if self.safety.is_none() {
+            self.notify("Connecting a server needs a rooted TV (Homebrew Channel)");
+            return vec![];
+        }
+        self.server_link = Default::default();
+        self.settings_push(SettingsLevel::ServerLink, Target::ServerRow(0));
+        if self.server_connected().is_some() {
+            return vec![];
+        }
+        self.server_search()
+    }
+
+    /// The server this TV is connected to (when no pairing is under way).
+    pub fn server_connected(&self) -> Option<String> {
+        let link = &self.server_link;
+        if let Some(board) = &link.board {
+            return (board.state == "connected").then(|| board.url.clone());
+        }
+        if link.searching || link.selected.is_some() || !link.servers.is_empty() {
+            return None;
+        }
+        self.safety.as_ref()?.remote_server.clone()
+    }
+
+    /// After Disconnect: look for a server again.
+    pub fn server_restart(&mut self) -> Vec<Effect> {
+        self.server_search()
+    }
+
+    fn server_search(&mut self) -> Vec<Effect> {
+        let waiting = self.server_link.waiting();
+        self.server_link = crate::server_link::Link {
+            searching: true,
+            status: Some("Looking for your Splendid server…".into()),
+            ..Default::default()
+        };
+        self.focus = Target::ServerRow(0);
+        self.dirty = true;
+        let mut effects = vec![Effect::ServerFind];
+        if waiting {
+            effects.insert(0, Effect::ServerCancel);
+        }
+        effects
+    }
+
+    /// Asks the server at `url` to connect this TV; the code follows from the helper.
+    pub fn server_pair(&mut self, url: String) -> Vec<Effect> {
+        let link = &mut self.server_link;
+        link.status = Some(format!("Asking {}…", crate::server_link::host(&url)));
+        link.selected = Some(url.clone());
+        link.board = None;
+        link.error = false;
+        self.dirty = true;
+        vec![Effect::ServerPair(url)]
+    }
+
+    /// Servers found. One: it is asked at once; none: say so.
+    pub fn server_found(&mut self, servers: Vec<crate::server_link::Found>) -> Vec<Effect> {
+        let link = &mut self.server_link;
+        link.searching = false;
+        link.servers = servers;
+        self.dirty = true;
+        if self.settings_level != SettingsLevel::ServerLink || link.selected.is_some() {
+            return vec![];
+        }
+        match link.servers.as_slice() {
+            [only] => {
+                let url = only.url.clone();
+                self.server_pair(url)
+            }
+            [] => {
+                link.error = true;
+                link.status = Some("No Splendid server answered on this network".into());
+                self.focus = Target::ServerSearch;
+                vec![]
+            }
+            // Several: the list says it; OK on one asks it.
             _ => {
-                self.notify("Connect a server: splendidctl remote set URL TOKEN (over SSH)");
+                link.status = None;
                 vec![]
             }
         }
+    }
+
+    /// The helper's board: the code while waiting, then the outcome.
+    pub fn server_board(&mut self, board: crate::server_link::Board) {
+        let link = &mut self.server_link;
+        // A board left from an earlier request (or another server) is not this page's.
+        if link.selected.as_deref() != Some(board.url.as_str()) {
+            return;
+        }
+        let (status, error, _) = crate::server_link::describe(&board);
+        link.status = Some(status);
+        link.error = error;
+        let connected = board.state == "connected";
+        if connected && let Some(safety) = self.safety.as_mut() {
+            safety.remote = Some(true);
+            safety.remote_server = Some(board.url.clone());
+        }
+        link.board = Some(board);
+        self.dirty = true;
+        if connected {
+            self.notify("This TV is connected to your Splendid server");
+            self.focus = Target::ServerRow(0);
+        }
+    }
+
+    pub fn server_failed(&mut self, error: String) {
+        let link = &mut self.server_link;
+        link.board = None;
+        link.error = true;
+        link.status = Some(error);
+        self.dirty = true;
     }
 
     /// A destructive row needs a second OK within 4 s; returns true on that second press.
@@ -2120,6 +2251,7 @@ impl State {
                 SettingsLevel::Watching => Target::WatchingRow(0),
                 SettingsLevel::YouTubeLink => Target::YouTubeCancel,
                 SettingsLevel::JellyfinLink => Target::JellyfinServer(0),
+                SettingsLevel::ServerLink => Target::ServerRow(0),
                 SettingsLevel::PlexLink => Target::PlexCancel,
                 SettingsLevel::StackConfig(_) => Target::StackOpt(0),
                 SettingsLevel::StackCollection(i) => Target::StackPick(
@@ -4034,6 +4166,29 @@ impl State {
                 self.jellyfin_status = Some("Scan the QR and type the server address".into());
                 return vec![Effect::JellyfinCancel, Effect::JellyfinAddress];
             }
+            Target::ServerRow(i) => {
+                if self.server_connected().is_some() {
+                    if self.confirmed(
+                        &Target::ServerRow(0),
+                        "Press OK again to disconnect this TV from the server",
+                    ) {
+                        return vec![Effect::ServerOff];
+                    }
+                    return vec![];
+                }
+                if let Some(server) = self.server_link.servers.get(i) {
+                    let url = server.url.clone();
+                    let waiting = self.server_link.waiting();
+                    let mut effects = self.server_pair(url);
+                    if waiting {
+                        effects.insert(0, Effect::ServerCancel);
+                    }
+                    return effects;
+                }
+                return vec![];
+            }
+            Target::ServerSearch => return self.server_search(),
+            Target::ServerCancel => return self.back(),
             Target::JellyfinNewCode => {
                 if let Some(address) = self.jellyfin_selected.clone() {
                     return self.jellyfin_connect(address);
@@ -5346,6 +5501,17 @@ impl State {
                     self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(0));
                     self.jellyfin_reset();
                     return vec![Effect::JellyfinCancel];
+                }
+                SettingsLevel::ServerLink => {
+                    self.settings_pop(SettingsLevel::HomeTakeover, Target::HomeRow(4));
+                    // Leaving takes a waiting request back: nothing stays on the server's page.
+                    let waiting = self.server_link.waiting();
+                    self.server_link = Default::default();
+                    return if waiting {
+                        vec![Effect::ServerCancel]
+                    } else {
+                        vec![]
+                    };
                 }
                 SettingsLevel::StackConfig(i) => {
                     self.settings_pop(SettingsLevel::Section, Target::StackRow(i))

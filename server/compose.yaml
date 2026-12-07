@@ -5,8 +5,10 @@
 # and/or its IP, e.g. http://nasname.local:5299,http://192.0.2.10:5299. Browsers may use only those
 # names (or a plain IP address), and only devices on your local network are answered.
 #
-# Then add a TV on the page and run the command it shows on the TV (SSH as root). The TV connects
-# out to this server; nothing new listens on the TV.
+# Then, on the TV, open Settings › System › Splendid as Home › Splendid server: it finds this
+# server and asks to connect, and you approve it on the page (or add a TV on the page and run the
+# command it shows on the TV over SSH). The TV connects out to this server; nothing new listens on
+# the TV.
 #
 # ⚠️ Don't make it reachable from the internet: no port forwarding, no tunnel. It can restart,
 # reconfigure and install builds on your TVs. It uses plain HTTP, so anyone who can watch your
@@ -18,7 +20,7 @@ services:
     image: ghcr.io/scoty/splendid-server:latest
     container_name: splendid-server
     # Host networking: the server must see each client's real address to keep to the local
-    # network (port publishing hides it). Linux only.
+    # network (port publishing hides it), and TVs find it by its mDNS announcement. Linux only.
     network_mode: host
     environment:
       SPLENDID_PUBLIC_URL: ${SPLENDID_PUBLIC_URL:-http://nasname.local:5299,http://192.0.2.10:5299}
