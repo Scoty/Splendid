@@ -306,5 +306,6 @@ pushes `ghcr.io/scoty/splendid-server` for amd64 and arm64 with provenance and a
 A pull request from this repository also gets a test image, for trying the server on a real home
 server or NAS before a release: CI pushes the smoke-tested amd64 image as
 `ghcr.io/scoty/splendid-server:pr-<number>` on every push to it, and
-`.github/workflows/remove-pr-image.yml` removes it when the pull request is closed. To try one, use
-that tag as `image:` in `server/compose.yaml`.
+`.github/workflows/remove-pr-image.yml` removes it when the pull request is closed. Every change to
+`main` replaces `ghcr.io/scoty/splendid-server:main` the same way, the server's dev build beside the
+launcher's. To try one, use that tag as `image:` in `server/compose.yaml`.
