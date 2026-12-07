@@ -210,22 +210,23 @@ try {
   assert.equal(renamedInput.preferences.input_names['com.webos.app.hdmi2'], 'Console');
   assert.ok(renamedInput.ui_text.includes('Clear name'));
   const clockEditor = 'settings,down,enter,down,enter';
+  // A new install shows a 24-hour clock with seconds: focus starts on HH:MM:SS.
   const timeFormat = await scenario('clock-time-format', `${clockEditor},down,enter`);
   assert.equal(timeFormat.subpage, 'TimeFormat');
-  assert.deepEqual(timeFormat.focus, { Choice: 0 });
+  assert.deepEqual(timeFormat.focus, { Choice: 1 });
   assert.ok(timeFormat.ui_text.includes('HH:MM'));
   assert.ok(timeFormat.ui_text.includes('HH:MM:SS'));
-  const withSeconds = await scenario(
+  const withoutSeconds = await scenario(
     'clock-time-format-saved',
-    `${clockEditor},down,enter,down,enter`,
+    `${clockEditor},down,enter,up,enter`,
   );
-  assert.equal(withSeconds.subpage, 'Clock');
-  assert.equal(withSeconds.focus, 'ClockTimeFormat');
-  assert.equal(withSeconds.preferences.show_seconds, true);
-  assert.equal(withSeconds.preferences.hour_24, false);
-  const clockFocus = await scenario('clock-format-focus', `${clockEditor},enter,down`);
+  assert.equal(withoutSeconds.subpage, 'Clock');
+  assert.equal(withoutSeconds.focus, 'ClockTimeFormat');
+  assert.equal(withoutSeconds.preferences.show_seconds, false);
+  assert.equal(withoutSeconds.preferences.hour_24, true);
+  const clockFocus = await scenario('clock-format-focus', `${clockEditor},enter,up`);
   assert.equal(clockFocus.subpage, 'ClockFormat');
-  assert.deepEqual(clockFocus.focus, { Choice: 1 });
+  assert.deepEqual(clockFocus.focus, { Choice: 0 });
   const system = await scenario(
     'system-settings',
     'settings,down,down,down,down,down,down,down,down,enter,down',
