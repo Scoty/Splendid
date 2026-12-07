@@ -430,7 +430,10 @@ impl Keeper {
         if nudged {
             let mut nudge = mapping.clone();
             for item in &mut nudge {
-                if let Some(entry) = item.as_object_mut().and_then(|o| o.values_mut().next())
+                // Read back, an item can hold its row's `_id` beside the entry.
+                if let Some(entry) = item
+                    .as_object_mut()
+                    .and_then(|o| o.values_mut().find(|v| v.is_object()))
                     && entry.get("isActive") == Some(&Value::Bool(true))
                 {
                     let flipped = if entry["launch_param"].is_null() {

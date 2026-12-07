@@ -3343,6 +3343,32 @@ mod remote_keys {
     }
 
     #[test]
+    fn a_wake_nudge_reaches_entries_read_back_with_their_row_id() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, as_read(&lg_list()));
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        let held_list = sets[sets.len() - 1]["settings"]["mapping_info"].clone();
+
+        // After a wake the setting reads right, each row with its `_id` first: the nudge must
+        // still differ from it, or LG's key library is not made to read it again.
+        keeper.woke(f.uptime_ms());
+        webos11(&f, as_read(&held_list));
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        let nudge = &sets[sets.len() - 2]["settings"]["mapping_info"];
+        assert_eq!(entry(nudge, "netflix")["launch_param"], json!(""));
+        assert_eq!(entry(nudge, "amazon")["launch_param"], Value::Null);
+        assert_eq!(entry(nudge, "hulu").get("launch_param"), None, "not active");
+        let list = &sets[sets.len() - 1]["settings"]["mapping_info"];
+        assert_eq!(entry(list, "netflix")["app_id"], "youtube.leanback.v4");
+    }
+
+    #[test]
     fn older_key_filters_are_left_alone() {
         let f = Fixture::new();
         let _ = system::mkdir(&f, crate::RUN);
