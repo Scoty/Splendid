@@ -186,7 +186,9 @@ fn read_service(system: &impl System, root: &str, id: &str) -> rules::Service {
         ..rules::Service::default()
     };
     for file in ["package.json", "services.json"] {
-        let (description, author) = manifest(system, &format!("{dir}/{file}"));
+        let path = format!("{dir}/{file}");
+        service.registered |= system::exists(system, &path);
+        let (description, author) = manifest(system, &path);
         service.descriptions.extend(description);
         service.authors.extend(author);
     }
@@ -281,7 +283,9 @@ fn inspect(system: &impl System, root: &str, app: &Installed) -> Cached {
     }
 }
 
-/// Whether an argument names service `id`: the id itself, or a path to its folder.
+/// Whether an argument names service `id`: the id itself (webOS 11.2 rewrites a JS service's
+/// command line to its id, started by `ls-hubd` from `/usr/bin/node` or a jail's copy), or a
+/// path to its folder.
 fn names_service(arg: &str, id: &str) -> bool {
     arg == id || arg.ends_with(&format!("/{id}")) || arg.contains(&format!("/{id}/"))
 }

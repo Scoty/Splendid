@@ -4597,6 +4597,18 @@ fn unwanted_apps_found_at_the_first_look_are_reported_and_left() {
         "1.0.0",
         &["com.webos.app.test.brd_sdk"],
     );
+    // An app that dropped the SDK in an update: its package lists no services, and the old
+    // service folder holds only the data the SDK wrote (as Arrow Tap Puzzle on a C4).
+    store_app(&f, STORE, "com.example.arrow", "Arrow Puzzle", "1.0.2", &[]);
+    f.put_json(
+        &format!("{STORE}/usr/palm/packages/com.example.arrow/packageinfo.json"),
+        json!({"app": "com.example.arrow", "id": "com.example.arrow", "version": "1.0.2"}),
+    );
+    f.put(
+        &format!("{STORE}/usr/palm/services/com.example.arrow.brd_sdk/data/consent"),
+        b"{\"consent\":true}",
+    );
+    // webOS 11.2 rewrites a JS service's command line to its id.
     let sdk = f.spawn("/usr/bin/node", &["com.example.stickjump.brd_sdk"]);
     f.put(
         &format!("/proc/{sdk}/status"),
@@ -4609,7 +4621,7 @@ fn unwanted_apps_found_at_the_first_look_are_reported_and_left() {
     f.advance(200_000);
     keeper.step(&f, f.uptime_ms(), &[]);
     let board = unwanted_board(&f);
-    assert_eq!(board.checked, 2);
+    assert_eq!(board.checked, 3);
     assert!(board.block, "blocking is on by default");
     assert_eq!(board.apps.len(), 1);
     let app = &board.apps[0];

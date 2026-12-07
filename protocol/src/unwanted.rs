@@ -1,8 +1,8 @@
 //! Unwanted apps: apps that carry an SDK which sells the TV's internet connection to other
 //! companies' customers (a "residential proxy", which Bright Data calls "web indexing"), or which
 //! mine crypto on it. LG's webOS TV Privacy Guideline bans these SDKs for every app, published
-//! ones included, but copies already installed keep running: two were found on a C4 in
-//! December 2026, each with a background service of about 150 MB that ran all day.
+//! ones included, but copies already installed keep running: five were found on a C4 in
+//! December 2026, two of them with a background service of about 150 MB that ran all day.
 //!
 //! These are the rules and the shapes the root helper (`helper/src/unwanted.rs`) scans with and
 //! publishes, and the launcher and the server page read. Sources and what each marker rests on:
@@ -181,6 +181,10 @@ pub struct Service {
     pub authors: Vec<String>,
     /// File names in its folder (top level).
     pub files: Vec<String>,
+    /// It has a `services.json` or `package.json`, so LG can start it. An app that dropped an
+    /// SDK in an update keeps the folder with only the data the SDK wrote (`data/`, its logs):
+    /// that is not a service and says nothing about the app now.
+    pub registered: bool,
 }
 
 /// What the helper read of one installed app.
@@ -212,8 +216,9 @@ pub fn inspect(package: &Package) -> Vec<Hit> {
         }
     };
     let own = format!("{}.", package.id);
+    let services: Vec<&Service> = package.services.iter().filter(|s| s.registered).collect();
     for family in FAMILIES {
-        for service in &package.services {
+        for service in &services {
             // LG makes a service's id begin with its app's: `<app id>.brd_sdk`.
             if let Some(suffix) = family.suffix
                 && service
@@ -251,7 +256,7 @@ pub fn inspect(package: &Package) -> Vec<Hit> {
             }
         }
         // A client file says the SDK was built in; it runs only with a background service.
-        let runs = family.suffix.is_none() || !package.services.is_empty();
+        let runs = family.suffix.is_none() || !services.is_empty();
         if runs
             && let Some(file) = package
                 .app_files
@@ -397,6 +402,7 @@ mod tests {
     fn service(id: &str) -> Service {
         Service {
             id: id.into(),
+            registered: true,
             ..Service::default()
         }
     }
@@ -461,7 +467,7 @@ mod tests {
             services: vec![Service {
                 id: "com.example.tv.helper".into(),
                 descriptions: vec!["Bright SDK".into()],
-                ..Service::default()
+                ..service("")
             }],
             ..Package::default()
         };
@@ -471,7 +477,7 @@ mod tests {
             services: vec![Service {
                 id: "com.example.tv.svc".into(),
                 authors: vec!["brightdata".into()],
-                ..Service::default()
+                ..service("")
             }],
             ..Package::default()
         };
@@ -481,7 +487,7 @@ mod tests {
             services: vec![Service {
                 id: "com.example.tv.svc".into(),
                 files: vec!["package.json".into(), "MassiveService.js".into()],
-                ..Service::default()
+                ..service("")
             }],
             ..Package::default()
         };
@@ -512,6 +518,55 @@ mod tests {
             app_files: vec!["miner.js".into(), "index.js".into(), "service.js".into()],
         };
         assert!(inspect(&plain).is_empty());
+    }
+
+    #[test]
+    fn the_c4s_apps_are_read_as_they_are() {
+        // Seen on a C4 (webOS 11.2) in December 2026: Neon Spin carries the whole SDK...
+        let neon = Package {
+            id: "com.desoline.neonspin".into(),
+            services: vec![Service {
+                descriptions: vec!["Bright SDK".into(), "Bright SDK".into()],
+                authors: vec!["brightdata".into()],
+                files: vec![
+                    "index.js".into(),
+                    "package.json".into(),
+                    "services.json".into(),
+                ],
+                ..service("com.desoline.neonspin.brd_sdk")
+            }],
+            app_files: vec![
+                "index.html".into(),
+                "qr_brd.png".into(),
+                "brd_api.helper.min.js".into(),
+                "brd_api.mock.js".into(),
+                "brd_api_v1.597.806.js".into(),
+            ],
+        };
+        assert_eq!(families(&neon), ["bright-data"]);
+        // ...while Arrow Tap Puzzle dropped it in an update and kept only the data it wrote.
+        let arrow = Package {
+            id: "com.inlogic.arrowtappuzzle".into(),
+            services: vec![Service {
+                id: "com.inlogic.arrowtappuzzle.brd_sdk".into(),
+                files: vec!["data".into()],
+                registered: false,
+                ..Service::default()
+            }],
+            app_files: vec!["index.html".into()],
+        };
+        assert!(inspect(&arrow).is_empty());
+        // Words that only contain a miner's name ("mineral", a locale called xmr) are nothing.
+        let tower = Package {
+            id: "com.busidol.tower.lgwebos".into(),
+            app_files: vec![
+                "title_text_mineral.png".into(),
+                "8_mineral.mp3".into(),
+                "xmr".into(),
+            ],
+            ..Package::default()
+        };
+        assert!(inspect(&tower).is_empty());
     }
 
     #[test]
