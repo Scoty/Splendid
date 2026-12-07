@@ -3980,6 +3980,31 @@ fn device_icon(name: &str) -> &'static str {
         .any(|part| name.contains(part))
     {
         "streamer"
+    } else if [
+        "box",
+        "stb",
+        "settop",
+        "set-top",
+        "cable",
+        "satellite",
+        "decoder",
+        "iptv",
+        "dvb",
+        "tivo",
+        "sky",
+        "youview",
+        "freeview",
+        "freesat",
+        "humax",
+        "directv",
+        "xfinity",
+        "androidtv",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
+    {
+        // TV boxes: cable, satellite and IPTV boxes, and Android TV boxes.
+        "set-top-box"
     } else {
         "hdmi"
     }

@@ -561,6 +561,61 @@ fn home_inputs_are_header_circles_left_of_settings() {
     }
 }
 #[test]
+fn tv_boxes_have_their_own_input_icon() {
+    // The icon Home draws for an input the TV names `title`, renamed to `custom` if given.
+    let icon = |title: &str, custom: Option<&str>| {
+        let mut state = ready();
+        let id = "com.webos.app.hdmi1";
+        let mut inventory = demo_inventory();
+        inventory.inputs = vec![Input {
+            id: id.into(),
+            title: title.into(),
+            port: "HDMI 1".into(),
+            connected: Some(true),
+            signal: None,
+            cec: true,
+        }];
+        state.set_inventory(inventory, None);
+        state
+            .preferences
+            .input_modes
+            .insert(id.into(), InputMode::On);
+        if let Some(name) = custom {
+            state.preferences.set_input_name(id, name);
+        }
+        scene(&state)
+            .draw
+            .iter()
+            .find_map(|draw| match draw {
+                crate::renderer::Draw::TintedImage(path, ..) => path
+                    .split("ui-icons/input-")
+                    .nth(1)?
+                    .strip_suffix(".lvec")
+                    .map(str::to_owned),
+                _ => None,
+            })
+            .expect("an input icon")
+    };
+    for title in [
+        "Sky Q",
+        "TV Box",
+        "Humax",
+        "TiVo",
+        "Android TV",
+        "Set-top box",
+        "STB",
+    ] {
+        assert_eq!(icon(title, None), "set-top-box", "{title}");
+    }
+    assert_eq!(icon("HDMI 1", Some("Cable box")), "set-top-box");
+    // The other kinds keep theirs; an unknown device keeps the HDMI icon.
+    assert_eq!(icon("Fire TV Stick", None), "streamer");
+    assert_eq!(icon("Xbox Series X", None), "console");
+    assert_eq!(icon("Apple TV", None), "apple-tv");
+    assert_eq!(icon("HDMI 1", None), "hdmi");
+}
+
+#[test]
 fn gallery_and_grid_navigation_scroll_to_keep_focus_visible() {
     let mut state = ready();
     state.open(2);

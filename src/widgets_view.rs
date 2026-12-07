@@ -1570,6 +1570,7 @@ fn device_colors(icon: &str) -> (u32, u32) {
         "computer" => (0x4f3496, 0x2f205e),
         "console" => (0x2f7d4a, 0x1d4b2e),
         "streamer" => (0x8a3b2c, 0x52231a),
+        "set-top-box" => (0x1f6e74, 0x13444a),
         _ => (0x41464f, 0x2c3037),
     }
 }
