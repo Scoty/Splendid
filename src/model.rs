@@ -339,6 +339,96 @@ impl Saver {
     }
 }
 
+/// Settings › System › Screen time: limits the root helper keeps (helper/src/screen_time.rs).
+/// Minutes, times as "HH:MM" ("" for no bedtime), app ids ("nothing" for an empty slot).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ScreenTime {
+    pub on: bool,
+    pub daily: u16,
+    pub bedtime: String,
+    pub wake: String,
+    pub action: String,
+    pub app_1: String,
+    pub app_1_minutes: u16,
+    pub app_2: String,
+    pub app_2_minutes: u16,
+    pub app_3: String,
+    pub app_3_minutes: u16,
+    pub app_action: String,
+}
+
+impl Default for ScreenTime {
+    fn default() -> Self {
+        let nothing = || "nothing".to_owned();
+        Self {
+            on: false,
+            daily: 0,
+            bedtime: String::new(),
+            wake: "07:00".into(),
+            action: "off".into(),
+            app_1: nothing(),
+            app_1_minutes: 60,
+            app_2: nothing(),
+            app_2_minutes: 60,
+            app_3: nothing(),
+            app_3_minutes: 60,
+            app_action: "home".into(),
+        }
+    }
+}
+
+impl ScreenTime {
+    /// A value from an older or hand-edited file that is no choice goes back to its default.
+    fn sanitize(&mut self) {
+        use serde_json::Value;
+        let defaults = Self::default();
+        let check = |id: &str, value: Value| {
+            splendid_protocol::settings::find(id).and_then(|s| s.check(&value).ok())
+        };
+        for (id, value, default) in [
+            ("screen_time.bedtime", &mut self.bedtime, &defaults.bedtime),
+            ("screen_time.wake", &mut self.wake, &defaults.wake),
+            ("screen_time.action", &mut self.action, &defaults.action),
+            ("screen_time.app_1", &mut self.app_1, &defaults.app_1),
+            ("screen_time.app_2", &mut self.app_2, &defaults.app_2),
+            ("screen_time.app_3", &mut self.app_3, &defaults.app_3),
+            (
+                "screen_time.app_action",
+                &mut self.app_action,
+                &defaults.app_action,
+            ),
+        ] {
+            *value = match check(id, Value::from(value.as_str())) {
+                Some(Value::String(v)) => v,
+                _ => default.clone(),
+            };
+        }
+        for (id, value, default) in [
+            ("screen_time.daily", &mut self.daily, defaults.daily),
+            (
+                "screen_time.app_1_minutes",
+                &mut self.app_1_minutes,
+                defaults.app_1_minutes,
+            ),
+            (
+                "screen_time.app_2_minutes",
+                &mut self.app_2_minutes,
+                defaults.app_2_minutes,
+            ),
+            (
+                "screen_time.app_3_minutes",
+                &mut self.app_3_minutes,
+                defaults.app_3_minutes,
+            ),
+        ] {
+            if check(id, Value::from(*value)).is_none() {
+                *value = default;
+            }
+        }
+    }
+}
+
 /// Settings › System › Game.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -489,6 +579,8 @@ pub struct Preferences {
     pub privacy: Privacy,
     /// Settings › System › Game.
     pub game: Game,
+    /// Settings › System › Screen time.
+    pub screen_time: ScreenTime,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
     /// in place of LG's preload list (0: LG's own list).
     pub ready_apps: u8,
@@ -561,6 +653,7 @@ impl Default for Preferences {
             remote_keys: RemoteKeys::default(),
             privacy: Privacy::default(),
             game: Game::default(),
+            screen_time: ScreenTime::default(),
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
@@ -664,6 +757,7 @@ impl Preferences {
         self.remote_keys.sanitize();
         self.privacy.sanitize();
         self.saver.sanitize();
+        self.screen_time.sanitize();
         if self.auto_ui_cap == UiResolution::Auto {
             self.auto_ui_cap = UiResolution::Uhd;
         }

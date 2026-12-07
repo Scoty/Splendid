@@ -34,6 +34,7 @@ pub enum Page {
     Privacy,
     Game,
     Ambient,
+    ScreenTime,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -117,6 +118,12 @@ pub const PAGES: &[PageInfo] = &[
         title: "Ambient light",
         path: "Settings › System › Ambient light",
         summary: "Lights that follow the picture: PicCap and Philips Hue Sync",
+    },
+    PageInfo {
+        page: Page::ScreenTime,
+        title: "Screen time",
+        path: "Settings › System › Screen time",
+        summary: "A daily limit, a bedtime and limits for apps",
     },
 ];
 
@@ -535,6 +542,85 @@ pub const HELP_TARGETS: &[Choice] = &[
     c("com.webos.app.hdmi3", "HDMI 3"),
     c("com.webos.app.hdmi4", "HDMI 4"),
 ];
+
+/// A day's screen time, in minutes (0: no limit).
+pub const DAILY_LIMITS: &[Choice] = &[
+    n(0, "No limit"),
+    n(30, "30 min"),
+    n(60, "1 hour"),
+    n(90, "1 h 30 min"),
+    n(120, "2 hours"),
+    n(180, "3 hours"),
+    n(240, "4 hours"),
+    n(300, "5 hours"),
+    n(360, "6 hours"),
+    n(480, "8 hours"),
+];
+/// When bedtime starts ("": none).
+pub const BEDTIMES: &[Choice] = &[
+    c("", "No bedtime"),
+    c("19:00", "19:00"),
+    c("19:30", "19:30"),
+    c("20:00", "20:00"),
+    c("20:30", "20:30"),
+    c("21:00", "21:00"),
+    c("21:30", "21:30"),
+    c("22:00", "22:00"),
+    c("22:30", "22:30"),
+    c("23:00", "23:00"),
+    c("23:30", "23:30"),
+    c("00:00", "00:00"),
+    c("00:30", "00:30"),
+    c("01:00", "01:00"),
+];
+/// When bedtime ends.
+pub const WAKE_TIMES: &[Choice] = &[
+    c("05:00", "05:00"),
+    c("05:30", "05:30"),
+    c("06:00", "06:00"),
+    c("06:30", "06:30"),
+    c("07:00", "07:00"),
+    c("07:30", "07:30"),
+    c("08:00", "08:00"),
+    c("08:30", "08:30"),
+    c("09:00", "09:00"),
+    c("09:30", "09:30"),
+    c("10:00", "10:00"),
+];
+/// What the TV does at its daily limit or bedtime.
+pub const LIMIT_ACTIONS: &[Choice] = &[
+    c("off", "Turn the TV off"),
+    c("screen_off", "Turn the screen off"),
+    c("warn", "Only warn"),
+];
+/// What happens at an app's own limit.
+pub const APP_LIMIT_ACTIONS: &[Choice] = &[
+    c("home", "Go to Home"),
+    c("off", "Turn the TV off"),
+    c("screen_off", "Turn the screen off"),
+    c("warn", "Only warn"),
+];
+/// An app's time a day, in minutes.
+pub const APP_LIMITS: &[Choice] = &[
+    n(15, "15 min"),
+    n(30, "30 min"),
+    n(45, "45 min"),
+    n(60, "1 hour"),
+    n(90, "1 h 30 min"),
+    n(120, "2 hours"),
+    n(180, "3 hours"),
+];
+/// What an app limit can be for besides an installed app.
+pub const LIMITED_INPUTS: &[Choice] = &[
+    c("nothing", "No app"),
+    c("com.webos.app.livetv", "Live TV"),
+    c("com.webos.app.hdmi1", "HDMI 1"),
+    c("com.webos.app.hdmi2", "HDMI 2"),
+    c("com.webos.app.hdmi3", "HDMI 3"),
+    c("com.webos.app.hdmi4", "HDMI 4"),
+];
+/// How many apps can have a limit of their own.
+pub const APP_LIMIT_SLOTS: usize = 3;
 
 /// An app id as webOS writes them: letters, digits, dots, dashes and underscores.
 pub fn valid_app_id(id: &str) -> bool {
@@ -1481,6 +1567,114 @@ pub const SETTINGS: &[Setting] = &[
     )
     .desc("Hue Sync's own message when it starts with the TV")
     .root(),
+    s(
+        "screen_time.on",
+        ScreenTime,
+        "Limits",
+        TOGGLE,
+        pref("/screen_time/on", Raw::Flag(false)),
+    )
+    .group("SCREEN TIME")
+    .desc("Counted with Record watch time, which turns on with them; a warning 5 minutes before")
+    .root(),
+    s(
+        "screen_time.daily",
+        ScreenTime,
+        "Each day",
+        choice(DAILY_LIMITS),
+        pref("/screen_time/daily", Raw::Number(0)),
+    )
+    .desc("All apps and inputs together, from midnight")
+    .root(),
+    s(
+        "screen_time.bedtime",
+        ScreenTime,
+        "Bedtime",
+        choice(BEDTIMES),
+        pref("/screen_time/bedtime", Raw::Text("")),
+    )
+    .root(),
+    s(
+        "screen_time.wake",
+        ScreenTime,
+        "Bedtime ends",
+        choice(WAKE_TIMES),
+        pref("/screen_time/wake", Raw::Text("07:00")),
+    )
+    .root(),
+    s(
+        "screen_time.action",
+        ScreenTime,
+        "Then",
+        choice(LIMIT_ACTIONS),
+        pref("/screen_time/action", Raw::Text("off")),
+    )
+    .desc("A minute after the limit; switched on again, 5 minutes later")
+    .root(),
+    s(
+        "screen_time.app_1",
+        ScreenTime,
+        "App 1",
+        Kind::App {
+            options: LIMITED_INPUTS,
+        },
+        pref("/screen_time/app_1", Raw::Text("nothing")),
+    )
+    .group("APPS")
+    .root(),
+    s(
+        "screen_time.app_1_minutes",
+        ScreenTime,
+        "App 1 each day",
+        choice(APP_LIMITS),
+        pref("/screen_time/app_1_minutes", Raw::Number(60)),
+    )
+    .root(),
+    s(
+        "screen_time.app_2",
+        ScreenTime,
+        "App 2",
+        Kind::App {
+            options: LIMITED_INPUTS,
+        },
+        pref("/screen_time/app_2", Raw::Text("nothing")),
+    )
+    .root(),
+    s(
+        "screen_time.app_2_minutes",
+        ScreenTime,
+        "App 2 each day",
+        choice(APP_LIMITS),
+        pref("/screen_time/app_2_minutes", Raw::Number(60)),
+    )
+    .root(),
+    s(
+        "screen_time.app_3",
+        ScreenTime,
+        "App 3",
+        Kind::App {
+            options: LIMITED_INPUTS,
+        },
+        pref("/screen_time/app_3", Raw::Text("nothing")),
+    )
+    .root(),
+    s(
+        "screen_time.app_3_minutes",
+        ScreenTime,
+        "App 3 each day",
+        choice(APP_LIMITS),
+        pref("/screen_time/app_3_minutes", Raw::Number(60)),
+    )
+    .root(),
+    s(
+        "screen_time.app_action",
+        ScreenTime,
+        "Then",
+        choice(APP_LIMIT_ACTIONS),
+        pref("/screen_time/app_action", Raw::Text("home")),
+    )
+    .desc("A minute after an app's limit")
+    .root(),
 ];
 
 pub fn find(id: &str) -> Option<&'static Setting> {
@@ -1713,8 +1907,24 @@ pub fn check_changes(
         let setting = find(id).ok_or_else(|| format!("Unknown setting {id}"))?;
         out.push((setting, setting.check(value)?));
     }
+    let implied: Vec<(&'static Setting, Value)> = out
+        .iter()
+        .filter_map(|(s, v)| implied(s.id, v))
+        .filter(|(id, _)| !changes.contains_key(*id))
+        .filter_map(|(id, v)| Some((find(id)?, v)))
+        .collect();
+    out.extend(implied);
     out.sort_by_key(|(s, _)| SETTINGS.iter().position(|x| x.id == s.id));
     Ok(out)
+}
+
+/// A change another one brings with it: screen time limits are counted with Record watch time,
+/// so turning them on turns it on too.
+pub fn implied(id: &str, value: &Value) -> Option<(&'static str, Value)> {
+    match id {
+        "screen_time.on" if value == true => Some(("home.watch_time", Value::Bool(true))),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1845,6 +2055,36 @@ mod tests {
         changes.insert("nope.x".into(), json!(1));
         assert!(check_changes(&changes).is_err());
         assert!(check_changes(&Default::default()).is_err());
+    }
+
+    #[test]
+    fn screen_time_limits_bring_watch_time_with_them() {
+        let mut changes = std::collections::BTreeMap::new();
+        changes.insert("screen_time.on".into(), json!(true));
+        let checked = check_changes(&changes).unwrap();
+        let ids: Vec<&str> = checked.iter().map(|(s, _)| s.id).collect();
+        assert_eq!(ids, ["home.watch_time", "screen_time.on"]);
+        // Asked for together, the person's own choice stands.
+        changes.insert("home.watch_time".into(), json!(false));
+        let checked = check_changes(&changes).unwrap();
+        assert_eq!(checked[0].1, json!(false));
+        changes.clear();
+        changes.insert("screen_time.on".into(), json!(false));
+        assert_eq!(check_changes(&changes).unwrap().len(), 1);
+        // An app limit takes an input or an installed app, never Splendid's own words.
+        let app = find("screen_time.app_1").unwrap();
+        assert_eq!(
+            app.check(&json!("com.webos.app.hdmi2")).unwrap(),
+            json!("com.webos.app.hdmi2")
+        );
+        assert_eq!(app.check(&json!("NOTHING")).unwrap(), json!("nothing"));
+        assert!(app.check(&json!("splendid")).is_err());
+        assert_eq!(
+            on_page(Page::ScreenTime)
+                .filter(|s| matches!(s.kind, Kind::App { .. }))
+                .count(),
+            APP_LIMIT_SLOTS
+        );
     }
 
     #[test]
