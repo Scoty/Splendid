@@ -101,6 +101,70 @@ Each TV's page has three tabs: **Control** (below), **Metrics** and **Settings**
 Actions that change the TV (back to LG, roll back, install, replace preferences, reboot) ask
 for confirmation, and the server refuses them without it.
 
+## Home Assistant (MQTT)
+
+Set `SPLENDID_MQTT_HOST` and the server joins your MQTT broker (Mosquitto, Home Assistant's
+Mosquitto add-on...) and puts every paired TV in Home Assistant through MQTT discovery: one device
+per TV, with nothing to install in Home Assistant. The TVs still talk only to the server.
+
+Each TV offers:
+
+- **Its settings**, as the Settings tab has them: switches, lists, numbers, text and buttons
+  (picture mode, OLED light, energy saving, sound output, screen off, LG's ads, Quick Start+,
+  ambient light, screen time limits, the ad blocker, Moonlight's Game mode, restart, power off,
+  and Splendid's own settings). The TV controls and Ambient light are on from the start; the rest
+  are listed on the device, disabled, to turn on when you want them. So are Restart and Power off,
+  which don't ask first there.
+- **What is on screen** (the app, or the input by name), an **Open app** list of the TV's apps,
+  the **remote's battery** and **HDR** (the kind on screen; there to turn on).
+- **The remote's keys** as buttons: Home, Play, Pause, Stop, Volume up and down and Mute are on;
+  the arrows, OK, Back, Settings, Rewind and Fast forward are there to turn on.
+- **Health**: CPU, temperature and memory, and (there to turn on) swap, Wi-Fi signal, download
+  and upload, flash wear, free app storage and uptime; panel hours; safe mode.
+- **Whether it is connected**: a TV that is off or away shows as unavailable.
+
+LG's service menu (and anything that waits for another setting) and the first-run setup are never
+offered.
+
+Settings, what is on screen and the remote's battery are read every 2 minutes
+(`SPLENDID_MQTT_POLL`) and 2 s after a change from Home Assistant; health comes with each TV's
+own reports (every 5 s), passed on at most every 30 s. When Home Assistant restarts, the server
+sends everything again.
+
+| Variable                         | Default                 | Meaning                                                               |
+| -------------------------------- | ----------------------- | --------------------------------------------------------------------- |
+| `SPLENDID_MQTT_HOST`             | none (bridge off)       | The broker's name or address.                                         |
+| `SPLENDID_MQTT_PORT`             | `1883`, `8883` with TLS | Its port.                                                             |
+| `SPLENDID_MQTT_USERNAME`         | none                    | The broker user for the server.                                       |
+| `SPLENDID_MQTT_PASSWORD`         | none                    | Its password, or `SPLENDID_MQTT_PASSWORD_FILE`: a file holding it.    |
+| `SPLENDID_MQTT_TLS`              | `0`                     | `1`: TLS, the broker's certificate checked against the public roots.  |
+| `SPLENDID_MQTT_CA_FILE`          | none                    | TLS, checked against your own certificate authority (PEM).            |
+| `SPLENDID_MQTT_DISCOVERY_PREFIX` | `homeassistant`         | Home Assistant's discovery prefix.                                    |
+| `SPLENDID_MQTT_TOPIC`            | `splendid`              | The server's own topics (below).                                      |
+| `SPLENDID_MQTT_POLL`             | `120`                   | Seconds between reads of each TV's settings and screen (30 at least). |
+
+Other MQTT clients can use the same topics:
+
+- `splendid/bridge/availability`: `online`, or `offline` when the server is gone (its last will)
+- `splendid/<tv>/availability`: `online` while the TV is connected to the server
+- `splendid/<tv>/state/<setting id>`: a setting as Home Assistant shows it (`ON`/`OFF`, a
+  choice's name, a number, text), retained
+- `splendid/<tv>/set/<setting id>`: a new value, in the same form
+- `splendid/<tv>/sensor/<name>`: `cpu`, `temperature`, `memory`, `on_screen`, `remote_battery`...
+- `splendid/<tv>/key`: a key to press (`home`, `ok`, `volume-up`...)
+- `splendid/<tv>/app`: an app to open, by name or id; `splendid/<tv>/state/app` is the app on screen
+
+The setting ids are the schema's (`protocol/src/settings.rs`), e.g. `tv.backlight`,
+`screen_time.daily`.
+
+**Keep the broker closed.** Anyone who can publish to it can change these settings, open apps,
+press keys, and restart or turn off your TVs, without the confirmation the page asks for. Give the
+broker passwords (one user for the server), and where it has access lists, let only Home Assistant
+and the server write `splendid/#`. Every command is still checked as the page's are: values
+against the TV's own settings, apps against its installed apps, keys against the remote's, and the
+service menu is refused. The password is never logged or published. Plain MQTT carries it, and
+everything else, unencrypted: across a network you don't trust, use TLS.
+
 ## Security
 
 The server follows LG Dev Manager's LAN model:
@@ -140,6 +204,8 @@ The server follows LG Dev Manager's LAN model:
   container has a memory limit.
 - **Locked-down container.** A static binary in an empty image, as user 10001, read-only root
   filesystem, all capabilities dropped, `no-new-privileges`; `/data` is the only writable place.
+- **MQTT.** Off unless `SPLENDID_MQTT_HOST` is set. Whoever can write to the broker can steer the
+  TVs: see [Home Assistant](#home-assistant-mqtt).
 - **Strict page.** `Content-Security-Policy: default-src 'none'` with only the page's own script
   and styles; nothing from a TV is inserted as HTML.
 

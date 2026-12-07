@@ -8,7 +8,8 @@ ARG RUST_VERSION=1.100
 ARG XX_VERSION=1.6.1
 
 # ---- Build: one static (musl) binary, cross-compiled on the build machine's own platform with
-# tonistiigi/xx, so arm64 images need no emulation. The server has no C dependencies.
+# tonistiigi/xx, so arm64 images need no emulation. Its one C dependency, ring (TLS to an MQTT
+# broker), is compiled for the target by xx's clang.
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:${XX_VERSION} AS xx
 FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-alpine AS build
 COPY --from=xx / /
