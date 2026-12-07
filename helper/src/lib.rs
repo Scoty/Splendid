@@ -21,6 +21,7 @@ pub mod home;
 pub mod keys;
 pub mod metrics;
 pub mod packages;
+pub mod pair;
 pub mod played;
 pub mod privacy;
 pub mod remote_keys;

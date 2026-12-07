@@ -6,6 +6,7 @@
 //! device token in `Authorization: Bearer`. Every frame is one JSON [`AgentMessage`] or
 //! [`ServerMessage`]. Requests carry an id; replies echo it.
 pub mod metrics;
+pub mod pairing;
 pub mod settings;
 pub mod telemetry;
 

@@ -216,6 +216,8 @@ pub struct SafetyStatus {
     pub supervisor: bool,
     pub release: Option<String>,
     pub remote: Option<bool>,
+    /// The address the TV's agent connects to.
+    pub remote_server: Option<String>,
 }
 
 impl SafetyStatus {
@@ -236,6 +238,7 @@ impl SafetyStatus {
             supervisor: value["supervisor"].is_number(),
             release: text("release"),
             remote: value["remote"].as_bool(),
+            remote_server: text("remoteServer"),
         }
     }
 

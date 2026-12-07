@@ -615,6 +615,10 @@ pub fn status(system: &impl System) -> Value {
         "hook": hook_owned(system),
         "supervisor": supervisor_pid(system),
         "remote": system::exists(system, AGENT_CONFIG),
+        // Only the address: the token in the same file stays root's.
+        "remoteServer": system::json(system, AGENT_CONFIG)
+            .ok()
+            .and_then(|c| c["url"].as_str().map(str::to_owned)),
         "release": system::text(system, "/etc/starfish-release"),
         "appDir": app_dir,
     })

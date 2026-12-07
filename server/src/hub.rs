@@ -92,6 +92,8 @@ pub struct DeviceState {
     #[serde(skip)]
     pub logs: HashMap<LogSource, VecDeque<String>>,
     pub last_seen: Option<u64>,
+    /// The address its agent connected from (the page matches TVs found on the network by it).
+    pub address: Option<String>,
 }
 
 struct Connection {
@@ -148,12 +150,18 @@ impl Hub {
             .send(json!({"device": device, "type": kind, "data": data}));
     }
 
+    /// An event about no one TV (pairing requests), for the page.
+    pub fn notify(&self, kind: &str, data: Value) {
+        let _ = self.events.send(json!({"type": kind, "data": data}));
+    }
+
     /// Registers a new agent connection (after its `Hello`), replacing (and so closing) an older
     /// one.
     pub fn connect(
         &self,
         device: &str,
         hello: &splendid_protocol::Hello,
+        address: std::net::IpAddr,
     ) -> (u64, mpsc::UnboundedReceiver<ServerMessage>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
@@ -172,6 +180,7 @@ impl Hub {
         let state = inner.states.entry(device.into()).or_default();
         state.online = true;
         state.last_seen = Some(crate::store::now());
+        state.address = Some(address.to_string());
         drop(inner);
         self.emit(device, "online", json!(true));
         (generation, rx)
@@ -404,6 +413,8 @@ mod tests {
         Hub::new(splendid_protocol::SigningKey::from_seed([3; 32]))
     }
 
+    const LOCAL: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 40));
+
     fn test_hello() -> splendid_protocol::Hello {
         splendid_protocol::Hello {
             protocol: splendid_protocol::PROTOCOL,
@@ -420,7 +431,7 @@ mod tests {
     #[tokio::test]
     async fn replies_resolve_only_their_own_device_and_disconnect_fails_pending() {
         let hub = std::sync::Arc::new(test_hub());
-        let (generation, mut rx) = hub.connect("tv-a", &test_hello());
+        let (generation, mut rx) = hub.connect("tv-a", &test_hello(), LOCAL);
         let h = hub.clone();
         let waiter = tokio::spawn(async move {
             h.request("tv-a", Command::Status, Duration::from_secs(5))
@@ -490,7 +501,7 @@ mod tests {
     #[test]
     fn logs_and_history_are_bounded() {
         let hub = test_hub();
-        hub.connect("tv", &test_hello());
+        hub.connect("tv", &test_hello(), LOCAL);
         for i in 0..(LOG_LINES + 10) {
             hub.on_message(
                 "tv",
@@ -516,7 +527,7 @@ mod tests {
         assert!(hub.history_day("tv").as_array().unwrap().len() <= 2);
         // Huge lines are cut, and a buffer never holds more than its byte budget.
         let hub = test_hub();
-        hub.connect("tv", &test_hello());
+        hub.connect("tv", &test_hello(), LOCAL);
         for _ in 0..300 {
             hub.on_message(
                 "tv",

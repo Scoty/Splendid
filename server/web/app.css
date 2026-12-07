@@ -884,3 +884,46 @@ button.link {
   background: none;
   color: var(--a2);
 }
+
+/* TVs asking to connect, and TVs found on the network. */
+.dot.wait {
+  background: var(--warn);
+}
+.code {
+  font-size: 34px;
+  font-weight: 650;
+  letter-spacing: 0.24em;
+  font-variant-numeric: tabular-nums;
+  margin: 16px 0;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.heading h2 {
+  margin: 0;
+}
+.list {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 22px;
+}
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+.row-title {
+  font-weight: 600;
+}
+a.pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+}

@@ -38,6 +38,7 @@ mod screen_time;
 mod screensaver;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
+mod server_link;
 mod service_menu;
 mod setup;
 mod shared_settings;
@@ -393,6 +394,10 @@ fn effects(
             Effect::Weather(command) => weather.send(command),
             Effect::HomeAssistant(command) => home.send(command),
             Effect::StacksRefresh => stacks_refresh(state),
+            effect @ (Effect::ServerFind
+            | Effect::ServerPair(_)
+            | Effect::ServerCancel
+            | Effect::ServerOff) => server_effect(effect, platform),
             Effect::JellyfinDiscover => {
                 let saved = state.preferences.jellyfin.server.clone();
                 jellyfin_service().send(jellyfin::Command::Discover(
@@ -931,6 +936,79 @@ fn compose(
     state.settings_art_live = scene.settings_sidebar_key != 0;
     state.last_overlay = scene.draw[scene.overlay_range.clone()].to_vec();
     scene
+}
+
+static SERVER_LINK: std::sync::OnceLock<server_link::Service> = std::sync::OnceLock::new();
+
+/// Settings › Splendid server: finding runs on its own thread, the root calls on the platform's.
+fn server_effect(effect: Effect, platform: &Platform) {
+    use platform::RemoteCall;
+    match effect {
+        Effect::ServerFind => SERVER_LINK.get_or_init(server_link::Service::new).find(),
+        Effect::ServerPair(url) => platform.send(Request::Remote(RemoteCall::Pair(url))),
+        Effect::ServerCancel => platform.send(Request::Remote(RemoteCall::Cancel)),
+        Effect::ServerOff => platform.send(Request::Remote(RemoteCall::Off)),
+        _ => {}
+    }
+}
+
+fn server_link_tick(state: &mut State, platform: &Platform) {
+    let Some(service) = SERVER_LINK.get() else {
+        return;
+    };
+    let found: Vec<_> = service.receiver.lock().unwrap().try_iter().collect();
+    for servers in found {
+        for effect in state.server_found(servers) {
+            server_effect(effect, platform);
+        }
+    }
+}
+
+/// The helper's answer to a Splendid server call.
+fn server_remote(
+    state: &mut State,
+    platform: &Platform,
+    call: platform::RemoteCall,
+    result: Result<String, String>,
+) {
+    use platform::RemoteCall;
+    match (call, result) {
+        (RemoteCall::Pair(_), Ok(out)) => {
+            let board = out.find('{').and_then(|start| {
+                serde_json::from_str::<server_link::Board>(out[start..].trim()).ok()
+            });
+            match board {
+                Some(board) => state.server_board(board),
+                None => state.server_failed("The helper sent an unknown answer".into()),
+            }
+        }
+        (RemoteCall::Pair(_), Err(error)) => {
+            eprintln!("Splendid server pairing: {error}");
+            state.server_failed(error);
+        }
+        (RemoteCall::Cancel, result) => {
+            if let Err(error) = result {
+                eprintln!("Splendid server pairing (cancel): {error}");
+            }
+        }
+        (RemoteCall::Off, Ok(_)) => {
+            if let Some(safety) = state.safety.as_mut() {
+                safety.remote = Some(false);
+                safety.remote_server = None;
+            }
+            state.notify("Disconnected. Remove this TV on the server's page too");
+            if state.settings_level == state::SettingsLevel::ServerLink {
+                for effect in state.server_restart() {
+                    server_effect(effect, platform);
+                }
+            }
+        }
+        (RemoteCall::Off, Err(error)) => {
+            eprintln!("Splendid server (off): {error}");
+            state.notify(error);
+        }
+    }
+    state.dirty = true;
 }
 
 fn jellyfin_service() -> &'static jellyfin::Service {
@@ -2130,6 +2208,45 @@ fn run() -> Result<(), String> {
             }
         }
     }
+    // Desktop QA of Settings › Splendid server:
+    // SPLENDID_SERVER_PREVIEW=search|choose|code|error|connected (connected: with SPLENDID_RUN
+    // naming a folder whose status.json has "remoteServer").
+    #[cfg(debug_assertions)]
+    if let Ok(stage) = std::env::var("SPLENDID_SERVER_PREVIEW") {
+        state.page = state::Page::Settings;
+        state.settings_level = state::SettingsLevel::ServerLink;
+        state.focus = Target::ServerRow(0);
+        let server = |url: &str| server_link::Found {
+            url: url.into(),
+            version: "0.1.0".into(),
+        };
+        match stage.as_str() {
+            "connected" => {}
+            "search" => {
+                state.server_link.searching = true;
+                state.server_link.status = Some("Looking for your Splendid server…".into());
+            }
+            "choose" => {
+                state.server_found(vec![
+                    server("http://192.0.2.10:5299"),
+                    server("http://192.0.2.11:5299"),
+                ]);
+            }
+            "error" => {
+                state.server_found(vec![]);
+            }
+            _ => {
+                state.server_found(vec![server("http://192.0.2.10:5299")]);
+                state.server_board(server_link::Board {
+                    state: "waiting".into(),
+                    url: "http://192.0.2.10:5299".into(),
+                    code: Some("482917".into()),
+                    error: None,
+                    expires: 0,
+                });
+            }
+        }
+    }
     // Desktop QA of the Jellyfin sign-in: SPLENDID_JELLYFIN_PREVIEW=code|search|error|phone.
     #[cfg(debug_assertions)]
     if let Ok(stage) = std::env::var("SPLENDID_JELLYFIN_PREVIEW") {
@@ -2397,9 +2514,10 @@ fn run() -> Result<(), String> {
             drivers.join(", ")
         ));
     }
-    // UI sound opens after the first frame, and only while UI sounds are on: Home needs no
-    // audio to appear, and opening PulseAudio takes its time (longest at boot). It closes while
-    // Home is hidden, as an open device streams silence (three busy threads behind every app).
+    // UI sound opens after the first frame, and only while UI sounds are on or the setup's sounds
+    // step is showing (for its sample click): Home needs no audio to appear, and opening
+    // PulseAudio takes its time (longest at boot). It closes while Home is hidden, as an open
+    // device streams silence (three busy threads behind every app).
     let mut ui_sound = ui_sound::Lazy::default();
     let video = sdl.video().map_err(|error| {
         format!(
@@ -2561,6 +2679,9 @@ fn run() -> Result<(), String> {
     // Players: read on Settings › System › Add-ons and every second while one installs.
     let mut packages_at = Instant::now();
     let mut packages_pending = true;
+    // Splendid server pairing: the helper's board, every second while a request waits.
+    let mut board_at = Instant::now();
+    let mut board_pending = false;
     platform.send(Request::Packages);
     let initial_nav =
         view::navigation_for(&assets, state.preferences.language, state.show_smart_tab());
@@ -3016,6 +3137,15 @@ fn run() -> Result<(), String> {
                     }
                     state.dirty = true;
                 }
+                Response::Remote(call, result) => {
+                    server_remote(&mut state, &platform, call, result);
+                }
+                Response::PairingBoard(board) => {
+                    board_pending = false;
+                    if let Some(board) = board {
+                        state.server_board(board);
+                    }
+                }
                 Response::Packages(packages) => {
                     packages_pending = false;
                     packages_updated(&mut state, packages);
@@ -3075,6 +3205,17 @@ fn run() -> Result<(), String> {
             packages_at = Instant::now();
             packages_pending = true;
             platform.send(Request::Packages);
+        }
+        if visible
+            && !board_pending
+            && board_at.elapsed() >= Duration::from_secs(1)
+            && state.page == state::Page::Settings
+            && state.settings_level == state::SettingsLevel::ServerLink
+            && state.server_link.waiting()
+        {
+            board_at = Instant::now();
+            board_pending = true;
+            platform.send(Request::PairingBoard);
         }
         if visible && glance_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(600)) {
             glance_at = Some(Instant::now());
@@ -3160,6 +3301,7 @@ fn run() -> Result<(), String> {
         jellyfin_tick(&mut state, &preferences_path, &platform);
         plex_tick(&mut state, &preferences_path, &platform);
         continue_tick(&mut state, &preferences_path);
+        server_link_tick(&mut state, &platform);
         // Poll a native worker rather than doing any media I/O in the render loop.
         while let Some(update) = player_backend::poll() {
             if let Some(session) = state.playback.as_mut() {
@@ -3537,7 +3679,7 @@ fn run() -> Result<(), String> {
                         }
                         _ => {}
                     }
-                    if state.preferences.ui_sounds
+                    if state.ui_sounds_heard()
                         && (state.focus != focus_before || state.page != page_before)
                         && let Some(sound) = ui_sound.get()
                     {
@@ -3554,7 +3696,7 @@ fn run() -> Result<(), String> {
                         && held.target == state.focus
                     {
                         pending = state.activate();
-                        if state.preferences.ui_sounds
+                        if state.ui_sounds_heard()
                             && let Some(sound) = ui_sound.get()
                         {
                             sound.select();
@@ -4290,7 +4432,7 @@ fn run() -> Result<(), String> {
                 }
                 presented += 1;
                 // After a frame is up, never before: see `ui_sound` above.
-                ui_sound.open_if(&sdl, state.preferences.ui_sounds);
+                ui_sound.open_if(&sdl, state.ui_sounds_wanted());
                 if let Some(limit) = prof_slow {
                     let now = Instant::now();
                     if let Some(previous) = slow_at {

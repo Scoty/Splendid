@@ -5,10 +5,16 @@
 //! mode): only clients on the local network, only the configured host names (no DNS rebinding),
 //! same-origin state changes, tokens compared in constant time, wrong tokens slowed down, device
 //! tokens stored hashed, and no generic shell or luna passthrough: only typed commands.
+//!
+//! TVs may also ask to connect from the TV itself (`/api/pair`, see `splendid_protocol::pairing`):
+//! the request waits on the page until an admin approves it there.
+mod announce;
 mod bridge;
 mod config;
 mod hub;
 mod mqtt;
+mod pairing;
+mod scan;
 mod store;
 
 use axum::{
@@ -26,9 +32,13 @@ use axum::{
 use config::Config;
 use futures_util::{SinkExt, StreamExt};
 use hub::Hub;
+use pairing::{Pairings, Refusal};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use splendid_protocol::{AgentMessage, Command, LogSource, PROTOCOL};
+use splendid_protocol::{
+    AgentMessage, Command, LogSource, PROTOCOL,
+    pairing::{PairOpened, PairRequest, ServerHello},
+};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use store::Store;
 
@@ -46,6 +56,8 @@ struct App {
     hosts: Vec<String>,
     /// The public half of the key requests are signed with; TVs pin it at pairing.
     server_key: String,
+    /// TVs that asked to connect, waiting for an admin.
+    pairings: Pairings,
 }
 
 type Shared = Arc<App>;
@@ -165,9 +177,17 @@ fn token_allowed(app: &App, request: &Request) -> bool {
     }
     let headers = request.headers();
     let given = bearer(headers).unwrap_or("");
+    let method = request.method();
     match path {
         "/api/agent" => app.store.device_for_token(given).is_some(),
         "/api/events" => store::same(subprotocol_token(headers), &app.admin),
+        // A TV that found the server asks what it is, then asks to connect: no token yet.
+        "/api/hello" => *method == Method::GET,
+        "/api/pair" if *method == Method::POST => true,
+        // It picks up the outcome (or takes the request back) with its request's secret.
+        _ if matches!(*method, Method::GET | Method::DELETE) && pair_id(path).is_some() => {
+            pair_id(path).is_some_and(|id| app.pairings.secret_ok(id, given))
+        }
         _ if path.starts_with("/api/builds/") && *request.method() == Method::GET => {
             app.store.device_for_token(given).is_some() || store::same(given, &app.admin)
         }
@@ -185,9 +205,16 @@ async fn refused(path: &str) -> Response {
     let message = match path {
         "/api/agent" => "Unknown device token",
         _ if path.starts_with("/api/builds/") => "Unknown device",
+        _ if pair_id(path).is_some() => "No such request: ask again from the TV",
         _ => "Pair this browser with the link from the server log",
     };
     error(StatusCode::UNAUTHORIZED, message)
+}
+
+/// The request id in `/api/pair/{id}` (and nothing below it).
+fn pair_id(path: &str) -> Option<&str> {
+    path.strip_prefix("/api/pair/")
+        .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// The browser's token on its live connection: browsers cannot set headers on WebSockets, so it
@@ -556,7 +583,12 @@ async fn download(
         .into_response()
 }
 
-async fn agent(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+async fn agent(
+    State(app): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
     let token = bearer(&headers).unwrap_or("").to_owned();
     let Some(device) = app.store.device_for_token(&token) else {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -564,10 +596,10 @@ async fn agent(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgra
     };
     // A screenshot is the largest frame a TV sends (a few MB of base64).
     ws.max_message_size(16 * 1024 * 1024)
-        .on_upgrade(move |socket| serve_agent(app, device.id, socket))
+        .on_upgrade(move |socket| serve_agent(app, device.id, peer.ip(), socket))
 }
 
-async fn serve_agent(app: Shared, device: String, socket: WebSocket) {
+async fn serve_agent(app: Shared, device: String, address: std::net::IpAddr, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     // The first frame must be a compatible Hello.
     let hello = match tokio::time::timeout(Duration::from_secs(20), stream.next()).await {
@@ -592,7 +624,7 @@ async fn serve_agent(app: Shared, device: String, socket: WebSocket) {
         let _ = sink.send(Message::Close(None)).await;
         return;
     }
-    let (generation, mut outgoing) = app.hub.connect(&device, &hello);
+    let (generation, mut outgoing) = app.hub.connect(&device, &hello, address);
     app.hub.on_message(&device, AgentMessage::Hello(hello));
     eprintln!("splendid-server: {device} connected");
     // The writer ends when the hub drops this connection (TV removed, or a newer connection).
@@ -656,6 +688,169 @@ async fn events(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgr
         })
 }
 
+/// What a TV that found this server sees first: that it is a Splendid server, and the address
+/// TVs should use.
+async fn hello(State(app): State<Shared>) -> Response {
+    Json(ServerHello {
+        service: splendid_protocol::pairing::SERVICE_NAME.into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        url: app.config.public_urls.first().cloned(),
+    })
+    .into_response()
+}
+
+/// A TV asks to connect. It waits on the page (with the code the TV shows) until an admin
+/// approves or denies it.
+async fn ask_to_pair(
+    State(app): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(body): Json<PairRequest>,
+) -> Response {
+    match app.pairings.open(peer.ip(), &app.server_key, &body) {
+        Ok((id, secret)) => {
+            eprintln!("splendid-server: {} asks to connect", peer.ip());
+            app.hub.notify("pairing", json!({"status": "waiting"}));
+            Json(PairOpened {
+                id,
+                secret,
+                key: app.server_key.clone(),
+            })
+            .into_response()
+        }
+        Err(Refusal::Busy) => error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many TVs are asking to connect: approve or deny them on the server's page first",
+        ),
+        Err(Refusal::Invalid(message)) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
+/// The TV that asked picks up the outcome (the guard checked its secret).
+async fn pair_state(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    match app.pairings.poll(&id, bearer(&headers).unwrap_or("")) {
+        Some(state) => Json(state).into_response(),
+        None => error(
+            StatusCode::NOT_FOUND,
+            "No such request: ask again from the TV",
+        ),
+    }
+}
+
+/// The TV that asked stopped asking (Back on the TV): the request leaves the page.
+async fn withdraw_pair(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !app.pairings.withdraw(&id, bearer(&headers).unwrap_or("")) {
+        return error(
+            StatusCode::NOT_FOUND,
+            "No such request: ask again from the TV",
+        );
+    }
+    app.hub.notify("pairing", json!({"status": "withdrawn"}));
+    Json(json!({"withdrawn": id})).into_response()
+}
+
+async fn pair_requests(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    Json(json!({"requests": app.pairings.list()})).into_response()
+}
+
+#[derive(Deserialize)]
+struct Approval {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// An admin approves a TV's request: it becomes a device, and its token waits for the TV.
+async fn approve_pair(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Approval>,
+) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    let Some(asked) = app.pairings.pending_name(&id) else {
+        return error(StatusCode::NOT_FOUND, "This request is no longer waiting");
+    };
+    let name = body
+        .name
+        .map(|n| splendid_protocol::pairing::clean_text(&n, 64))
+        .filter(|n| !n.is_empty())
+        .unwrap_or(asked);
+    let (device, token) = match app.store.add_device(&name) {
+        Ok(added) => added,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    // It expired or was decided meanwhile: the device must not stay without its TV.
+    if !app.pairings.approve(&id, token) {
+        let _ = app.store.remove_device(&device.id);
+        return error(StatusCode::NOT_FOUND, "This request is no longer waiting");
+    }
+    eprintln!("splendid-server: {} approved as {}", device.name, device.id);
+    app.hub.notify(
+        "pairing",
+        json!({"status": "approved", "device": device.id}),
+    );
+    Json(json!({"id": device.id, "name": device.name})).into_response()
+}
+
+async fn deny_pair(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    if !app.pairings.deny(&id) {
+        return error(StatusCode::NOT_FOUND, "This request is no longer waiting");
+    }
+    app.hub.notify("pairing", json!({"status": "denied"}));
+    Json(json!({"denied": id})).into_response()
+}
+
+/// LG TVs on the local network (SSDP), each marked with the TV it is connected as, if any.
+async fn scan_network(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    if let Err(r) = admin(&app, &headers).await {
+        return *r;
+    }
+    let found = scan::find_tvs(Duration::from_secs(3)).await;
+    let devices = app.store.devices();
+    let waiting: Vec<String> = app
+        .pairings
+        .list()
+        .iter()
+        .filter_map(|r| r["address"].as_str().map(str::to_owned))
+        .collect();
+    let tvs: Vec<Value> = found
+        .into_iter()
+        .map(|tv| {
+            let paired = devices
+                .iter()
+                .find(|d| app.hub.snapshot(&d.id)["address"].as_str() == Some(tv.address.as_str()));
+            json!({
+                "address": tv.address,
+                "name": tv.name,
+                "model": tv.model,
+                "device": paired.map(|d| &d.id),
+                "deviceName": paired.map(|d| &d.name),
+                "waiting": waiting.contains(&tv.address),
+            })
+        })
+        .collect();
+    Json(json!({"tvs": tvs})).into_response()
+}
+
 fn router(app: Shared) -> Router {
     Router::new()
         .route(
@@ -685,6 +880,17 @@ fn router(app: Shared) -> Router {
         .route("/api/devices/{id}", get(device).delete(remove_device))
         .route("/api/devices/{id}/logs", get(logs))
         .route("/api/devices/{id}/command", post(command))
+        .route("/api/hello", get(hello))
+        .route(
+            "/api/pair",
+            get(pair_requests)
+                .post(ask_to_pair)
+                .layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route("/api/pair/{id}", get(pair_state).delete(withdraw_pair))
+        .route("/api/pair/{id}/approve", post(approve_pair))
+        .route("/api/pair/{id}/deny", post(deny_pair))
+        .route("/api/scan", get(scan_network))
         .route(
             "/api/builds",
             get(builds)
@@ -795,10 +1001,21 @@ async fn main() {
         admin,
         hosts,
         server_key,
+        pairings: Pairings::default(),
     });
     if let Some(mqtt) = app.config.mqtt.clone() {
         tokio::spawn(bridge::run(app.clone(), mqtt));
     }
+    // Announced so TVs find the server by themselves; not when only this machine may connect.
+    let _announced = (!app.config.listen.is_loopback())
+        .then(|| {
+            announce::start(
+                app.config.port,
+                app.config.public_urls.first().map(String::as_str),
+                &app.server_key,
+            )
+        })
+        .flatten();
     let pinger = app.clone();
     tokio::spawn(async move {
         loop {

@@ -4217,8 +4217,16 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     state.activate();
     state.focus = Target::SetupNext;
     assert!(state.activate().is_empty());
-    // Greeting: focus starts on the current style; Down reaches Continue.
+    // Navigation sounds: focus starts on the current choice (On); Off is saved.
     assert_eq!(step(&state), Some(1));
+    assert_eq!(state.focus, Target::SetupChoice(0));
+    state.focus = Target::SetupChoice(1);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.ui_sounds);
+    state.focus = Target::SetupNext;
+    assert!(state.activate().is_empty());
+    // Greeting: focus starts on the current style; Down reaches Continue.
+    assert_eq!(step(&state), Some(2));
     assert_eq!(state.focus, Target::SetupChoice(0));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::SetupChoice(1));
@@ -4240,7 +4248,7 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     assert_eq!(state.focus, Target::SetupNext);
     state.activate();
     // Clock.
-    assert_eq!(step(&state), Some(2));
+    assert_eq!(step(&state), Some(3));
     assert_eq!(state.focus, Target::SetupChoice(0));
     state.focus = Target::SetupChoice(1);
     state.activate();
@@ -4248,7 +4256,7 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     state.focus = Target::SetupNext;
     state.activate();
     // Weather: the search field first, then the unit.
-    assert_eq!(step(&state), Some(3));
+    assert_eq!(step(&state), Some(4));
     assert_eq!(state.focus, Target::SetupQuery);
     state.focus = Target::SetupUnit(1);
     assert_eq!(state.activate(), vec![Effect::Save]);
@@ -4258,8 +4266,13 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     );
     state.focus = Target::SetupNext;
     state.activate();
+    // Home Assistant: nothing found yet, so the address field; Continue goes on unsigned.
+    assert_eq!(step(&state), Some(5));
+    assert_eq!(state.focus, Target::SetupHaAddress);
+    state.focus = Target::SetupNext;
+    state.activate();
     // Favorites: Home's six are chosen; a seventh is added at the end.
-    assert_eq!(step(&state), Some(4));
+    assert_eq!(step(&state), Some(6));
     assert_eq!(state.focus, Target::SetupApp(0));
     let before = state.setup_chosen();
     assert_eq!(before.len(), 6);
@@ -4355,6 +4368,12 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     assert_eq!(state.setup_shown_language(), state.preferences.language);
     assert!(!state.setup_preview_pending());
     state.activate();
+    // Navigation sounds: Off in focus shows Off before it is chosen.
+    state.focus = Target::SetupChoice(1);
+    assert!(!state.setup_shown_sounds());
+    assert!(state.setup_preview_pending());
+    state.focus = Target::SetupNext;
+    state.activate();
     // Greeting: Rude in focus shows Rude; once chosen, nothing is pending.
     state.focus = Target::SetupChoice(1);
     assert!(state.setup_shown_rude());
@@ -4378,7 +4397,7 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     assert_eq!(state.setup_shown_unit(), crate::weather::Unit::Fahrenheit);
     assert!(state.setup_preview_pending());
     // Every step draws its preview without a control of its own.
-    for step in 0..5 {
+    for step in 0..crate::setup::Step::ALL.len() {
         let mut state = ready();
         state.open_setup(false);
         for _ in 0..step {
@@ -4394,6 +4413,137 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
             "step {step}"
         );
     }
+}
+
+#[test]
+fn the_sounds_step_plays_a_sample_and_off_never_opens_the_sound_device() {
+    let mut state = ready();
+    state.preferences.ui_sounds = false;
+    // Off: no click, and the device is not wanted, on Home or in the setup's other steps.
+    assert!(!state.ui_sounds_heard());
+    assert!(!state.ui_sounds_wanted());
+    state.open_setup(false);
+    assert!(!state.ui_sounds_wanted());
+    state.focus = Target::SetupNext;
+    state.activate();
+    assert_eq!(
+        state.setup.as_ref().map(|s| s.step),
+        Some(crate::setup::Step::Sounds)
+    );
+    // The sounds step opens it for its sample; focus starts on Off, which stays silent.
+    assert_eq!(state.focus, Target::SetupChoice(1));
+    assert!(state.ui_sounds_wanted());
+    assert!(!state.ui_sounds_heard());
+    // Moving onto On clicks before On is chosen.
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::SetupChoice(0));
+    assert!(state.ui_sounds_heard());
+    assert!(!state.preferences.ui_sounds);
+    // Leaving the step with Off kept: silent, and the device closes.
+    state.focus = Target::SetupNext;
+    state.activate();
+    assert!(!state.ui_sounds_heard());
+    assert!(!state.ui_sounds_wanted());
+    // Chosen On, it clicks everywhere as before.
+    state.back();
+    state.focus = Target::SetupChoice(0);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.ui_sounds);
+    state.focus = Target::SetupNext;
+    state.activate();
+    assert!(state.ui_sounds_heard());
+    assert!(state.ui_sounds_wanted());
+    // The preview's picture of the click: loud first, quiet at the end.
+    let shape = crate::ui_sound::click_shape();
+    assert_eq!(shape.len(), 24);
+    assert!(shape[0] > 0.9 && shape[23] < 0.3);
+}
+
+#[test]
+fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off() {
+    use crate::setup::Step;
+    use crate::smart_home::{Command, DiscoveredServer, Update};
+    fn go_to(state: &mut State, step: Step) -> Vec<Effect> {
+        let mut effects = vec![];
+        while state.setup.as_ref().map(|s| s.step) != Some(step) {
+            state.focus = Target::SetupNext;
+            effects = state.activate();
+        }
+        effects
+    }
+    let pairing = |server: &str| {
+        Effect::HomeAssistant(Command::BeginPairing {
+            server: server.into(),
+        })
+    };
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.open_setup(false);
+    // After the weather: the phone sign-in starts, waiting for a server.
+    assert_eq!(go_to(&mut state, Step::HomeAssistant), vec![pairing("")]);
+    assert_eq!(state.focus, Target::SetupHaAddress);
+    assert_eq!(state.setup_position(Step::HomeAssistant), (5, 6));
+    // An address typed on the keyboard; focus comes back to its row. on the keyboard, which comes back to its row.
+    state.focus = Target::SetupHaAddress;
+    assert!(state.activate().is_empty());
+    assert!(state.text_input_active());
+    state.text("http://192.0.2.20:8123");
+    assert_eq!(
+        state.finish_text_input(),
+        vec![pairing("http://192.0.2.20:8123")]
+    );
+    assert_eq!(state.focus, Target::SetupHaAddress);
+    // Or a server found on the network: OK on it signs in to that one.
+    let url = "http://192.0.2.10:8123";
+    state.accept_ha(Update::Discovered(DiscoveredServer {
+        name: "Home".into(),
+        url: url.into(),
+        version: "2026.11.1".into(),
+    }));
+    assert!(
+        controls(&state)
+            .iter()
+            .any(|c| c.target == Target::SetupHaServer(0))
+    );
+    state.focus = Target::SetupHaServer(0);
+    assert_eq!(state.activate(), vec![pairing(url)]);
+    assert_eq!(state.ha_address_draft, url);
+    state.focus = Target::SetupHaToken;
+    assert!(state.activate().is_empty());
+    assert!(state.ha_token_qr);
+    // Signed in on the phone: the setup stays, Continue is next, the Smart Home tab is on.
+    state.accept_ha(Update::Authorized { server: url.into() });
+    assert!(state.setup.is_some());
+    assert_eq!(state.page, Page::Home);
+    assert_eq!(state.focus, Target::SetupNext);
+    assert_eq!(state.preferences.smart_home.server_url, url);
+    assert!(state.show_smart_tab());
+    state.focus = Target::SetupHaTab;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.smart_home.show_tab);
+    // Leaving the step ends the sign-in listener.
+    assert!(
+        go_to(&mut state, Step::Favorites).contains(&Effect::HomeAssistant(Command::EndPairing))
+    );
+    // Signed in already, Run setup again shows the connection and starts no sign-in.
+    state.focus = Target::SetupSkip;
+    state.activate();
+    state.open_setup(true);
+    assert!(go_to(&mut state, Step::HomeAssistant).is_empty());
+    assert_eq!(state.focus, Target::SetupNext);
+    // With the Home Assistant add-on off there is no such step.
+    let mut state = ready();
+    state
+        .preferences
+        .addons
+        .insert(crate::addons::Addon::SmartHome.id().into(), false);
+    state.open_setup(false);
+    assert!(!state.setup_steps().contains(&Step::HomeAssistant));
+    go_to(&mut state, Step::Weather);
+    state.focus = Target::SetupNext;
+    state.activate();
+    assert_eq!(state.setup.as_ref().map(|s| s.step), Some(Step::Favorites));
+    assert_eq!(state.setup_position(Step::Favorites), (5, 5));
 }
 
 #[test]
@@ -5373,4 +5523,166 @@ fn saver_preferences_are_kept_sane() {
         ("tesseract", 65)
     );
     assert_eq!(p.saver.run_minutes, 60);
+}
+
+/// Settings › Splendid as Home › Splendid server: finds a server, asks it, shows the code, and
+/// takes the request back on Back; once connected it offers Disconnect (two OKs).
+#[test]
+fn splendid_server_page_pairs_from_the_tv() {
+    use crate::server_link::{Board, Found};
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.page = Page::Settings;
+    state.settings_level = SettingsLevel::HomeTakeover;
+    state.focus = Target::HomeRow(4);
+    // Without the helper (no root) there is nothing to pair with.
+    assert!(state.activate().is_empty());
+    assert_eq!(state.settings_level, SettingsLevel::HomeTakeover);
+
+    state.safety = Some(Default::default());
+    assert_eq!(state.activate(), vec![Effect::ServerFind]);
+    assert_eq!(state.settings_level, SettingsLevel::ServerLink);
+    assert!(state.server_link.searching);
+    let url = "http://192.0.2.10:5299".to_owned();
+    let found = |url: &str| Found {
+        url: url.into(),
+        version: "0.1.0".into(),
+    };
+    // Two servers: the TV waits for a choice; one: it asks at once.
+    assert!(
+        state
+            .server_found(vec![found(&url), found("http://192.0.2.11:5299")])
+            .is_empty()
+    );
+    assert_eq!(state.activate(), vec![Effect::ServerPair(url.clone())]);
+    let board = Board {
+        state: "waiting".into(),
+        url: url.clone(),
+        code: Some("482917".into()),
+        error: None,
+        expires: 0,
+    };
+    state.server_board(board.clone());
+    assert_eq!(state.server_link.code(), Some("482917"));
+    assert!(state.server_connected().is_none());
+    let targets: Vec<Target> = controls(&state).into_iter().map(|c| c.target).collect();
+    for target in [
+        Target::ServerRow(0),
+        Target::ServerRow(1),
+        Target::ServerSearch,
+        Target::ServerCancel,
+    ] {
+        assert!(targets.contains(&target), "{target:?} is on the page");
+    }
+    // The remote moves down the servers to the buttons.
+    state.notice = None;
+    state.focus = Target::ServerRow(0);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::ServerRow(1));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::ServerSearch);
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::ServerCancel);
+    // A board from another request is not this page's.
+    state.server_board(Board {
+        url: "http://192.0.2.99:5299".into(),
+        code: Some("000000".into()),
+        ..board.clone()
+    });
+    assert_eq!(state.server_link.code(), Some("482917"));
+    // Back takes the waiting request back.
+    assert_eq!(state.back(), vec![Effect::ServerCancel]);
+    assert_eq!(state.settings_level, SettingsLevel::HomeTakeover);
+    assert_eq!(state.focus, Target::HomeRow(4));
+
+    // Again, with one server: asked at once, then approved on the server's page.
+    state.activate();
+    assert_eq!(
+        state.server_found(vec![found(&url)]),
+        vec![Effect::ServerPair(url.clone())]
+    );
+    state.server_board(board.clone());
+    state.server_board(Board {
+        state: "connected".into(),
+        code: None,
+        ..board.clone()
+    });
+    assert_eq!(state.server_connected(), Some(url.clone()));
+    assert_eq!(
+        state.safety.as_ref().unwrap().remote_server.as_deref(),
+        Some(url.as_str())
+    );
+    assert!(state.back().is_empty(), "nothing waits any more");
+
+    // Connected: the page offers Disconnect, which needs a second OK.
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::ServerLink);
+    assert_eq!(state.server_connected(), Some(url));
+    state.focus = Target::ServerRow(0);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.activate(), vec![Effect::ServerOff]);
+    // After disconnecting it looks for a server again.
+    assert_eq!(state.server_restart(), vec![Effect::ServerFind]);
+    assert!(state.server_connected().is_none());
+}
+
+#[test]
+fn splendid_server_board_and_addresses() {
+    use crate::server_link::{Board, describe, plain_url};
+    let board = |state: &str, error: Option<&str>| Board {
+        state: state.into(),
+        url: "http://192.0.2.10:5299".into(),
+        code: None,
+        error: error.map(str::to_owned),
+        expires: 0,
+    };
+    assert_eq!(
+        describe(&board("waiting", None)),
+        (
+            "Waiting for approval on 192.0.2.10:5299…".into(),
+            false,
+            false
+        )
+    );
+    assert!(
+        describe(&board(
+            "waiting",
+            Some("Cannot reach the server; still trying")
+        ))
+        .1
+    );
+    assert!(describe(&board("connected", None)).2);
+    assert!(describe(&board("denied", None)).1);
+    assert_eq!(
+        describe(&board("error", Some("Server address: invalid"))).0,
+        "Server address: invalid"
+    );
+    assert_eq!(
+        plain_url("http://192.0.2.10:5299/").as_deref(),
+        Some("http://192.0.2.10:5299")
+    );
+    assert_eq!(
+        plain_url("https://nas.example:5299").as_deref(),
+        Some("https://nas.example:5299")
+    );
+    for bad in [
+        "ftp://192.0.2.10",
+        "http://",
+        "http://a b",
+        "http://x/'; reboot",
+        "192.0.2.10",
+    ] {
+        assert_eq!(plain_url(bad), None, "{bad}");
+    }
+    // The helper's board, read from the run directory.
+    let dir = std::env::temp_dir().join(format!("splendid-board-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("pairing.json"),
+        r#"{"state":"waiting","url":"http://192.0.2.10:5299","code":"123456","expires":1,"at":1}"#,
+    )
+    .unwrap();
+    let read = crate::server_link::read_board(&dir).unwrap();
+    assert_eq!(read.code.as_deref(), Some("123456"));
+    let _ = std::fs::remove_dir_all(dir);
 }

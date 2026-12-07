@@ -4164,3 +4164,210 @@ mod screen_time {
         assert!(f.calls().iter().all(|c| !c.contains("getSystemTime")));
     }
 }
+
+/// One call to the fake server: method, URL, bearer and body.
+type ServerCall = (String, String, Option<String>, Value);
+
+/// The server's API as a script: answers in the order they are asked for.
+#[derive(Default)]
+struct FakeServer {
+    calls: RefCell<Vec<ServerCall>>,
+    answers: RefCell<VecDeque<crate::Result<(u16, Value)>>>,
+}
+
+impl FakeServer {
+    fn answer(&self, status: u16, body: Value) -> &Self {
+        self.answers.borrow_mut().push_back(Ok((status, body)));
+        self
+    }
+    fn unreachable(&self) -> &Self {
+        self.answers
+            .borrow_mut()
+            .push_back(Err("connection refused".into()));
+        self
+    }
+    fn next(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+        body: Value,
+    ) -> crate::Result<(u16, Value)> {
+        self.calls
+            .borrow_mut()
+            .push((method.into(), url.into(), bearer.map(str::to_owned), body));
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or_else(|| panic!("no answer scripted for {method} {url}"))
+    }
+}
+
+impl crate::pair::Server for FakeServer {
+    fn get(&self, url: &str, bearer: Option<&str>) -> crate::Result<(u16, Value)> {
+        self.next("GET", url, bearer, Value::Null)
+    }
+    fn post(&self, url: &str, body: &Value) -> crate::Result<(u16, Value)> {
+        self.next("POST", url, None, body.clone())
+    }
+    fn delete(&self, url: &str, bearer: &str) -> crate::Result<u16> {
+        self.next("DELETE", url, Some(bearer), Value::Null)
+            .map(|(status, _)| status)
+    }
+}
+
+const PAIR_ID: &str = "0123456789abcdef0123456789abcdef";
+const PAIR_SECRET: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn pair_server() -> (FakeServer, String) {
+    let key = splendid_protocol::SigningKey::from_seed([9; 32]).public_hex();
+    let server = FakeServer::default();
+    server
+        .answer(
+            200,
+            json!({"service": "splendid-server", "version": "0.1.0", "url": "http://192.0.2.10:5299"}),
+        )
+        .answer(200, json!({"id": PAIR_ID, "secret": PAIR_SECRET, "key": key}));
+    (server, key)
+}
+
+fn pair_fixture() -> Fixture {
+    let f = Fixture::new();
+    f.reply(
+        "getSystemSettings",
+        Ok(json!({"returnValue": true, "settings": {"deviceName": "Bedroom TV"}})),
+    );
+    f.reply(
+        "getSystemInfo",
+        Ok(json!({"returnValue": true, "modelName": "OLED65C4PUA"})),
+    );
+    f
+}
+
+#[test]
+fn pairing_from_the_tv_shows_the_code_and_connects_once_approved() {
+    use crate::pair::{self, BOARD, SECRET};
+    use std::os::unix::fs::PermissionsExt;
+    let f = pair_fixture();
+    let (server, key) = pair_server();
+    let board = pair::start(&f, &server, "http://192.0.2.10:5299/").unwrap();
+    let calls = server.calls.borrow().clone();
+    assert_eq!(calls[0].1, "http://192.0.2.10:5299/api/hello");
+    assert_eq!(calls[1].1, "http://192.0.2.10:5299/api/pair");
+    let asked = &calls[1].3;
+    assert_eq!(asked["name"], "Bedroom TV");
+    assert_eq!(asked["model"], "OLED65C4PUA");
+    assert!(asked["webos"].as_str().unwrap().contains("10.3.1"));
+    let nonce = asked["nonce"].as_str().unwrap();
+    assert!(splendid_protocol::pairing::valid_nonce(nonce));
+    let code = splendid_protocol::pairing::code(&key, PAIR_ID, nonce);
+    assert_eq!(board.state, "waiting");
+    assert_eq!(board.code.as_deref(), Some(code.as_str()));
+    assert_eq!(board.url, "http://192.0.2.10:5299");
+    // Settings may read the board; only root reads the secret.
+    let mode = |p: &str| fs::metadata(f.p(p)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(BOARD), 0o644);
+    assert_eq!(mode(SECRET), 0o600);
+    assert!(!String::from_utf8_lossy(&f.read(BOARD)).contains(PAIR_SECRET));
+    assert_eq!(pair::board(&f).unwrap().code, Some(code));
+
+    server
+        .answer(200, json!({"status": "pending"}))
+        .unreachable()
+        .answer(200, json!({"status": "approved", "token": "t".repeat(48)}));
+    let mut connected = None;
+    let done = pair::wait(&f, &server, |url, token, key| {
+        connected = Some((url.to_owned(), token.to_owned(), key.to_owned()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(done.state, "connected");
+    assert_eq!(
+        connected,
+        Some(("http://192.0.2.10:5299".into(), "t".repeat(48), key))
+    );
+    let polls: Vec<_> = server.calls.borrow()[2..].to_vec();
+    assert!(polls.iter().all(|(m, url, bearer, _)| m == "GET"
+        && url == &format!("http://192.0.2.10:5299/api/pair/{PAIR_ID}")
+        && bearer.as_deref() == Some(PAIR_SECRET)));
+    assert!(!f.p(SECRET).exists(), "the secret goes when pairing ends");
+    let board = pair::board(&f).unwrap();
+    assert_eq!(
+        (board.state.as_str(), board.code, board.error),
+        ("connected", None, None)
+    );
+}
+
+#[test]
+fn pairing_ends_when_denied_forgotten_taken_back_or_refused() {
+    use crate::pair::{self, BOARD, SECRET};
+    let never = |_: &str, _: &str, _: &str| -> crate::Result<()> { panic!("not approved") };
+
+    // Denied on the page.
+    let f = pair_fixture();
+    let (server, _) = pair_server();
+    pair::start(&f, &server, "http://192.0.2.10:5299").unwrap();
+    server.answer(200, json!({"status": "denied"}));
+    assert_eq!(pair::wait(&f, &server, never).unwrap().state, "denied");
+    assert!(!f.p(SECRET).exists());
+
+    // The server restarted and forgot it.
+    let f = pair_fixture();
+    let (server, _) = pair_server();
+    pair::start(&f, &server, "http://192.0.2.10:5299").unwrap();
+    server.answer(401, json!({"error": "No such request"}));
+    assert_eq!(pair::wait(&f, &server, never).unwrap().state, "expired");
+
+    // Taken back on the TV: the server hears of it, the board goes, and a waiter still running
+    // leaves at once without writing anything.
+    let f = pair_fixture();
+    let (server, _) = pair_server();
+    pair::start(&f, &server, "http://192.0.2.10:5299").unwrap();
+    server.answer(200, json!({"withdrawn": PAIR_ID}));
+    assert_eq!(
+        pair::cancel(&f, &server),
+        json!({"pairing": false, "withdrawn": true})
+    );
+    let last = server.calls.borrow().last().cloned().unwrap();
+    assert_eq!(
+        (last.0.as_str(), last.2.as_deref()),
+        ("DELETE", Some(PAIR_SECRET))
+    );
+    assert!(!f.p(SECRET).exists() && !f.p(BOARD).exists());
+    assert!(pair::wait(&f, &server, never).is_err());
+
+    // Expired on the TV's side.
+    let f = pair_fixture();
+    let (server, _) = pair_server();
+    pair::start(&f, &server, "http://192.0.2.10:5299").unwrap();
+    let mut pending: Value = serde_json::from_slice(&f.read(SECRET)).unwrap();
+    pending["expires"] = json!(1);
+    f.put_json(SECRET, pending);
+    assert_eq!(pair::wait(&f, &server, never).unwrap().state, "expired");
+    assert!(!f.p(SECRET).exists());
+
+    // Not a Splendid server, a full list, and addresses the agent could not use.
+    let f = pair_fixture();
+    let server = FakeServer::default();
+    server.answer(200, json!({"service": "something-else"}));
+    let error = pair::start(&f, &server, "http://192.0.2.10:5299").unwrap_err();
+    assert!(error.contains("No Splendid server"), "{error}");
+    let f = pair_fixture();
+    let server = FakeServer::default();
+    server
+        .answer(
+            200,
+            json!({"service": "splendid-server", "version": "0.1.0"}),
+        )
+        .answer(429, json!({"error": "Too many TVs are asking to connect"}));
+    let error = pair::start(&f, &server, "http://192.0.2.10:5299").unwrap_err();
+    assert_eq!(error, "Too many TVs are asking to connect");
+    assert!(!f.p(SECRET).exists() && !f.p(BOARD).exists());
+    for bad in [
+        "ftp://192.0.2.10",
+        "192.0.2.10:5299",
+        "http://192.0.2.10/?x=1",
+    ] {
+        assert!(pair::base(bad).is_err(), "{bad}");
+    }
+}

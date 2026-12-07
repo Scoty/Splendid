@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use splendid_helper::{
     APP, HELPER, ON_TV, Result, agent,
     home::{self, HOME, Home},
-    safety, supervise,
+    pair, safety, supervise,
     system::{self, System, Tv},
     telemetry::Sampler,
 };
@@ -36,6 +36,9 @@ Companion apps (root):
 
 Remote debugging (root):
   remote set URL TOKEN|- KEY  Connect this TV to a Splendid server (- reads the token from stdin)
+  remote pair URL        Ask the server at URL to connect this TV; approve it on the server's page
+                         (the code to compare is in /var/run/splendid/pairing.json)
+  remote pair-cancel     Take that request back
   remote off             Disconnect it
   telemetry              One telemetry sample as JSON
 
@@ -154,6 +157,16 @@ fn request(system: &impl System, word: &str) -> Result<Value> {
         _ => return Err("Unknown request".into()),
     }
     Ok(safety::status(system))
+}
+
+/// Sets the agent up for a server and starts the supervisor, which runs it.
+fn connect(system: &impl System, url: &str, token: &str, key: &str) -> Result<Value> {
+    if let Some(dir) = splendid_helper::app_dir(system) {
+        safety::install_tools(system, &dir)?;
+    }
+    let reply = agent::configure(system, url, token, key)?;
+    ensure_supervisor(system)?;
+    Ok(reply)
 }
 
 fn enable(system: &impl System) -> Result<Value> {
@@ -281,13 +294,28 @@ fn run() -> Result<Option<Value>> {
                         } else {
                             token.to_owned()
                         };
-                        if let Some(dir) = splendid_helper::app_dir(&system) {
-                            safety::install_tools(&system, &dir)?;
-                        }
-                        let reply = agent::configure(&system, url, &token, key)?;
-                        ensure_supervisor(&system)?;
-                        Ok(Some(reply))
+                        connect(&system, url, &token, key).map(Some)
                     }
+                    Some("pair") => {
+                        let url = arg(2).ok_or("Missing server address")?;
+                        let network = pair::Network::default();
+                        let board = pair::start(&system, &network, url)?;
+                        // Waiting takes up to ten minutes: outside the caller (Settings runs
+                        // this through the Homebrew Channel, which waits for it to end).
+                        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+                        if let Err(e) = spawn_detached(&me.to_string_lossy(), &["remote", "pair-wait"]) {
+                            pair::cancel(&system, &network);
+                            return Err(e);
+                        }
+                        Ok(Some(serde_json::to_value(board).unwrap_or_default()))
+                    }
+                    Some("pair-wait") => {
+                        let board = pair::wait(&system, &pair::Network::default(), |url, token, key| {
+                            connect(&system, url, token, key).map(|_| ())
+                        })?;
+                        Ok(Some(serde_json::to_value(board).unwrap_or_default()))
+                    }
+                    Some("pair-cancel") => Ok(Some(pair::cancel(&system, &pair::Network::default()))),
                     Some("off") => {
                         system::remove(&system, safety::AGENT_CONFIG)?;
                         if !system::exists(&system, safety::ENABLED) {
@@ -295,7 +323,10 @@ fn run() -> Result<Option<Value>> {
                         }
                         Ok(Some(json!({"remote": false})))
                     }
-                    _ => Err("Usage: remote set URL TOKEN|- KEY | remote off".into()),
+                    _ => Err(
+                        "Usage: remote set URL TOKEN|- KEY | remote pair URL | remote pair-cancel | remote off"
+                            .into(),
+                    ),
                 },
                 _ => Err(format!("Unknown command {command:?}\n\n{USAGE}")),
             }

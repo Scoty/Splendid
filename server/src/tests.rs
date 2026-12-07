@@ -35,6 +35,7 @@ async fn start() -> (SocketAddr, Shared, std::path::PathBuf) {
         server_key: splendid_protocol::SigningKey::from_seed([5; 32]).public_hex(),
         admin,
         hosts,
+        pairings: Pairings::default(),
     });
     let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
@@ -918,5 +919,208 @@ async fn home_assistant_sees_and_changes_a_tv_over_mqtt() {
     // The TV goes away: Home Assistant shows it unavailable.
     tv.close(None).await.unwrap();
     assert_eq!(broker.until(&avail, |p| p == "offline").await, "offline");
+    let _ = std::fs::remove_dir_all(data);
+}
+
+/// A TV asks to connect without a token, the page sees the request and its code, an admin
+/// approves it, and the TV picks up its token once and connects with it.
+#[tokio::test]
+async fn pairing_from_the_tv() {
+    let (addr, app, data) = start().await;
+    let hello_reply = http(addr, "GET", "/api/hello", &[], b"").await;
+    assert_eq!(hello_reply.status, 200);
+    let server: splendid_protocol::pairing::ServerHello =
+        serde_json::from_slice(&hello_reply.body).unwrap();
+    assert_eq!(server.service, "splendid-server");
+    assert_eq!(
+        server.url,
+        Some(format!("http://tv-server.test:{}", addr.port()))
+    );
+
+    let ask = |name: &str| {
+        json!({"name": name, "model": "OLED65C4", "webos": "9.2.0", "nonce": "cd".repeat(16)})
+            .to_string()
+    };
+    let json_type = ("Content-Type", "application/json");
+    let opened = http(
+        addr,
+        "POST",
+        "/api/pair",
+        &[json_type],
+        ask("LG TV").as_bytes(),
+    )
+    .await;
+    assert_eq!(
+        opened.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&opened.body)
+    );
+    let opened: splendid_protocol::pairing::PairOpened =
+        serde_json::from_slice(&opened.body).unwrap();
+    assert_eq!(opened.key, app.server_key);
+    let code = splendid_protocol::pairing::code(&opened.key, &opened.id, &"cd".repeat(16));
+
+    // Another site cannot ask on a visitor's behalf.
+    let cross = http(
+        addr,
+        "POST",
+        "/api/pair",
+        &[json_type, ("Origin", "http://attacker.example")],
+        ask("Evil").as_bytes(),
+    )
+    .await;
+    assert_eq!(cross.status, 403);
+    // A large body is refused before it is read.
+    let big = json!({"name": "x".repeat(8000), "nonce": "cd".repeat(16)}).to_string();
+    assert_eq!(
+        http(addr, "POST", "/api/pair", &[json_type], big.as_bytes())
+            .await
+            .status,
+        413
+    );
+
+    let state_path = format!("/api/pair/{}", opened.id);
+    let secret = format!("Bearer {}", opened.secret);
+    let pending = http(addr, "GET", &state_path, &[("Authorization", &secret)], b"").await;
+    assert_eq!(pending.json(), json!({"status": "pending"}));
+    // Without the request's secret (or with the admin token) nothing comes back.
+    assert_eq!(http(addr, "GET", &state_path, &[], b"").await.status, 401);
+    assert_eq!(
+        http(addr, "GET", &state_path, &[AUTH], b"").await.status,
+        401
+    );
+
+    // Only the admin sees and decides requests.
+    assert_eq!(http(addr, "GET", "/api/pair", &[], b"").await.status, 401);
+    let approve_path = format!("/api/pair/{}/approve", opened.id);
+    assert_eq!(
+        http(addr, "POST", &approve_path, &[json_type], b"{}")
+            .await
+            .status,
+        401
+    );
+    let listed = http(addr, "GET", "/api/pair", &[AUTH], b"").await.json();
+    let requests = listed["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["code"], json!(code));
+    assert_eq!(requests[0]["address"], json!("127.0.0.1"));
+    assert!(requests[0].get("secret").is_none());
+
+    let approved = post(addr, &approve_path, json!({"name": "Bedroom"})).await;
+    assert_eq!(approved.status, 200);
+    let device = approved.json()["id"].as_str().unwrap().to_owned();
+    assert_eq!(approved.json()["name"], json!("Bedroom"));
+    assert_eq!(post(addr, &approve_path, json!({})).await.status, 404);
+    let listed = http(addr, "GET", "/api/pair", &[AUTH], b"").await.json();
+    assert_eq!(listed["requests"], json!([]));
+
+    let outcome = http(addr, "GET", &state_path, &[("Authorization", &secret)], b"").await;
+    assert_eq!(outcome.json()["status"], json!("approved"));
+    let token = outcome.json()["token"].as_str().unwrap().to_owned();
+    // The token comes once.
+    assert_eq!(
+        http(addr, "GET", &state_path, &[("Authorization", &secret)], b"")
+            .await
+            .status,
+        401
+    );
+
+    let mut tv = agent(addr, &token).await.unwrap();
+    send(&mut tv, &hello(PROTOCOL)).await;
+    until(async || {
+        http(addr, "GET", &format!("/api/devices/{device}"), &[AUTH], b"")
+            .await
+            .json()["online"]
+            == json!(true)
+    })
+    .await;
+    let state = http(addr, "GET", &format!("/api/devices/{device}"), &[AUTH], b"")
+        .await
+        .json();
+    assert_eq!(state["address"], json!("127.0.0.1"));
+
+    // A denied request ends too, and tells the TV once.
+    let opened = http(
+        addr,
+        "POST",
+        "/api/pair",
+        &[json_type],
+        ask("Other").as_bytes(),
+    )
+    .await;
+    let opened: splendid_protocol::pairing::PairOpened =
+        serde_json::from_slice(&opened.body).unwrap();
+    assert_eq!(
+        post(addr, &format!("/api/pair/{}/deny", opened.id), json!({}))
+            .await
+            .status,
+        200
+    );
+    let secret = format!("Bearer {}", opened.secret);
+    let state_path = format!("/api/pair/{}", opened.id);
+    let outcome = http(addr, "GET", &state_path, &[("Authorization", &secret)], b"").await;
+    assert_eq!(outcome.json(), json!({"status": "denied"}));
+    assert_eq!(
+        http(addr, "GET", "/api/devices", &[AUTH], b"").await.json()["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // The TV takes a request back.
+    let opened = http(
+        addr,
+        "POST",
+        "/api/pair",
+        &[json_type],
+        ask("Gone").as_bytes(),
+    )
+    .await;
+    let opened: splendid_protocol::pairing::PairOpened =
+        serde_json::from_slice(&opened.body).unwrap();
+    let state_path = format!("/api/pair/{}", opened.id);
+    assert_eq!(
+        http(addr, "DELETE", &state_path, &[AUTH], b"").await.status,
+        401
+    );
+    let secret = format!("Bearer {}", opened.secret);
+    assert_eq!(
+        http(
+            addr,
+            "DELETE",
+            &state_path,
+            &[("Authorization", &secret)],
+            b""
+        )
+        .await
+        .status,
+        200
+    );
+    let listed = http(addr, "GET", "/api/pair", &[AUTH], b"").await.json();
+    assert_eq!(listed["requests"], json!([]));
+
+    // One address cannot fill the list.
+    for n in 0..pairing::MAX_PER_ADDRESS {
+        let r = http(
+            addr,
+            "POST",
+            "/api/pair",
+            &[json_type],
+            ask(&format!("TV {n}")).as_bytes(),
+        )
+        .await;
+        assert_eq!(r.status, 200);
+    }
+    let r = http(
+        addr,
+        "POST",
+        "/api/pair",
+        &[json_type],
+        ask("One more").as_bytes(),
+    )
+    .await;
+    assert_eq!(r.status, 429);
     let _ = std::fs::remove_dir_all(data);
 }
