@@ -2959,9 +2959,11 @@ mod metrics {
         f.put("/proc/sys/kernel/osrelease", b"5.4.268\n");
         fs::create_dir_all(f.p("/mnt/lg/appstore")).unwrap();
         f.put(
-            "/proc/mounts",
+            "/proc/self/mounts",
             b"/dev/mmcblk0p30 /mnt/lg/appstore ext4 rw 0 0\n",
         );
+        // As on the TV: /proc/mounts is only a link.
+        std::os::unix::fs::symlink("self/mounts", f.p("/proc/mounts")).unwrap();
         f.put("/proc/77/comm", b"surface-manager\n");
         f.put("/proc/77/statm", b"50000 2560 0 0 0 0 0\n");
         replies(&f);
