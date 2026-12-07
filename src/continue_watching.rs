@@ -349,13 +349,14 @@ pub fn merge_videos(local: &[Video], account: &[Video]) -> Vec<Video> {
     out
 }
 
-/// The TV YouTube app's launch parameters for a video from `start` seconds. Without the `v=`
-/// prefix: newer YouTube app versions refuse it (Home Assistant users, 2025).
+/// The TV YouTube app's launch parameters for a video from `start` seconds. The app reads
+/// `contentTarget` as youtube.com/tv's query, so it needs `v=`: a bare id opened YouTube's home
+/// screen on the C4 (webOS 11.2, 2026-12). webosbrew/youtube-webos launches videos the same way.
 pub fn youtube_params(video: &str, start: u64) -> serde_json::Value {
     let target = if start > 0 {
-        format!("{video}&t={start}")
+        format!("v={video}&t={start}")
     } else {
-        video.to_owned()
+        format!("v={video}")
     };
     serde_json::json!({ "contentTarget": target })
 }
@@ -674,11 +675,11 @@ mod tests {
     fn video_links_start_where_it_stopped() {
         assert_eq!(
             youtube_params("aaaaaaaaaaa", 95),
-            serde_json::json!({"contentTarget": "aaaaaaaaaaa&t=95"})
+            serde_json::json!({"contentTarget": "v=aaaaaaaaaaa&t=95"})
         );
         assert_eq!(
             youtube_params("aaaaaaaaaaa", 0),
-            serde_json::json!({"contentTarget": "aaaaaaaaaaa"})
+            serde_json::json!({"contentTarget": "v=aaaaaaaaaaa"})
         );
     }
 
