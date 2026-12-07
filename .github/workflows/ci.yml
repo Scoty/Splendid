@@ -241,6 +241,9 @@ jobs:
     name: Server image (build and smoke test)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # the test image of a pull request (below)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -256,6 +259,26 @@ jobs:
           cache-from: type=gha,scope=server
       - name: Run it as compose.yaml does and check the basics
         run: sh server/scripts/docker-smoke.sh splendid-server:ci
+      # A pull request from this repository gets a test image, so the server can be tried on a real
+      # home server or NAS before a release: ghcr.io/scoty/splendid-server:pr-<number> (amd64 only),
+      # replaced on every push and removed when the pull request is closed (remove-pr-image.yml).
+      # Releases are tagged X.Y.Z / X.Y / X / latest (release-server.yml).
+      - name: Sign in to ghcr.io
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the test image
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          IMAGE: ghcr.io/scoty/splendid-server:pr-${{ github.event.pull_request.number }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          docker tag splendid-server:ci "$IMAGE"
+          docker push "$IMAGE"
+          printf 'Test image: `%s` (commit %s)\n' "$IMAGE" "${COMMIT::7}" >> "$GITHUB_STEP_SUMMARY"
 
   dev-build:
     name: Publish a dev build
