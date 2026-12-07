@@ -4837,3 +4837,23 @@ fn the_launcher_never_reads_the_game_inputs_settings() {
             .all(|c| !c.contains("gameGenre") && !c.contains("utp.extinputs"))
     );
 }
+
+#[test]
+fn saver_preferences_are_kept_sane() {
+    let mut p: Preferences = serde_json::from_value(json!({
+        "saver": {"style": "Fireworks", "brightness": 3, "run_minutes": 9000}
+    }))
+    .unwrap();
+    p.sanitize();
+    assert_eq!(p.saver.style, "wallpaper");
+    assert_eq!(p.saver.brightness, 20);
+    assert_eq!(p.saver.run_minutes, 240);
+    let mut p: Preferences =
+        serde_json::from_value(json!({"saver": {"style": "Tesseract", "brightness": 67}})).unwrap();
+    p.sanitize();
+    assert_eq!(
+        (p.saver.style.as_str(), p.saver.brightness),
+        ("tesseract", 65)
+    );
+    assert_eq!(p.saver.run_minutes, 60);
+}

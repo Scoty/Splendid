@@ -60,7 +60,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::Appearance,
         title: "Appearance",
         path: "Settings › Appearance",
-        summary: "Accent, fonts, sounds and the screensaver",
+        summary: "Accent, fonts, sounds and screensavers",
     },
     PageInfo {
         page: Page::Widgets,
@@ -391,6 +391,26 @@ pub const SCREENSAVER_MINUTES: &[Choice] = &[
     n(20, "20 min"),
     n(30, "30 min"),
 ];
+/// Splendid's screensavers: the wallpaper with Home cleared away, or one drawn on black
+/// (`src/saver.rs`), or a different drawn one each time.
+pub const SAVER_STYLES: &[Choice] = &[
+    c("wallpaper", "Wallpaper"),
+    c("clock", "Clock"),
+    c("starfield", "Starfield"),
+    c("bokeh", "Bokeh"),
+    c("tesseract", "Tesseract"),
+    c("filament", "Filament"),
+    c("rain", "Rain"),
+    c("random", "Random"),
+];
+/// How long a drawn screensaver keeps LG's away, in minutes.
+pub const SAVER_RUN: &[Choice] = &[
+    n(15, "15 min"),
+    n(30, "30 min"),
+    n(60, "1 hour"),
+    n(120, "2 hours"),
+    n(240, "4 hours"),
+];
 pub const UI_RESOLUTIONS: &[Choice] = &[
     c("auto", "Auto"),
     c("4k", "4K"),
@@ -696,14 +716,6 @@ pub const SETTINGS: &[Setting] = &[
     .group("HOME")
     .desc("Soft clicks on focus moves and OK"),
     s(
-        "appearance.screensaver",
-        Appearance,
-        "Screensaver",
-        choice(SCREENSAVER_MINUTES),
-        pref("/screensaver_minutes", Raw::Number(10)),
-    )
-    .desc("Minutes without the remote before Home clears to the wallpaper"),
-    s(
         "appearance.ui_resolution",
         Appearance,
         "UI resolution",
@@ -711,6 +723,55 @@ pub const SETTINGS: &[Setting] = &[
         pref("/ui_resolution", Raw::Text("1440p")),
     )
     .desc("Sharper text costs memory and start-up time; takes effect at the next start"),
+    s(
+        "appearance.screensaver",
+        Appearance,
+        "Start after",
+        choice(SCREENSAVER_MINUTES),
+        pref("/screensaver_minutes", Raw::Number(10)),
+    )
+    .group("SCREENSAVER")
+    .desc("Minutes without the remote before Splendid's screensaver starts on Home"),
+    s(
+        "appearance.saver_style",
+        Appearance,
+        "Style",
+        choice(SAVER_STYLES),
+        pref("/saver/style", Raw::Text("wallpaper")),
+    )
+    .desc("Wallpaper clears Home away; the others are drawn on black"),
+    s(
+        "appearance.saver_brightness",
+        Appearance,
+        "Brightness",
+        Kind::Number {
+            min: 20,
+            max: 100,
+            step: 5,
+            unit: "%",
+            presets: &[35, 50, 65, 80, 100],
+        },
+        pref("/saver/brightness", Raw::Number(100)),
+    )
+    .desc("Of the drawn screensavers"),
+    s(
+        "appearance.saver_run",
+        Appearance,
+        "Runs for",
+        choice(SAVER_RUN),
+        pref("/saver/run_minutes", Raw::Number(60)),
+    )
+    .desc("Then LG's screen saver takes over, which also cares for the panel"),
+    s(
+        "appearance.saver_preview",
+        Appearance,
+        "Preview",
+        action(None),
+        Store::Action {
+            by: Actor::Launcher,
+        },
+    )
+    .desc("Shows the chosen drawn screensaver on the TV now; any key ends it"),
     // Widgets
     s(
         "widgets.show_weather",

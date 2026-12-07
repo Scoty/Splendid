@@ -301,6 +301,44 @@ impl RemoteKeys {
     }
 }
 
+/// Settings › Appearance › Screensaver: what Splendid's own screensaver draws (`src/saver.rs`).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Saver {
+    /// `wallpaper` (Home clears away), a drawn style's id, or `random`.
+    pub style: String,
+    /// Brightness of the drawn styles, 20-100 %.
+    pub brightness: u8,
+    /// Minutes a drawn style keeps LG's screen saver away before it takes over.
+    pub run_minutes: u16,
+}
+
+impl Default for Saver {
+    fn default() -> Self {
+        Self {
+            style: "wallpaper".into(),
+            brightness: 100,
+            run_minutes: 60,
+        }
+    }
+}
+
+impl Saver {
+    fn sanitize(&mut self) {
+        let known = |id: &str| {
+            splendid_protocol::settings::SAVER_STYLES
+                .iter()
+                .any(|c| c.value.matches(&serde_json::Value::from(id)))
+        };
+        if !known(&self.style) {
+            self.style = "wallpaper".into();
+        }
+        self.style = self.style.to_ascii_lowercase();
+        self.brightness = (self.brightness.clamp(20, 100) / 5) * 5;
+        self.run_minutes = self.run_minutes.clamp(5, 240);
+    }
+}
+
 /// Settings › System › Game.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -386,6 +424,8 @@ pub struct Preferences {
     /// Minutes without the remote before Home clears to the wallpaper
     /// (0 = never).
     pub screensaver_minutes: u8,
+    /// Which screensaver, how bright, and for how long.
+    pub saver: Saver,
     /// User-requested UI surface density. Auto uses auto_ui_cap.
     pub ui_resolution: UiResolution,
     /// Last stable Auto ceiling for this particular TV. Lowered only; no oscillation.
@@ -489,6 +529,7 @@ impl Default for Preferences {
             phrase_subtitle_pct: 130,
             ui_sounds: true,
             screensaver_minutes: 10,
+            saver: Saver::default(),
             ui_resolution: UiResolution::Qhd,
             auto_ui_cap: UiResolution::Uhd,
 
@@ -622,6 +663,7 @@ impl Preferences {
     pub fn sanitize(&mut self) {
         self.remote_keys.sanitize();
         self.privacy.sanitize();
+        self.saver.sanitize();
         if self.auto_ui_cap == UiResolution::Auto {
             self.auto_ui_cap = UiResolution::Uhd;
         }
