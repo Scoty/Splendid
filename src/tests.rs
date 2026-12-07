@@ -4456,6 +4456,51 @@ fn a_new_install_has_a_24_hour_clock_with_seconds_and_the_schema_agrees() {
 }
 
 #[test]
+fn default_favorites_take_max_and_skyshowtime_and_leave_out_disney_and_live_tv() {
+    let apps: Vec<App> = [
+        ("com.webos.app.livetv", "Live TV"),
+        ("com.disney.disneyplus-prod", "Disney+"),
+        ("netflix", "Netflix"),
+        ("youtube.leanback.v4", "YouTube"),
+        ("com.wbd.stream", "HBO Max"),
+        ("amazon", "Prime Video"),
+        ("com.skyshowtime.tv", "SkyShowtime"),
+        ("plex", "Plex"),
+    ]
+    .into_iter()
+    .map(|(id, title)| App::new(id, title))
+    .collect();
+    let defaults = Preferences::default();
+    assert_eq!(
+        defaults.favorites(&apps),
+        [
+            "netflix",
+            "youtube.leanback.v4",
+            "com.wbd.stream",
+            "amazon",
+            "com.skyshowtime.tv",
+            "plex"
+        ]
+    );
+    // Without Max and SkyShowtime, other apps fill the row; Disney+ and Live TV still don't.
+    let fewer: Vec<App> = apps
+        .iter()
+        .filter(|app| !matches!(app.id.as_str(), "com.wbd.stream" | "com.skyshowtime.tv"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        defaults.favorites(&fewer),
+        ["netflix", "youtube.leanback.v4", "amazon", "plex"]
+    );
+    // Chosen favorites are kept as they are.
+    let chosen = Preferences {
+        favorites: Some(vec!["com.disney.disneyplus-prod".into()]),
+        ..Preferences::default()
+    };
+    assert_eq!(chosen.favorites(&apps), ["com.disney.disneyplus-prod"]);
+}
+
+#[test]
 fn first_setup_cannot_be_backed_out_of_but_can_be_skipped() {
     let mut state = ready();
     state.preferences.setup_pending = true;

@@ -686,6 +686,8 @@ impl Preferences {
         addon.enabled_in(&self.addons)
     }
 
+    /// The favorites chosen, else the default six: these brands where installed, then other
+    /// apps in the TV's order. Disney+ and Live TV are left out of the default ones.
     pub fn favorites(&self, apps: &[App]) -> Vec<String> {
         self.favorites.clone().unwrap_or_else(|| {
             let mut ids = Vec::new();
@@ -693,9 +695,9 @@ impl Preferences {
                 "netflix",
                 "youtube",
                 "apple-tv",
-                "disney-plus",
+                "hbo-max",
                 "prime-video",
-                "live-tv",
+                "skyshowtime",
             ] {
                 if let Some(app) = apps.iter().find(|app| app.brand == brand) {
                     ids.push(app.id.clone());
@@ -705,7 +707,8 @@ impl Preferences {
                 if ids.len() >= 6 {
                     break;
                 }
-                if !ids.contains(&app.id) {
+                let left_out = matches!(app.brand.as_str(), "disney-plus" | "live-tv");
+                if !left_out && !ids.contains(&app.id) {
                     ids.push(app.id.clone());
                 }
             }

@@ -148,7 +148,9 @@ previews are still between changes (a 0.18 s fade on a new value), so the setup 
 while idle, and nothing is fetched for a place that is only in focus.
 Back steps back; on the first step it does nothing on a first start and returns to Settings when
 the setup was opened from **Settings › General › Run setup again**. Favorites start from Home's
-current six; picking more makes the Home row scroll, as before. Scripted desktop runs
+current six; picking more makes the Home row scroll, as before. Until favorites are chosen, Home's
+six are Netflix, YouTube, Apple TV, Max, Prime Video and SkyShowtime where installed, then other
+apps in the TV's order, never Disney+ or Live TV. Scripted desktop runs
 (`--script`) start on Home; the `setup` action opens the setup:
 `pnpm dev --preferences /tmp/p.json --script 'setup,enter' --screenshot .build/setup.png`.
 
