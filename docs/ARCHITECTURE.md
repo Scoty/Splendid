@@ -41,7 +41,11 @@
 - **Safety link** (`src/safety_link.rs`): heartbeat, safe start, the supervisor's status and
   telemetry, requests to the supervisor.
 - **TV controls** (`src/tv_controls.rs`): settings and power actions over luna, root actions via
-  the Homebrew Channel's elevated `exec`.
+  the Homebrew Channel's elevated `exec`. Its Service menu page (`src/service_menu.rs`; schema
+  page `service-menu`) launches `com.webos.app.factorywin` with `irKey` `inStart` or `ezAdjust`
+  and switches LG's `svcMenuFlag`. Both wait for the `service_menu` preference
+  (`settings::needs`/`held_back`), checked by the launcher and by the agent before anything
+  reaches the TV; each open is a confirmed action besides.
 - **Home and apps** (`src/home_care.rs`, `src/tv_apps.rs`): the apps-in-memory panel, removing
   apps, the remote's battery, pixel shift, the screen-saver hand-off and the idle power-off. Ready
   apps (the last apps used, kept loaded in place of LG's preload list) are the root helper's

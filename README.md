@@ -63,6 +63,12 @@ Picture mode, OLED light, energy saving, sound output, sleep timer, screen shift
 (OLED care), panel hours, Quick Start+, LG's ads and promotions, Smart Tips, blocking firmware updates, screen
 off, the screen saver, restart and power off, under Settings › System › TV controls.
 
+Its **Service menu** page opens LG's own service menus, In Start (diagnostics, power-on hours,
+error logs, OLED panel care) and EZ Adjust (hardware and Tool Options), and switches LG's lock that
+cuts the menu down. Changes made there can harm the TV, so it takes two confirmations: Allow
+opening must be on (it is off until you turn it on), and each open asks once more, on the TV and
+on the server page alike. LG then asks for its PIN, often 0413. Needs root.
+
 **Home and apps** (also from GlassHouse)
 
 - Back on Home lists the apps webOS keeps in memory, with how much each uses; OK closes one, or
