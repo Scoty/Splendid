@@ -6,6 +6,7 @@ import test from 'node:test';
 import { syncVersions } from '../tools/sync-version.mjs';
 import { isReleaseMerge, isVersionIncrease } from '../tools/release-gate.mjs';
 import { buildCatalog, buildInfo, readPlayerPin, releaseTag } from '../tools/catalog.mjs';
+import { changelogSection, releaseNotes } from '../tools/release-notes.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const metadata = ['appinfo.json', 'Cargo.toml', 'Cargo.lock', 'README.md'];
@@ -314,4 +315,43 @@ test('a dev build names its own release in the catalog and build.json', () => {
     },
   );
   assert.equal(buildInfo('0.1.0', 'v0.1.0', {}).channel, 'local');
+});
+
+test("a release's notes are its changelog section and how to install it", () => {
+  const changelog = [
+    '# splendid',
+    '',
+    '## 0.2.0',
+    '',
+    '- Newer.',
+    '',
+    '## 0.1.0-rc.1',
+    '',
+    '- Candidate.',
+    '',
+    '## 0.1.0',
+    '',
+    'First release.',
+    '',
+    '### Home',
+    '',
+    '- A row.',
+    '',
+  ].join('\n');
+  assert.equal(changelogSection(changelog, '0.1.0'), 'First release.\n\n### Home\n\n- A row.');
+  assert.equal(changelogSection(changelog, '0.2.0'), '- Newer.');
+  assert.throws(() => changelogSection(changelog, '0.3.0'), /no "## 0.3.0" section/);
+  const playerPin = { tag: 'player-v0.12.0', version: '0.12.0' };
+  const notes = releaseNotes({ changelog, tag: 'v0.1.0', previous: 'v0.0.9', playerPin });
+  assert.ok(notes.startsWith('First release.\n\n### Home\n\n- A row.\n\n## Install\n'));
+  assert.ok(notes.includes('releases/download/v0.1.0/repo.json'));
+  assert.ok(notes.includes('`uk.scoty.splendid_0.1.0_arm.ipk`'));
+  assert.ok(
+    notes.includes(
+      '[Splendid Player 0.12.0](https://github.com/Scoty/Splendid/releases/tag/player-v0.12.0)',
+    ),
+  );
+  assert.ok(notes.endsWith('compare/v0.0.9...v0.1.0\n'));
+  assert.ok(!releaseNotes({ changelog, tag: 'v0.2.0' }).includes('compare/'));
+  assert.throws(() => releaseNotes({ changelog, tag: 'dev-b1-0ac5e76' }), /Not a release tag/);
 });

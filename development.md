@@ -563,7 +563,10 @@ release therefore goes in this order:
    without `player/release.json` fails.
 
 Versions 0.x of both are published as pre-releases, so their URLs name the version
-(`releases/download/vX.Y.Z/...`), never `releases/latest`.
+(`releases/download/vX.Y.Z/...`), never `releases/latest`. A release's notes are its `## X.Y.Z`
+section of `CHANGELOG.md` and how to install it (`tools/release-notes.mjs`). When `CHANGELOG.md`
+changes on main, `release-notes.yml` writes every release's notes again from it (as Arteria, WiFi
+Insight and LG Dev Manager do), so a fix to the changelog reaches the release too.
 
 Key modules: `state.rs` focus/preferences, `view.rs` geometry, `renderer.rs` GPU caches/draws,
 `font.rs` lazy metrics/outlines, `vector.rs` GPU mesh upload, `platform.rs` worker/inventory,

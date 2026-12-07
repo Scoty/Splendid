@@ -344,6 +344,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # CHANGELOG.md and tools/release-notes.mjs for the notes; every tag, for the previous release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: splendid-release
@@ -378,16 +383,22 @@ jobs:
           fi
 
           files=(release/*.ipk release/*.manifest.json release/packages.json release/sha256sums release/repo.json release/description.html release/player-description.html release/app-icon-large.png)
+          # The notes: this version's CHANGELOG.md section and how to install it.
+          previous="$(git tag --list 'v*' --sort=-v:refname |
+            awk -v tag="$RELEASE_TAG" 'found { print; exit } $0 == tag { found = 1 }')"
+          node tools/release-notes.mjs "$RELEASE_TAG" "$previous" > notes.md
+          cat notes.md
           # 0.x releases are pre-releases: tested builds, not yet "latest".
           prerelease=false
           [[ "$RELEASE_TAG" == v0.* ]] && prerelease=true
           if [ "$state" = true ]; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease="$prerelease"
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease="$prerelease" \
+              --title "Splendid ${RELEASE_TAG#v}" --notes-file notes.md
           else
             gh release create "$RELEASE_TAG" "${files[@]}" \
               --target "$COMMIT_SHA" \
-              --generate-notes \
+              --notes-file notes.md \
               --prerelease="$prerelease" \
               --title "Splendid ${RELEASE_TAG#v}"
           fi
