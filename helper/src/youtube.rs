@@ -441,6 +441,26 @@ fn listen(system: &impl System, recorder: &mut Recorder, token: &str, device: &s
     }
 }
 
+/// A message with every URL query cut off: lounge addresses carry the lounge token, which is
+/// never logged.
+pub fn without_queries(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut skipping = false;
+    for c in text.chars() {
+        if c == '?' {
+            skipping = true;
+            out.push('?');
+            out.push('…');
+        } else if skipping && (c.is_whitespace() || c == ')' || c == '"') {
+            skipping = false;
+        }
+        if !skipping {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The child process the supervisor starts while YouTube is in front; it stops it again.
 pub fn run(system: &impl System) -> Result<()> {
     system::root(system)?;
@@ -448,6 +468,16 @@ pub fn run(system: &impl System) -> Result<()> {
     let device = crate::agent::random_hex(16);
     let http = agent(Duration::from_secs(20));
     let mut backoff = Duration::from_secs(5);
+    // Problems go to the supervisor's log, each once while it lasts (this runs again and again
+    // while YouTube is open).
+    let mut last: Option<String> = None;
+    let mut note = |line: String| {
+        let line = without_queries(&line);
+        if last.as_deref() != Some(line.as_str()) {
+            crate::safety::log(system, &line);
+            last = Some(line);
+        }
+    };
     loop {
         // An orphan (the supervisor is gone) stops.
         #[cfg(unix)]
@@ -465,8 +495,9 @@ pub fn run(system: &impl System) -> Result<()> {
                 match pair(&http, &code) {
                     Ok(screen) => {
                         let _ = system::write(system, SCREEN, screen.as_bytes(), 0o600);
+                        note("youtube: linked with the TV code".into());
                     }
-                    Err(e) => eprintln!("youtube: {e}"),
+                    Err(e) => note(format!("youtube: TV code: {e}")),
                 }
             }
         }
@@ -482,6 +513,7 @@ pub fn run(system: &impl System) -> Result<()> {
             .ok_or_else(|| "YouTube screen not found".to_owned())
             .and_then(|screen| lounge_token(&http, &screen))
             .and_then(|token| {
+                note("youtube: following this TV's YouTube app".into());
                 let mut end = listen(system, &mut recorder, &token, &device)?;
                 while matches!(end, End::Session) {
                     std::thread::sleep(Duration::from_secs(2));
@@ -494,7 +526,7 @@ pub fn run(system: &impl System) -> Result<()> {
             // Token expired or the screen went away: start over at once.
             Ok(()) => backoff = Duration::from_secs(5),
             Err(e) => {
-                eprintln!("youtube: {e}");
+                note(format!("youtube: {e}"));
                 std::thread::sleep(backoff);
                 backoff = (backoff * 2).min(Duration::from_secs(120));
             }

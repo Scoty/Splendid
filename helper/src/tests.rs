@@ -4418,3 +4418,18 @@ fn pairing_ends_when_denied_forgotten_taken_back_or_refused() {
         assert!(pair::base(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn youtube_log_lines_never_carry_lounge_tokens() {
+    use crate::youtube::without_queries;
+    assert_eq!(
+        without_queries(
+            "youtube: io: https://www.youtube.com/api/lounge/bc/bind?loungeIdToken=SECRET&SID=1 failed"
+        ),
+        "youtube: io: https://www.youtube.com/api/lounge/bc/bind?… failed"
+    );
+    assert_eq!(
+        without_queries("youtube: connect: HTTP 404"),
+        "youtube: connect: HTTP 404"
+    );
+}
