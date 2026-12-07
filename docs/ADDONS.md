@@ -27,14 +27,18 @@ How it works (`src/addons.rs`):
   during a **safe start** (the safety net's answer to a crash loop; see
   [SAFETY-NET.md](SAFETY-NET.md)), so a bad add-on cannot keep Splendid from starting.
 - **Continue watching** (`src/continue_watching.rs`, `helper/src/played.rs`,
-  `helper/src/youtube.rs`): one Home row across apps, the app used most recently first, at most
-  three titles each. Jellyfin and Plex give their unfinished titles; when Litefin (a Jellyfin app)
-  was used more recently than Jellyfin itself, Jellyfin's titles open in Litefin on that title (by
-  TMDB id; a title without one keeps Splendid's page). YouTube's come from the TV's
-  own YouTube app, which the root helper follows the way a linked phone does (YouTube's "lounge",
-  found through DIAL on the TV, no Google account); Netflix, Prime Video, Disney+, Max,
-  SkyShowtime, Apple TV and other apps share nothing, so each is one card that opens the app on its
-  own continue-watching row. With the add-on off the helper records nothing (`inbox/played-off`).
+  `helper/src/youtube.rs`): the Home row under Favorites shows the unfinished titles of the
+  Favorites app in focus, at most three, in that app's own order (watched last first), and goes
+  for an app that says nothing about them. It follows the remote at once and the pointer once it
+  rests on a tile for 0.3 s (passing over tiles on the way down to the row changes nothing); in
+  the row, Up goes back to that app. Jellyfin and Plex give their servers' unfinished titles;
+  Litefin (a Jellyfin app) shows the Jellyfin server's and opens them in Litefin on that title (by
+  TMDB id; a title without one keeps Splendid's page). YouTube's come from the TV's own YouTube
+  app, which the root helper follows the way a linked phone does (YouTube's "lounge", found
+  through DIAL on the TV, no Google account); videos only this TV saw drop out after 30 days.
+  Netflix, Prime Video, Disney+, Max, SkyShowtime, Apple TV, GeForce NOW and other apps share
+  nothing, so they get no row. With the add-on off the helper records nothing
+  (`inbox/played-off`).
   While it is on, Jellyfin's Resume and Plex's On Deck rows are folded into it. Litefin keeps its
   list on the Jellyfin server and shares it with no other app, so Splendid reads it from the
   server: Settings › System › Continue watching › Your Jellyfin server signs in with Quick Connect

@@ -1785,7 +1785,7 @@ fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
         assets,
         Art::System,
         "Continue watching",
-        "Unfinished titles from your apps, the app you used last first",
+        "Up to three unfinished titles of the Favorites app you are on, as that app orders them",
         MAX_HEIGHT,
     );
     out.settings_sidebar_range = start..out.draw.len();

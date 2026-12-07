@@ -559,10 +559,17 @@ pub struct State {
     pub package_started: Option<(String, Instant)>,
     /// Fetched cards per configured stack (same order as preferences.stacks).
     pub stack_items: Vec<Vec<crate::stacks::StackItem>>,
-    /// Home's Continue watching row (across apps) and what each card shows besides its picture.
+    /// Home's Continue watching row (the titles of the Favorites app it follows) and what each
+    /// card shows besides its picture.
     pub continue_items: Vec<crate::stacks::StackItem>,
     pub continue_meta: std::collections::HashMap<i64, crate::continue_watching::Meta>,
     pub continue_sources: crate::continue_watching::Sources,
+    /// The Favorites app whose titles the row shows: the one last in focus on Home.
+    pub continue_app: Option<String>,
+    /// When focus last moved (the pointer rests on a tile before the row follows it).
+    pub continue_focus_at: Instant,
+    /// When the row got other titles, while they fade in.
+    pub continue_changed: Option<Instant>,
     /// YouTube sign-in page: code to enter, where, QR, status line.
     pub youtube_code: Option<String>,
     pub youtube_url: String,
@@ -828,6 +835,9 @@ impl State {
             continue_items: vec![],
             continue_meta: Default::default(),
             continue_sources: Default::default(),
+            continue_app: None,
+            continue_focus_at: Instant::now(),
+            continue_changed: None,
             youtube_code: None,
             youtube_url: String::new(),
             youtube_qr: vec![],
@@ -1404,6 +1414,7 @@ impl State {
         if self.focus == target {
             return;
         }
+        self.continue_focus_at = Instant::now();
         if target != Target::SmartSignOut {
             self.ha_signout_armed = false;
         }
@@ -1422,6 +1433,7 @@ impl State {
             self.focus_tweens.clear();
             self.focus = target;
             self.dirty = true;
+            crate::continue_watching::follow_focus(self);
             return;
         }
         let old = self.focus.clone();
@@ -1449,6 +1461,7 @@ impl State {
         self.focus = target;
         self.focus_started = now;
         self.dirty = true;
+        crate::continue_watching::follow_focus(self);
     }
 
     pub fn start_kinetic(&mut self, velocity: f32, home: bool, max: f32) {
@@ -1737,6 +1750,14 @@ impl State {
 
     pub fn tick(&mut self) {
         self.screensaver_tick();
+        // After the pointer rested on a tile, or focus set without change_focus.
+        crate::continue_watching::follow_focus(self);
+        if let Some(at) = self.continue_changed {
+            self.dirty = true;
+            if at.elapsed().as_secs_f32() >= crate::continue_watching::FADE {
+                self.continue_changed = None;
+            }
+        }
         // Still pictures that change at a set time (a scene's check mark goes, an overdue
         // camera says so) are redrawn once then, not every frame: the idle loop wakes often
         // enough to notice.
@@ -2008,6 +2029,7 @@ impl State {
             || (self.home_scroll - self.home_scroll_goal).abs() > 0.35
             || (self.stack_scroll.1 - self.stack_scroll.2).abs() > 0.35
             || self.stack_return.is_some()
+            || self.continue_changed.is_some()
             || self.movie_animating()
             || self.album_animating()
             || self.album_closing.is_some()
@@ -2281,13 +2303,12 @@ impl State {
         self.loading = false;
         self.error = None;
         self.dirty = true;
-        // Continue watching's app cards are for installed apps: at start the row is first built
-        // before the app list has come, and left like that it showed no app at all.
-        crate::continue_watching::rebuild(self);
         self.reconcile_focus();
         if first_load && self.page == Page::Home && self.focus == Target::Nav(0) {
             self.focus = self.first_content();
         }
+        // Continue watching follows the Favorites tile in focus, which only exists now.
+        crate::continue_watching::follow_focus(self);
     }
 
     pub fn reconcile_focus(&mut self) {
@@ -2314,6 +2335,11 @@ impl State {
         {
             self.focus = self.first_content();
         }
+    }
+
+    /// Home's first row is Continue watching.
+    pub fn continue_row_first(&self) -> bool {
+        crate::stacks::row_stack(self, 0) == Some(crate::continue_watching::STACK)
     }
 
     pub fn first_content(&self) -> Target {
@@ -3093,7 +3119,15 @@ impl State {
                     Direction::Up if row > 0 => self.focus(Target::StackCard(row - 1, 0), controls),
                     Direction::Up => {
                         let apps = self.apps();
-                        if let Some(app) = apps.get(index.min(apps.len().saturating_sub(1))) {
+                        // Continue watching goes back to the app whose titles it shows.
+                        let watching = self
+                            .continue_app
+                            .as_ref()
+                            .filter(|_| self.continue_row_first())
+                            .and_then(|id| apps.iter().find(|app| &app.id == id));
+                        if let Some(app) =
+                            watching.or_else(|| apps.get(index.min(apps.len().saturating_sub(1))))
+                        {
                             let id = app.id.clone();
                             self.focus(Target::App(id), controls);
                         }
@@ -3133,7 +3167,13 @@ impl State {
                                 .filter(|c| matches!(c.target, Target::StackCard(0, _)))
                                 .count();
                             if visible > 0 {
-                                self.focus(Target::StackCard(0, index.min(visible - 1)), controls);
+                                // Continue watching starts at the title watched last.
+                                let card = if self.continue_row_first() {
+                                    0
+                                } else {
+                                    index.min(visible - 1)
+                                };
+                                self.focus(Target::StackCard(0, card), controls);
                                 return vec![];
                             }
                             let x = controls
@@ -4351,14 +4391,13 @@ impl State {
                     return self.open_library(row, index);
                 }
                 let items = crate::stacks::items(self, stack);
-                // Continue watching: YouTube videos and other apps open in their app.
+                // Continue watching: YouTube videos and Litefin titles open in their app.
                 if let Some(action) = items
                     .get(index)
                     .and_then(|item| self.continue_meta.get(&item.id))
                     .and_then(|meta| meta.action.clone())
                 {
                     return vec![match action {
-                        crate::continue_watching::Action::App(id) => Effect::Launch(id),
                         crate::continue_watching::Action::YouTube { video, start } => {
                             Effect::LaunchWith(
                                 crate::continue_watching::YOUTUBE_APP.into(),

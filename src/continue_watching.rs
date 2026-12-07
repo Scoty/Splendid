@@ -1,21 +1,18 @@
-//! Home's Continue watching row across apps: what is unfinished, app by app, the app used most
-//! recently first and at most three titles each.
+//! Home's Continue watching row: the unfinished titles of the Favorites app in focus, at most
+//! three, in the order that app keeps them (the one watched last first). Apps that do not say
+//! what is unfinished (Netflix, Prime Video, GeForce NOW…) get no row.
 //!
-//! - Jellyfin and Plex give their unfinished titles (their servers' resume lists). When Litefin
-//!   (a Jellyfin app) was used more recently than Jellyfin through Splendid, Jellyfin's titles open
-//!   in Litefin at that title (its launch parameters take a TMDB id).
+//! - Jellyfin and Plex give their unfinished titles (their servers' resume lists, newest first).
+//!   Litefin (a Jellyfin app) shows the Jellyfin server's titles and opens them in Litefin at that
+//!   title (its launch parameters take a TMDB id).
 //! - YouTube's come from the TV's own YouTube app, recorded by the root helper as a linked
 //!   remote would see them (`/var/lib/splendid/youtube.json`), and from the user's YouTube
 //!   history when they signed in (Settings › System › Continue watching).
-//! - Other streaming apps (Netflix, Prime Video, Disney+, Max, SkyShowtime, Apple TV…) share
-//!   nothing about what was watched, so each shows as one card that opens the app, where its own
-//!   continue-watching row is on the first screen.
 //!
-//! "Used most recently" comes from the root helper, which notes the app in front once it has
-//! been there a minute (`/var/lib/splendid/played.json`), and from Splendid itself: what it
-//! launched and what it played. Without root only the latter is known.
+//! The row follows the remote at once. Under the pointer a tile counts once the pointer rests on
+//! it, so passing over other tiles on the way down to the row does not change it.
 use crate::stacks::{CardShape, StackConfig, StackItem};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -23,8 +20,12 @@ use std::sync::LazyLock;
 pub const STACK: usize = usize::MAX;
 /// Titles per app.
 pub const PER_APP: usize = 3;
-/// Apps not used for this long drop out of the row.
+/// Videos only this TV's record knows drop out when not played for this long.
 pub const DAYS: u64 = 30;
+/// How long the pointer rests on a Favorites tile before the row shows that app's titles.
+pub const POINTER_REST: std::time::Duration = std::time::Duration::from_millis(300);
+/// New titles fade in over this long (seconds).
+pub const FADE: f32 = 0.18;
 pub const SOURCE: &str = "continue";
 /// Rows on Settings › System › Continue watching, top to bottom.
 pub mod row {
@@ -49,18 +50,15 @@ pub static CONFIG: LazyLock<StackConfig> = LazyLock::new(|| StackConfig {
 pub const JELLYFIN_APP: &str = "org.jellyfin.webos";
 /// Litefin, a Jellyfin client: its history is the Jellyfin server's.
 pub const LITEFIN_APP: &str = "org.litefin.app";
-pub const PLEX_APP: &str = "cdp-30";
+/// Plex's ids (LG's store, and the older one in `branding.rs`).
+pub const PLEX_APPS: [&str; 2] = ["cdp-30", "plex"];
 pub const YOUTUBE_APP: &str = "youtube.leanback.v4";
 
 /// What a card does when chosen (Jellyfin and Plex cards open their title page instead).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    App(String),
     /// A YouTube video in the TV's YouTube app, from this many seconds in.
-    YouTube {
-        video: String,
-        start: u64,
-    },
+    YouTube { video: String, start: u64 },
     /// A Jellyfin title in Litefin, which opens it on its details page.
     Litefin {
         tmdb: u64,
@@ -77,10 +75,8 @@ pub struct Meta {
     pub app: String,
     /// Watched share, 0–1.
     pub progress: Option<f32>,
-    /// Set for cards that launch an app (YouTube videos, app cards).
+    /// Set for cards that open in another app (YouTube videos, Litefin titles).
     pub action: Option<Action>,
-    /// App cards: the installed app's id, drawn as its tile.
-    pub app_id: Option<String>,
     /// Second line ("S1 · E3", a channel name).
     pub detail: String,
     /// When it was last played, where the source knows (seconds since 1970).
@@ -91,7 +87,7 @@ pub struct Meta {
 
 const TAG: i64 = 1 << 50;
 
-/// Stable ids for YouTube and app cards (Jellyfin and Plex cards keep theirs).
+/// Stable ids for YouTube cards (Jellyfin and Plex cards keep theirs).
 pub fn card_id(key: &str) -> i64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in key.bytes() {
@@ -146,10 +142,10 @@ pub struct VideoInfo {
 /// Inputs as they arrive, kept until the next refresh.
 #[derive(Default)]
 pub struct Sources {
+    /// The Jellyfin server's unfinished titles, as it orders them (watched last first).
     pub jellyfin: Vec<(StackItem, Meta)>,
+    /// Plex's On Deck, as it orders it.
     pub plex: Vec<(StackItem, Meta)>,
-    /// The root helper's record of apps in front.
-    pub played: BTreeMap<String, u64>,
     /// Videos the TV's YouTube app played (root helper).
     pub youtube_local: Vec<Video>,
     /// The signed-in account's history.
@@ -157,42 +153,33 @@ pub struct Sources {
     pub youtube_info: HashMap<String, VideoInfo>,
 }
 
-/// Rebuilds the row from what has arrived so far.
-pub fn rebuild(state: &mut crate::state::State) {
-    let sources = &state.continue_sources;
-    let mut used = sources.played.clone();
-    for (key, at) in &state.preferences.played {
-        let slot = used.entry(key.clone()).or_default();
-        *slot = (*slot).max(*at);
+/// The add-on an app's titles come through, if any.
+fn addon(app: &str) -> Option<crate::addons::Addon> {
+    if app == JELLYFIN_APP || app == LITEFIN_APP {
+        Some(crate::addons::Addon::Jellyfin)
+    } else if PLEX_APPS.contains(&app) {
+        Some(crate::addons::Addon::Plex)
+    } else {
+        None
     }
-    let apps = state
-        .inventory
-        .apps
-        .iter()
-        .filter(|a| a.category == "Streaming")
-        .map(|a| App {
-            id: &a.id,
-            title: &a.title,
-        })
-        .collect();
-    let inputs = Inputs {
-        apps,
-        used,
-        jellyfin: if state.addon_on(crate::addons::Addon::Jellyfin) {
-            sources.jellyfin.clone()
-        } else {
-            vec![]
-        },
-        plex: if state.addon_on(crate::addons::Addon::Plex) {
-            sources.plex.clone()
-        } else {
-            vec![]
-        },
-        youtube: merge_videos(&sources.youtube_local, &sources.youtube_account),
-        youtube_info: sources.youtube_info.clone(),
-        now: now(),
+}
+
+/// Fills the row with the titles of the app it follows (none: the row goes).
+pub fn rebuild(state: &mut crate::state::State) {
+    let row = match &state.continue_app {
+        Some(app) if addon(app).is_none_or(|a| state.addon_on(a)) => {
+            titles(&state.continue_sources, app, now())
+        }
+        _ => vec![],
     };
-    let row = build(&inputs);
+    let changed = row.len() != state.continue_items.len()
+        || row
+            .iter()
+            .zip(&state.continue_items)
+            .any(|((new, _), old)| new.id != old.id);
+    if changed && !row.is_empty() && !state.preferences.reduced_motion {
+        state.continue_changed = Some(std::time::Instant::now());
+    }
     state.continue_meta = row
         .iter()
         .map(|(item, meta)| (item.id, meta.clone()))
@@ -201,163 +188,87 @@ pub fn rebuild(state: &mut crate::state::State) {
     state.dirty = true;
 }
 
+/// Follows the Favorites tile in focus on Home. Anywhere else on Home (the row itself, the
+/// widgets, the top bar) the row keeps the app last in focus.
+pub fn follow_focus(state: &mut crate::state::State) {
+    if state.page != crate::state::Page::Home {
+        return;
+    }
+    let crate::state::Target::App(id) = &state.focus else {
+        return;
+    };
+    if state.continue_app.as_ref() == Some(id)
+        || (state.pointer && state.continue_focus_at.elapsed() < POINTER_REST)
+    {
+        return;
+    }
+    state.continue_app = Some(id.clone());
+    rebuild(state);
+}
+
 /// Videos whose title and thumbnail are still unknown.
 pub fn missing_info(state: &crate::state::State) -> Vec<(String, Option<VideoInfo>)> {
     let sources = &state.continue_sources;
-    merge_videos(&sources.youtube_local, &sources.youtube_account)
-        .into_iter()
-        .filter(|v| v.unfinished() && !sources.youtube_info.contains_key(&v.id))
+    youtube_candidates(sources, now())
+        .filter(|v| !sources.youtube_info.contains_key(&v.id))
         .map(|v| (v.id, None))
         .take(PER_APP * 2)
         .collect()
 }
 
-/// An installed streaming app.
-pub struct App<'a> {
-    pub id: &'a str,
-    pub title: &'a str,
-}
-
-/// Everything the row is made from.
-#[derive(Default)]
-pub struct Inputs<'a> {
-    /// Installed streaming apps (Apps › Streaming), in any order.
-    pub apps: Vec<App<'a>>,
-    /// appId or source ("jellyfin", "plex") → when last used (seconds since 1970).
-    pub used: BTreeMap<String, u64>,
-    pub jellyfin: Vec<(StackItem, Meta)>,
-    pub plex: Vec<(StackItem, Meta)>,
-    pub youtube: Vec<Video>,
-    pub youtube_info: HashMap<String, VideoInfo>,
-    pub now: u64,
-}
-
-/// Apps that never get a card: Live TV, inputs and Splendid's own.
-fn excluded(id: &str) -> bool {
-    id.starts_with("com.webos.")
-        || id.starts_with("com.lge.")
-        || id.starts_with("uk.scoty.splendid")
-}
-
-/// The row, most recently used app first.
-pub fn build(inputs: &Inputs) -> Vec<(StackItem, Meta)> {
-    let recent = |t: u64| t > 0 && inputs.now.saturating_sub(t) <= DAYS * 86_400;
-    let used = |keys: &[&str]| {
-        keys.iter()
-            .filter_map(|k| inputs.used.get(*k))
-            .copied()
-            .max()
-    };
-    let installed = |id: &str| inputs.apps.iter().find(|a| a.id == id);
-    let app_card = |id: &str| -> Option<(StackItem, Meta)> {
-        let app = installed(id)?;
-        Some((
-            StackItem {
-                title: app.title.to_owned(),
-                poster: None,
-                id: card_id(&format!("app:{id}")),
-            },
-            Meta {
-                app: app.title.to_owned(),
-                action: Some(Action::App(id.to_owned())),
-                app_id: Some(id.to_owned()),
-                ..Default::default()
-            },
-        ))
-    };
-    let mut groups: Vec<(u64, Vec<(StackItem, Meta)>)> = vec![];
-
-    // Jellyfin titles go to Litefin when that is the Jellyfin app used last.
-    let litefin_at = used(&[LITEFIN_APP]).unwrap_or(0);
-    let in_litefin = installed(LITEFIN_APP).is_some()
-        && litefin_at > 0
-        && litefin_at >= used(&["jellyfin", JELLYFIN_APP]).unwrap_or(0);
-    for (keys, app, items) in [
-        (
-            &["jellyfin", JELLYFIN_APP, LITEFIN_APP][..],
-            if in_litefin {
-                LITEFIN_APP
-            } else {
-                JELLYFIN_APP
-            },
-            &inputs.jellyfin,
-        ),
-        (&["plex", PLEX_APP][..], PLEX_APP, &inputs.plex),
-    ] {
-        let at = used(keys)
-            .unwrap_or(0)
-            .max(items.iter().map(|(_, m)| m.at).max().unwrap_or(0));
-        if !items.is_empty() {
-            // Unfinished titles show even when the app was used through another device.
-            let cards = items.iter().take(PER_APP).cloned();
-            groups.push((
-                at,
-                if app == LITEFIN_APP {
-                    cards.map(in_litefin_card).collect()
-                } else {
-                    cards.collect()
-                },
-            ));
-        } else if recent(at)
-            && let Some(card) = app_card(app)
-        {
-            groups.push((at, vec![card]));
-        }
-    }
-
-    let videos: Vec<&Video> = inputs.youtube.iter().filter(|v| v.unfinished()).collect();
-    let youtube_at = used(&[YOUTUBE_APP])
-        .unwrap_or(0)
-        .max(videos.iter().map(|v| v.at).max().unwrap_or(0));
-    if recent(youtube_at) {
-        let cards: Vec<(StackItem, Meta)> = videos
+/// An app's unfinished titles, at most [`PER_APP`], in the app's own order; none for apps that
+/// do not say.
+pub fn titles(sources: &Sources, app: &str, now: u64) -> Vec<(StackItem, Meta)> {
+    let first = |items: &[(StackItem, Meta)]| items.iter().take(PER_APP).cloned().collect();
+    match app {
+        YOUTUBE_APP => youtube_titles(sources, now),
+        LITEFIN_APP => sources
+            .jellyfin
             .iter()
-            .filter_map(|v| {
-                let info = inputs.youtube_info.get(&v.id)?;
-                Some((
-                    StackItem {
-                        title: info.title.clone(),
-                        poster: info.thumb.clone(),
-                        id: card_id(&format!("youtube:{}", v.id)),
-                    },
-                    Meta {
-                        app: "YouTube".into(),
-                        progress: v.share(),
-                        action: Some(Action::YouTube {
-                            video: v.id.clone(),
-                            start: v.position.max(0.) as u64,
-                        }),
-                        app_id: None,
-                        detail: info.channel.clone(),
-                        at: v.at,
-                        tmdb: None,
-                    },
-                ))
-            })
             .take(PER_APP)
-            .collect();
-        if !cards.is_empty() {
-            groups.push((youtube_at, cards));
-        } else if let Some(card) = app_card(YOUTUBE_APP) {
-            groups.push((youtube_at, vec![card]));
-        }
+            .cloned()
+            .map(in_litefin_card)
+            .collect(),
+        JELLYFIN_APP => first(&sources.jellyfin),
+        _ if PLEX_APPS.contains(&app) => first(&sources.plex),
+        _ => vec![],
     }
+}
 
-    for app in &inputs.apps {
-        if excluded(app.id) || [JELLYFIN_APP, LITEFIN_APP, PLEX_APP, YOUTUBE_APP].contains(&app.id)
-        {
-            continue;
-        }
-        let at = used(&[app.id]).unwrap_or(0);
-        if recent(at)
-            && let Some(card) = app_card(app.id)
-        {
-            groups.push((at, vec![card]));
-        }
-    }
+/// Unfinished videos, in YouTube's order (see [`merge_videos`]); ones only this TV saw drop out
+/// after [`DAYS`].
+fn youtube_candidates(sources: &Sources, now: u64) -> impl Iterator<Item = Video> {
+    merge_videos(&sources.youtube_local, &sources.youtube_account)
+        .into_iter()
+        .filter(move |v| v.unfinished() && (v.at == 0 || now.saturating_sub(v.at) <= DAYS * 86_400))
+}
 
-    groups.sort_by_key(|g| std::cmp::Reverse(g.0));
-    groups.into_iter().flat_map(|(_, cards)| cards).collect()
+/// Videos with a known title; one still being looked up waits for it.
+fn youtube_titles(sources: &Sources, now: u64) -> Vec<(StackItem, Meta)> {
+    youtube_candidates(sources, now)
+        .filter_map(|v| {
+            let info = sources.youtube_info.get(&v.id)?;
+            Some((
+                StackItem {
+                    title: info.title.clone(),
+                    poster: info.thumb.clone(),
+                    id: card_id(&format!("youtube:{}", v.id)),
+                },
+                Meta {
+                    app: "YouTube".into(),
+                    progress: v.share(),
+                    action: Some(Action::YouTube {
+                        start: v.position.max(0.) as u64,
+                        video: v.id,
+                    }),
+                    detail: info.channel.clone(),
+                    at: v.at,
+                    tmdb: None,
+                },
+            ))
+        })
+        .take(PER_APP)
+        .collect()
 }
 
 /// A Jellyfin card that opens in Litefin (one without a TMDB id keeps Splendid's title page).
@@ -385,13 +296,6 @@ pub fn state_dir(webos: bool) -> Option<PathBuf> {
         return Some(dir.into());
     }
     webos.then(|| PathBuf::from("/var/lib/splendid"))
-}
-
-/// The helper's record of apps in front (appId → seconds since 1970).
-pub fn read_played(dir: Option<&Path>) -> BTreeMap<String, u64> {
-    read_json(dir, "played.json")
-        .and_then(|v| serde_json::from_value(v["apps"].clone()).ok())
-        .unwrap_or_default()
 }
 
 /// The helper's record of videos the TV's YouTube app played.
@@ -445,13 +349,14 @@ pub fn merge_videos(local: &[Video], account: &[Video]) -> Vec<Video> {
     out
 }
 
-/// The TV YouTube app's launch parameters for a video from `start` seconds. Without the `v=`
-/// prefix: newer YouTube app versions refuse it (Home Assistant users, 2025).
+/// The TV YouTube app's launch parameters for a video from `start` seconds. The app reads
+/// `contentTarget` as youtube.com/tv's query, so it needs `v=`: a bare id opened YouTube's home
+/// screen on the C4 (webOS 11.2, 2026-12). webosbrew/youtube-webos launches videos the same way.
 pub fn youtube_params(video: &str, start: u64) -> serde_json::Value {
     let target = if start > 0 {
-        format!("{video}&t={start}")
+        format!("v={video}&t={start}")
     } else {
-        video.to_owned()
+        format!("v={video}")
     };
     serde_json::json!({ "contentTarget": target })
 }
@@ -644,8 +549,11 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn apps_come_in_the_order_they_were_last_used_with_three_titles_each() {
+    fn named(row: &[(StackItem, Meta)]) -> Vec<&str> {
+        row.iter().map(|(item, _)| item.title.as_str()).collect()
+    }
+
+    fn sources() -> Sources {
         let mut info = HashMap::new();
         for id in ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"] {
             info.insert(
@@ -656,104 +564,122 @@ mod tests {
                 },
             );
         }
-        let inputs = Inputs {
-            apps: vec![
-                App {
-                    id: "netflix",
-                    title: "Netflix",
-                },
-                App {
-                    id: "amazon",
-                    title: "Prime Video",
-                },
-                App {
-                    id: YOUTUBE_APP,
-                    title: "YouTube",
-                },
-                App {
-                    id: "com.webos.app.livetv",
-                    title: "Live TV",
-                },
-                App {
-                    id: "com.disney.disneyplus-prod",
-                    title: "Disney+",
-                },
-            ],
-            used: BTreeMap::from([
-                ("netflix".into(), NOW - 3_600),
-                ("amazon".into(), NOW - 60),
-                ("com.webos.app.livetv".into(), NOW),
-                // Used long ago: not in the row.
-                ("com.disney.disneyplus-prod".into(), NOW - 40 * 86_400),
-            ]),
+        Sources {
             jellyfin: jellyfin(5, NOW - 7_200),
-            youtube: vec![
+            plex: vec![(
+                StackItem {
+                    title: "On deck".into(),
+                    poster: None,
+                    id: 1 << 51 | 7,
+                },
+                Meta::default(),
+            )],
+            youtube_local: vec![
+                video("ddddddddddd", 200., NOW - 900),
                 video("aaaaaaaaaaa", 120., NOW - 600),
                 video("bbbbbbbbbbb", 30., NOW - 700),
                 // Finished: left out.
                 video("eeeeeeeeeee", 590., NOW - 650),
                 video("ccccccccccc", 300., NOW - 800),
-                video("ddddddddddd", 200., NOW - 900),
             ],
             youtube_info: info,
-            now: NOW,
             ..Default::default()
-        };
-        let row = build(&inputs);
-        let names: Vec<(&str, &str)> = row
-            .iter()
-            .map(|(item, meta)| (meta.app.as_str(), item.title.as_str()))
-            .collect();
+        }
+    }
+
+    #[test]
+    fn each_app_gets_its_own_three_titles_in_its_own_order() {
+        let sources = sources();
+        // The servers' order, first three.
         assert_eq!(
-            names,
+            named(&titles(&sources, JELLYFIN_APP, NOW)),
+            ["Episode 0", "Episode 1", "Episode 2"]
+        );
+        assert_eq!(named(&titles(&sources, "cdp-30", NOW)), ["On deck"]);
+        assert_eq!(named(&titles(&sources, "plex", NOW)), ["On deck"]);
+        // YouTube: unfinished videos, the one played last first.
+        let row = titles(&sources, YOUTUBE_APP, NOW);
+        assert_eq!(
+            named(&row),
             [
-                ("Prime Video", "Prime Video"),
-                ("YouTube", "Video aaaaaaaaaaa"),
-                ("YouTube", "Video bbbbbbbbbbb"),
-                ("YouTube", "Video ccccccccccc"),
-                ("Netflix", "Netflix"),
-                ("Jellyfin", "Episode 0"),
-                ("Jellyfin", "Episode 1"),
-                ("Jellyfin", "Episode 2"),
+                "Video aaaaaaaaaaa",
+                "Video bbbbbbbbbbb",
+                "Video ccccccccccc"
             ]
         );
-        // Videos open in YouTube at their position; apps open as they are.
         assert_eq!(
-            row[1].1.action,
+            row[0].1.action,
             Some(Action::YouTube {
                 video: "aaaaaaaaaaa".into(),
                 start: 120
             })
         );
-        assert_eq!(row[0].1.action, Some(Action::App("amazon".into())));
         assert!(row.iter().all(|(item, _)| item.id > 0));
     }
 
     #[test]
-    fn youtube_without_titles_yet_is_an_app_card() {
-        let inputs = Inputs {
-            apps: vec![App {
-                id: YOUTUBE_APP,
-                title: "YouTube",
-            }],
-            youtube: vec![video("aaaaaaaaaaa", 120., NOW - 60)],
-            now: NOW,
+    fn apps_that_keep_no_titles_get_no_row() {
+        let sources = sources();
+        for app in [
+            "netflix",
+            "amazon",
+            "com.nvidia.geforcenow",
+            "com.webos.app.livetv",
+        ] {
+            assert!(titles(&sources, app, NOW).is_empty(), "{app}");
+        }
+        // Nothing unfinished: no row either.
+        assert!(titles(&Sources::default(), JELLYFIN_APP, NOW).is_empty());
+        assert!(titles(&Sources::default(), YOUTUBE_APP, NOW).is_empty());
+    }
+
+    #[test]
+    fn youtube_videos_wait_for_their_titles_and_old_ones_drop_out() {
+        let mut sources = Sources {
+            youtube_local: vec![
+                video("aaaaaaaaaaa", 120., NOW - 60),
+                video("bbbbbbbbbbb", 120., NOW - (DAYS + 1) * 86_400),
+            ],
             ..Default::default()
         };
-        let row = build(&inputs);
-        assert_eq!(row.len(), 1);
-        assert_eq!(row[0].1.app_id.as_deref(), Some(YOUTUBE_APP));
+        assert!(titles(&sources, YOUTUBE_APP, NOW).is_empty());
+        for id in ["aaaaaaaaaaa", "bbbbbbbbbbb"] {
+            sources.youtube_info.insert(
+                id.into(),
+                VideoInfo {
+                    title: id.into(),
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(named(&titles(&sources, YOUTUBE_APP, NOW)), ["aaaaaaaaaaa"]);
+        // The account's history has no times: YouTube's own order keeps them.
+        sources.youtube_account = vec![Video {
+            percent: Some(0.5),
+            ..video("ccccccccccc", 0., 0)
+        }];
+        sources.youtube_info.insert(
+            "ccccccccccc".into(),
+            VideoInfo {
+                title: "ccccccccccc".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            named(&titles(&sources, YOUTUBE_APP, NOW)),
+            ["ccccccccccc", "aaaaaaaaaaa"]
+        );
     }
 
     #[test]
     fn video_links_start_where_it_stopped() {
         assert_eq!(
             youtube_params("aaaaaaaaaaa", 95),
-            serde_json::json!({"contentTarget": "aaaaaaaaaaa&t=95"})
+            serde_json::json!({"contentTarget": "v=aaaaaaaaaaa&t=95"})
         );
         assert_eq!(
             youtube_params("aaaaaaaaaaa", 0),
-            serde_json::json!({"contentTarget": "aaaaaaaaaaa"})
+            serde_json::json!({"contentTarget": "v=aaaaaaaaaaa"})
         );
     }
 
@@ -791,31 +717,17 @@ mod tests {
     }
 
     #[test]
-    fn jellyfin_titles_open_in_litefin_when_it_is_the_jellyfin_app_used_last() {
-        let mut titles = jellyfin(3, NOW - 7_200);
-        titles[0].1.tmdb = Some((603, "movie"));
-        titles[1].1.tmdb = Some((1399, "tv"));
-        let litefin = || App {
-            id: LITEFIN_APP,
-            title: "Litefin",
-        };
-        let inputs = |apps: Vec<App<'static>>, used: &[(&str, u64)]| Inputs {
-            apps,
-            used: used.iter().map(|(k, t)| ((*k).to_owned(), *t)).collect(),
-            jellyfin: titles.clone(),
-            now: NOW,
+    fn litefin_shows_the_jellyfin_servers_titles_and_opens_them_itself() {
+        let mut sources = Sources {
+            jellyfin: jellyfin(3, NOW - 7_200),
             ..Default::default()
         };
-        let actions = |row: &[(StackItem, Meta)]| -> Vec<Option<Action>> {
-            row.iter().map(|(_, meta)| meta.action.clone()).collect()
-        };
-
-        let row = build(&inputs(
-            vec![litefin()],
-            &[(LITEFIN_APP, NOW - 60), ("jellyfin", NOW - 3_600)],
-        ));
+        sources.jellyfin[0].1.tmdb = Some((603, "movie"));
+        sources.jellyfin[1].1.tmdb = Some((1399, "tv"));
+        let row = titles(&sources, LITEFIN_APP, NOW);
+        let actions: Vec<Option<Action>> = row.iter().map(|(_, m)| m.action.clone()).collect();
         assert_eq!(
-            actions(&row),
+            actions,
             [
                 Some(Action::Litefin {
                     tmdb: 603,
@@ -833,37 +745,12 @@ mod tests {
         );
         assert_eq!(row[0].1.app, "Litefin");
         assert_eq!(row[2].1.app, "Jellyfin");
-
-        // Jellyfin used since, or Litefin not installed: Splendid's title pages.
-        let row = build(&inputs(
-            vec![litefin()],
-            &[(LITEFIN_APP, NOW - 3_600), (JELLYFIN_APP, NOW - 60)],
-        ));
-        assert_eq!(actions(&row), [None, None, None]);
-        let row = build(&inputs(vec![], &[(LITEFIN_APP, NOW - 60)]));
-        assert_eq!(actions(&row), [None, None, None]);
-    }
-
-    #[test]
-    fn litefin_without_unfinished_titles_is_one_app_card() {
-        let inputs = Inputs {
-            apps: vec![
-                App {
-                    id: LITEFIN_APP,
-                    title: "Litefin",
-                },
-                App {
-                    id: JELLYFIN_APP,
-                    title: "Jellyfin",
-                },
-            ],
-            used: BTreeMap::from([(LITEFIN_APP.into(), NOW - 60)]),
-            now: NOW,
-            ..Default::default()
-        };
-        let row = build(&inputs);
-        assert_eq!(row.len(), 1);
-        assert_eq!(row[0].1.action, Some(Action::App(LITEFIN_APP.into())));
+        // In Jellyfin's own row they open Splendid's title pages.
+        assert!(
+            titles(&sources, JELLYFIN_APP, NOW)
+                .iter()
+                .all(|(_, m)| m.action.is_none())
+        );
     }
 
     #[test]

@@ -325,7 +325,6 @@ fn effects(
                     continue;
                 }
                 if !state.launching {
-                    note_played(state, &id, preferences);
                     if platform.webos {
                         state.launching = true;
                         platform.send(Request::Launch(id));
@@ -347,7 +346,6 @@ fn effects(
             }
             Effect::LaunchWith(id, params) => {
                 if !state.launching {
-                    note_played(state, &id, preferences);
                     if platform.webos {
                         state.launching = true;
                         platform.send(Request::LaunchWith(id, params));
@@ -379,10 +377,7 @@ fn effects(
                 platform.send(Request::Package(action, id));
             }
             Effect::ForgetPlayed => {
-                state.preferences.played.clear();
-                state.continue_sources.played.clear();
                 state.continue_sources.youtube_local.clear();
-                let _ = storage::save(preferences, &state.preferences);
                 safety_link::request(
                     safety_link::run_dir(platform.webos).as_deref(),
                     "forget-played",
@@ -440,7 +435,6 @@ fn effects(
                 }
             }
             Effect::MediaPlay(request) if plex::owns(request.id) => {
-                note_played(state, "plex", preferences);
                 if !state.launching {
                     state.launching = true;
                     plex_service()
@@ -448,7 +442,6 @@ fn effects(
                 }
             }
             Effect::MediaPlay(request) if jellyfin::owns(request.id) => {
-                note_played(state, "jellyfin", preferences);
                 if !state.launching {
                     state.launching = true;
                     jellyfin_service().send(jellyfin::Command::Play(
@@ -459,7 +452,6 @@ fn effects(
             }
             Effect::MediaPlay(_) => state.notify("Unknown media source"),
             Effect::Player(player::Command::Episode(id, season, number)) if plex::owns(id) => {
-                note_played(state, "plex", preferences);
                 state.launching = true;
                 plex_service().send(plex::Command::Play(
                     state.preferences.plex.clone(),
@@ -472,7 +464,6 @@ fn effects(
                 ));
             }
             Effect::Player(player::Command::Episode(id, season, number)) if jellyfin::owns(id) => {
-                note_played(state, "jellyfin", preferences);
                 state.launching = true;
                 jellyfin_service().send(jellyfin::Command::Play(
                     state.preferences.jellyfin.clone(),
@@ -1635,8 +1626,8 @@ fn youtube_info_service() -> &'static continue_watching::InfoService {
     })
 }
 
-/// Continue watching: what the root helper recorded, the servers' unfinished titles and
-/// YouTube titles still unknown; the row is rebuilt as each arrives.
+/// Continue watching: the YouTube videos the root helper recorded, the servers' unfinished
+/// titles and YouTube titles still unknown; the row is rebuilt as each arrives.
 fn continue_refresh(state: &mut State) {
     let dir = continue_watching::state_dir(cfg!(feature = "webos"));
     if !state.addon_on(addons::Addon::ContinueWatching) {
@@ -1644,7 +1635,6 @@ fn continue_refresh(state: &mut State) {
         state.continue_meta.clear();
         return;
     }
-    state.continue_sources.played = continue_watching::read_played(dir.as_deref());
     state.continue_sources.youtube_local = continue_watching::read_youtube(dir.as_deref());
     if state.preferences.jellyfin.linked() && state.addon_on(addons::Addon::Jellyfin) {
         jellyfin_service().send(jellyfin::Command::Continue(
@@ -1688,28 +1678,6 @@ fn ready_flag(state: &State) {
     if inbox.is_dir() && std::fs::read(&path).ok().as_deref() != Some(plan.as_bytes()) {
         let _ = safety_link::write_inbox(&path, &plan);
     }
-}
-
-/// What Splendid itself launched or played, for the row's order.
-fn note_played(state: &mut State, key: &str, preferences: &std::path::Path) {
-    if !state.addon_on(addons::Addon::ContinueWatching) {
-        return;
-    }
-    state
-        .preferences
-        .played
-        .insert(key.to_owned(), continue_watching::now());
-    if state.preferences.played.len() > 60
-        && let Some(oldest) = state
-            .preferences
-            .played
-            .iter()
-            .min_by_key(|(_, at)| **at)
-            .map(|(k, _)| k.clone())
-    {
-        state.preferences.played.remove(&oldest);
-    }
-    let _ = storage::save(preferences, &state.preferences);
 }
 
 fn stacks_refresh(state: &mut State) {
