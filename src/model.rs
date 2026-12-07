@@ -85,6 +85,18 @@ pub struct Input {
     pub cec: bool,
 }
 
+impl Input {
+    /// The number in the port's name ("HDMI 2" is 2); a port without one sorts last.
+    pub fn port_number(&self) -> u32 {
+        self.port
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .unwrap_or(u32::MAX)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Inventory {
     pub apps: Vec<App>,

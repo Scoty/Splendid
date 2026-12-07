@@ -561,6 +561,47 @@ fn home_inputs_are_header_circles_left_of_settings() {
     }
 }
 #[test]
+fn home_inputs_read_hdmi_1_2_3_from_left_to_right() {
+    let mut state = ready();
+    // eim may list the ports in any order.
+    let mut inventory = demo_inventory();
+    inventory.inputs = normalize_inputs(&json!([
+        {"appId": "com.webos.app.hdmi3", "id": "HDMI_3", "port": 3, "label": "HDMI 3"},
+        {"appId": "com.webos.app.hdmi1", "id": "HDMI_1", "port": 1, "label": "HDMI 1"},
+        {"appId": "com.webos.app.hdmi4", "id": "HDMI_4", "port": 4, "label": "HDMI 4"},
+        {"appId": "com.webos.app.hdmi2", "id": "HDMI_2", "port": 2, "label": "HDMI 2"},
+    ]))
+    .unwrap();
+    let ports: Vec<_> = inventory.inputs.iter().map(|i| i.port.as_str()).collect();
+    assert_eq!(ports, ["HDMI 1", "HDMI 2", "HDMI 3", "HDMI 4"]);
+    state.set_inventory(inventory, None);
+    // HDMI 3 hidden: the others close up in order.
+    for (id, mode) in [
+        ("com.webos.app.hdmi1", InputMode::On),
+        ("com.webos.app.hdmi2", InputMode::On),
+        ("com.webos.app.hdmi3", InputMode::Off),
+        ("com.webos.app.hdmi4", InputMode::On),
+    ] {
+        state.preferences.input_modes.insert(id.into(), mode);
+    }
+    let mut circles: Vec<_> = controls(&state)
+        .into_iter()
+        .filter(|c| matches!(c.target, Target::Input(_) | Target::TvSettings))
+        .collect();
+    circles.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+    let order: Vec<_> = circles.iter().map(|c| c.target.clone()).collect();
+    assert_eq!(
+        order,
+        [
+            Target::Input("com.webos.app.hdmi1".into()),
+            Target::Input("com.webos.app.hdmi2".into()),
+            Target::Input("com.webos.app.hdmi4".into()),
+            Target::TvSettings,
+        ]
+    );
+}
+
+#[test]
 fn tv_boxes_have_their_own_input_icon() {
     // The icon Home draws for an input the TV names `title`, renamed to `custom` if given.
     let icon = |title: &str, custom: Option<&str>| {

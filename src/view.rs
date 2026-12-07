@@ -1293,20 +1293,22 @@ fn line_box(rect: Rect, style: TextStyle) -> Rect {
     Rect::new(rect.x, rect.y + (rect.h - line) / 2., rect.w, line + 1.)
 }
 
-/// Header circles, right to left: TV settings first, then each visible input.
-/// A newly connected HDMI simply appears further left.
+/// Header circles, right to left: TV settings first, then the visible inputs from the highest
+/// port down, so they read HDMI 1, HDMI 2, … from left to right.
 pub(crate) fn header_circle_targets(state: &State) -> Vec<(Target, String, String)> {
     let mut items = vec![(
         Target::TvSettings,
         "settings".to_owned(),
         state.preferences.language.t("tvSettings").to_owned(),
     )];
-    for input in state
+    let mut inputs: Vec<&Input> = state
         .inventory
         .inputs
         .iter()
         .filter(|input| state.preferences.input_visible(input))
-    {
+        .collect();
+    inputs.sort_by_key(|input| std::cmp::Reverse(input.port_number()));
+    for input in inputs {
         let name = state.preferences.input_name(input);
         let icon = format!("input-{}", input_icon(input, name));
         let title = state.preferences.input_title(input);
@@ -3324,15 +3326,7 @@ fn input_settings_groups(out: &mut Scene, state: &State, assets: &Assets) {
             .iter()
             .filter(|input| input.connected.unwrap_or(false) == connected)
             .collect();
-        inputs.sort_by_key(|input| {
-            input
-                .port
-                .chars()
-                .filter(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse::<u32>()
-                .unwrap_or(u32::MAX)
-        });
+        inputs.sort_by_key(|input| input.port_number());
         if inputs.is_empty() {
             continue;
         }

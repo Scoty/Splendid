@@ -1063,5 +1063,7 @@ pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {
             signal: None,
         });
     }
+    // eim lists the ports in its own order; Splendid shows them HDMI 1, HDMI 2, …
+    inputs.sort_by_key(|input| input.port_number());
     Ok(inputs)
 }
