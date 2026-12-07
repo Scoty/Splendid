@@ -5099,6 +5099,109 @@ fn screen_time_status_is_read_only_while_its_page_is_open() {
 }
 
 #[test]
+fn service_menu_opens_only_once_allowed_and_confirmed() {
+    use crate::tv_controls::Change;
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Tv;
+    state.tv = Some(crate::tv_controls::demo());
+    let entry = crate::home_care::tv_page_rows() - 1;
+    state.focus = Target::TvRow(entry);
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    let notice = |state: &State| state.notice.as_ref().map(|(t, _)| t.clone());
+    assert!(shows(&state, "Service menu") && shows(&state, "Closed"));
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::ServiceMenu
+    );
+    let rows = crate::service_menu::rows();
+    assert_eq!(rows.len(), 4);
+    let at = |id: &str| rows.iter().position(|s| s.id == id).unwrap();
+    assert!(shows(&state, "Closed until Allow opening is on"));
+    assert!(shows(&state, "Turn on Allow opening first"));
+
+    // Closed: neither an open nor the lock reaches the TV.
+    for id in ["service.in_start", "service.locked"] {
+        state.focus = Target::ServiceRow(at(id));
+        assert!(state.activate().is_empty());
+        assert!(
+            notice(&state)
+                .unwrap()
+                .ends_with("turn on Allow opening first")
+        );
+        assert!(
+            state.activate().is_empty(),
+            "a second OK doesn't get past it"
+        );
+    }
+
+    // Allowed: each open asks for OK once more.
+    state.focus = Target::ServiceRow(at("service.allowed"));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.service_menu);
+    state.focus = Target::ServiceRow(at("service.ez_adjust"));
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        notice(&state).as_deref(),
+        Some("Press OK again: Open EZ Adjust")
+    );
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Tv(Some(Change {
+            id: "service.ez_adjust",
+            value: serde_json::Value::Null,
+        }))]
+    );
+    // The first OK on another row doesn't count for this one.
+    state.focus = Target::ServiceRow(at("service.in_start"));
+    assert!(state.activate().is_empty());
+    state.focus = Target::ServiceRow(at("service.ez_adjust"));
+    assert!(state.activate().is_empty());
+
+    // Showing the full menu asks once more; locking it again doesn't.
+    state.focus = Target::ServiceRow(at("service.locked"));
+    assert!(shows(&state, "On"));
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Tv(Some(Change {
+            id: "service.locked",
+            value: serde_json::json!(false),
+        }))]
+    );
+    state
+        .tv
+        .as_mut()
+        .unwrap()
+        .values
+        .insert("service.locked", serde_json::json!(false));
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Tv(Some(Change {
+            id: "service.locked",
+            value: serde_json::json!(true),
+        }))]
+    );
+    // A TV without the lock says so, and OK does nothing there.
+    state.tv.as_mut().unwrap().values.remove("service.locked");
+    assert!(shows(&state, "Not on this TV"));
+    assert!(shows(&state, "This TV doesn't lock its service menu"));
+    assert!(state.activate().is_empty());
+
+    state.back();
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Tv);
+    assert_eq!(state.focus, Target::TvRow(entry));
+    assert!(shows(&state, "Allowed"));
+}
+
+#[test]
 fn a_drawn_screensaver_starts_on_a_quiet_home_and_keeps_lgs_away_for_its_time() {
     use crate::saver::Style;
     use crate::tv_controls::Change;

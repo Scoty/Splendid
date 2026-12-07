@@ -151,6 +151,7 @@ pub fn demo() -> TvState {
         ),
         ("tv.quick_start", Value::from(true)),
         ("tv.block_updates", Value::from(true)),
+        ("service.locked", Value::from(true)),
     ]
     .into_iter()
     .collect();

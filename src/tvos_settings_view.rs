@@ -15,6 +15,8 @@ mod remote_buttons;
 mod screen_time;
 #[path = "screensaver_view.rs"]
 mod screensaver;
+#[path = "service_menu_view.rs"]
+mod service_menu;
 #[path = "tv_status_view.rs"]
 mod tv_status;
 #[path = "widgets_settings_view.rs"]
@@ -1955,6 +1957,7 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                 }
                 TvPageRow::Tv(setting) => tv.value(setting),
                 TvPageRow::RunningApps => None,
+                TvPageRow::ServiceMenu => Some(crate::service_menu::row_value(state).into()),
                 TvPageRow::Home(setting) => Some(crate::shared_settings::label(state, setting)),
             };
             (row, value)
@@ -1971,6 +1974,11 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                     "Apps in memory",
                     Some("See and close apps kept in memory · also Back on Home"),
                 ),
+                TvPageRow::ServiceMenu => (
+                    Some("SERVICE"),
+                    "Service menu",
+                    Some("LG's In Start and EZ Adjust, behind two confirmations"),
+                ),
             };
             Entry {
                 heading,
@@ -1979,7 +1987,7 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                     name,
                     value: value.as_deref(),
                     desc,
-                    chevron: matches!(row, TvPageRow::RunningApps),
+                    chevron: matches!(row, TvPageRow::RunningApps | TvPageRow::ServiceMenu),
                     checked: false,
                     partial: false,
                 },
@@ -2675,6 +2683,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::Game => game::render(out, state, assets),
         SettingsLevel::Ambient => ambient::render(out, state, assets),
         SettingsLevel::ScreenTime => screen_time::render(out, state, assets),
+        SettingsLevel::ServiceMenu => service_menu::render(out, state, assets),
         SettingsLevel::Screensaver => screensaver::render(out, state, assets),
         SettingsLevel::Playback => playback_page(out, state, assets),
         SettingsLevel::Watching => watching_page(out, state, assets),

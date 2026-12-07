@@ -38,6 +38,7 @@ mod screen_time;
 mod screensaver;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
+mod service_menu;
 mod setup;
 mod shared_settings;
 mod smart_home;

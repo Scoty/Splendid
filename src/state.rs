@@ -149,6 +149,8 @@ pub enum Target {
     AmbientRow(usize),
     /// Settings › System › Screen time row (index in `screen_time::rows`).
     ScreenTimeRow(usize),
+    /// Settings › System › TV controls › Service menu row (index in `service_menu::rows`).
+    ServiceRow(usize),
     /// Settings › Appearance › Screensaver row (`screensaver::ROWS`).
     SaverRow(usize),
     /// The apps-in-memory panel (Back on Home): close one, or all of them.
@@ -319,6 +321,8 @@ pub enum SettingsLevel {
     Ambient,
     /// Settings › System › Screen time.
     ScreenTime,
+    /// Settings › System › TV controls › Service menu.
+    ServiceMenu,
     /// Settings › Appearance › Screensaver.
     Screensaver,
     /// Settings › System › Playback (player, skip segments, ratings).
@@ -2187,6 +2191,7 @@ impl State {
                 SettingsLevel::Game => Target::GameRow(0),
                 SettingsLevel::Ambient => Target::AmbientRow(0),
                 SettingsLevel::ScreenTime => Target::ScreenTimeRow(0),
+                SettingsLevel::ServiceMenu => Target::ServiceRow(0),
                 SettingsLevel::Screensaver => Target::SaverRow(0),
                 SettingsLevel::Playback => Target::PlaybackRow(0),
                 SettingsLevel::Watching => Target::WatchingRow(0),
@@ -2330,6 +2335,7 @@ impl State {
                                 | SettingsLevel::Game
                                 | SettingsLevel::Ambient
                                 | SettingsLevel::ScreenTime
+                                | SettingsLevel::ServiceMenu
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -2370,6 +2376,7 @@ impl State {
                                 | SettingsLevel::Game
                                 | SettingsLevel::Ambient
                                 | SettingsLevel::ScreenTime
+                                | SettingsLevel::ServiceMenu
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -3115,6 +3122,7 @@ impl State {
                     Target::AmbientRow(i) => Some((i, crate::ambient::rows(self).len())),
                     Target::SaverRow(i) => Some((i, crate::screensaver::ROWS)),
                     Target::ScreenTimeRow(i) => Some((i, crate::screen_time::rows(self).len())),
+                    Target::ServiceRow(i) => Some((i, crate::service_menu::rows().len())),
                     Target::Pick(i) => Some((
                         i,
                         match self.settings_level {
@@ -3159,6 +3167,7 @@ impl State {
                         Target::RemoteRow(_) => Target::RemoteRow(n),
                         Target::Pick(_) => Target::Pick(n),
                         Target::ScreenTimeRow(_) => Target::ScreenTimeRow(n),
+                        Target::ServiceRow(_) => Target::ServiceRow(n),
                         Target::PrivacyRow(_) => Target::PrivacyRow(n),
                         Target::GameRow(_) => Target::GameRow(n),
                         Target::AmbientRow(_) => Target::AmbientRow(n),
@@ -4278,6 +4287,7 @@ impl State {
             Target::AmbientRow(row) => return crate::ambient::activate(self, row),
             Target::SaverRow(row) => return crate::screensaver::activate(self, row),
             Target::ScreenTimeRow(row) => return crate::screen_time::activate(self, row),
+            Target::ServiceRow(row) => return crate::service_menu::activate(self, row),
             Target::RemoteRow(row) => {
                 if let Some(setting) = crate::remote_buttons::rows().get(row).copied() {
                     self.open_pick(setting);
@@ -5551,6 +5561,12 @@ impl State {
                 }
                 SettingsLevel::ScreenTime => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(SCREEN_TIME_ROW))
+                }
+                SettingsLevel::ServiceMenu => {
+                    let row = crate::home_care::tv_page()
+                        .position(|r| matches!(r, crate::home_care::TvPageRow::ServiceMenu))
+                        .unwrap_or(0);
+                    self.settings_pop(SettingsLevel::Tv, Target::TvRow(row))
                 }
                 SettingsLevel::Screensaver => {
                     self.settings_pop(SettingsLevel::Section, Target::Screensaver)
