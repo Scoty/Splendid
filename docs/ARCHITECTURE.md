@@ -59,6 +59,12 @@
   `protocol/src/settings/privacy.rs`) and says how it went in `/var/run/splendid/privacy.json`.
   The ad blocker (`privacy.blocker`) is the helper's too (`helper/src/adblock.rs`): a table of
   blocked names bind-mounted over `/etc/hosts`, its state in `/var/run/splendid/adblock.json`.
+- **Unwanted apps** (`src/unwanted.rs`, the setup step `Step::Unwanted` and the Privacy page's
+  "Found on this TV"): store apps carrying an SDK that sells the TV's connection or mines crypto.
+  The rules are `protocol/src/unwanted.rs`; the root helper looks, removes what the launcher asks
+  for in `inbox/unwanted`, and with "Block unwanted apps" (`privacy.block_unwanted`, on by
+  default) removes such an app as it installs (`helper/src/unwanted.rs`). What it found is in
+  `/var/run/splendid/unwanted.json`.
 - **Game** (`src/game.rs`; schema page `game`): what the HDMI input in front sends (`game.now`,
   read as root in `protocol/src/settings/tv.rs`, holding `utp.extinputs/bind` for at most 3 s)
   and LG's Game Optimizer settings act on the input on screen, so only the server page shows
@@ -124,4 +130,5 @@ needs SAM's `releaseBlockSystemApp`); webOS 5 and older are not supported. The l
 
 The research behind these choices, with sources: [research/luma.md](research/luma.md) (the base,
 its licences and the takeover), [research/glasshouse.md](research/glasshouse.md) (recovery and TV
-controls), [research/player.md](research/player.md) (JellyRust, Litefin, Intro Skipper, MDBList).
+controls), [research/player.md](research/player.md) (JellyRust, Litefin, Intro Skipper, MDBList),
+[research/unwanted-apps.md](research/unwanted-apps.md) (proxy and mining SDKs in TV apps).

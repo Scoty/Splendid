@@ -38,6 +38,10 @@ others) inside its tree. The launcher does not link to it; it starts it with lau
   from [MDBList](https://mdblist.com). Rating providers' names are their owners' marks.
 - Aerial videos are streamed from Apple's and Amazon's public screensaver catalogues and are not
   redistributed; the bundled stills are first frames used while a video starts, as in Luma.
+- The web crypto-miner script names that mark an unwanted app come from the
+  [NoCoin filter list](https://github.com/hoshsadiq/adblock-nocoin-list) (MIT); the proxy SDKs'
+  markers from their vendors' webOS guides and the research in
+  [docs/research/unwanted-apps.md](docs/research/unwanted-apps.md).
 
 ## Known open item
 
