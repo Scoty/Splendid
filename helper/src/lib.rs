@@ -25,6 +25,7 @@ pub mod played;
 pub mod privacy;
 pub mod remote_keys;
 pub mod safety;
+pub mod screen_time;
 pub mod settings;
 pub mod supervise;
 pub mod system;

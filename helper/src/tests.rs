@@ -41,6 +41,12 @@ struct Fixture {
     answers: Cell<bool>,
     /// `mount --bind` fails, as on a TV whose kernel refuses it.
     refuses_bind: Cell<bool>,
+    /// The wall clock at uptime 0, when a test sets it (else the real one).
+    wall: Cell<Option<u64>>,
+    /// The TV's UTC offset in minutes (`getSystemTime`).
+    utc_offset: Cell<i64>,
+    /// tvpower's state (`getPowerState`); `turnOffScreen` and `powerOff` change it.
+    power: RefCell<String>,
 }
 
 impl Fixture {
@@ -67,6 +73,9 @@ impl Fixture {
             shows: RefCell::new(vec![]),
             answers: Cell::new(false),
             refuses_bind: Cell::new(false),
+            wall: Cell::new(None),
+            utc_offset: Cell::new(0),
+            power: RefCell::new("Active".into()),
         };
         for dir in [
             "/var/lib/webosbrew/init.d",
@@ -247,6 +256,14 @@ impl System for Fixture {
     fn uptime_ms(&self) -> u64 {
         self.uptime.get()
     }
+    fn now_s(&self) -> u64 {
+        match self.wall.get() {
+            Some(wall) => wall + self.uptime.get() / 1000,
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        }
+    }
     fn signal(&self, pid: u32, hard: bool) -> crate::Result<()> {
         self.calls
             .borrow_mut()
@@ -348,9 +365,26 @@ impl System for Fixture {
             | "createToast"
             | "setPreloadPolicy"
             | "removeNopTimer"
-            | "setSystemSettings"
-            | "turnOffScreen" => {
+            | "setSystemSettings" => {
                 json!({"returnValue": true})
+            }
+            "turnOffScreen" => {
+                *self.power.borrow_mut() = "Screen Off".into();
+                json!({"returnValue": true})
+            }
+            "powerOff" => {
+                *self.power.borrow_mut() = "Active Standby".into();
+                json!({"returnValue": true})
+            }
+            "getPowerState" => json!({"returnValue": true, "state": *self.power.borrow()}),
+            "getSystemTime" => {
+                let utc = self.now_s() as i64;
+                let local = utc + self.utc_offset.get() * 60;
+                let (days, second) = (local.div_euclid(86_400), local.rem_euclid(86_400));
+                let (year, month, day) = civil_from_days(days);
+                json!({"returnValue": true, "utc": utc, "localtime": {
+                    "year": year, "month": month, "day": day,
+                    "hour": second / 3600, "minute": second / 60 % 60, "second": second % 60}})
             }
             "getSystemSettings" => {
                 json!({"returnValue": true, "settings": {"screenSaverTimer": "10"}})
@@ -363,6 +397,19 @@ impl System for Fixture {
         };
         Ok(ok(reply))
     }
+}
+
+/// A date from days since 1970-01-01 (Howard Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
 fn enabled(f: &Fixture) -> home::Config {
@@ -3814,5 +3861,259 @@ mod game {
         mode_now(&f, "game");
         keeper.give_back(&f, Some(crate::APP));
         assert!(writes(&f)[0].contains(r#""pictureMode":"cinema""#));
+    }
+}
+
+// ---------------------------------------------------------------- screen time
+
+mod screen_time {
+    use super::*;
+    use crate::screen_time::{self as st, Keeper, Limits, STATE, STATUS};
+    use crate::watch;
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+    /// 2026-12-07 00:00 UTC.
+    const MIDNIGHT: u64 = 1_796_601_600;
+
+    fn limits(f: &Fixture, limits: Value) {
+        f.put_json(PREFS, json!({"watch_time": true, "screen_time": limits}));
+    }
+
+    /// The TV's clock at this local time of 7 December (UTC+2), and watch time so far today.
+    fn tv_at(f: &Fixture, hour: u64, minute: u64, watched: &[(&str, u32)]) {
+        let _ = system::mkdir(f, crate::RUN);
+        let _ = system::mkdir(f, crate::STATE);
+        f.utc_offset.set(120);
+        let now = MIDNIGHT + hour * 3600 + minute * 60 - 7200;
+        f.wall.set(Some(now - f.uptime_ms() / 1000));
+        let hour = (now / 3600).to_string();
+        let apps: serde_json::Map<String, Value> = watched
+            .iter()
+            .map(|(k, s)| ((*k).into(), json!(s)))
+            .collect();
+        f.put_json(watch::LIVE, json!({"on": true, "hours": {hour: apps}}));
+    }
+
+    /// The supervisor's 5 s steps for `ms`, the front app counted first.
+    fn run(f: &Fixture, keeper: &mut Keeper, recorder: &mut watch::Recorder, ms: u64) {
+        let mut left = ms;
+        loop {
+            let front = f.front.borrow().clone();
+            if recorder.on(f) {
+                recorder.update(f, Some(&front));
+            }
+            keeper.step(f, f.uptime_ms(), st::wanted(f), Some(&front), recorder);
+            if left < 5_000 {
+                break;
+            }
+            f.advance(5_000);
+            left -= 5_000;
+        }
+    }
+
+    fn toasts(f: &Fixture) -> Vec<String> {
+        f.calls()
+            .into_iter()
+            .filter(|c| c.contains("createToast"))
+            .map(|c| {
+                let json = &c[c.find('{').unwrap()..];
+                serde_json::from_str::<Value>(json).unwrap()["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    fn count(f: &Fixture, method: &str) -> usize {
+        f.calls()
+            .iter()
+            .filter(|c| c.contains(&format!("/{method} ")))
+            .count()
+    }
+
+    #[test]
+    fn bedtime_runs_past_midnight_and_limits_warn_first() {
+        let mut l = Limits {
+            bedtime: "22:30".into(),
+            wake: "07:00".into(),
+            ..Limits::default()
+        };
+        let at = |h: i64, m: i64| h * 3600 + m * 60;
+        assert_eq!(st::bedtime(&l, at(23, 0)), Some((true, 23 * 3600 + 1800)));
+        assert!(st::bedtime(&l, at(6, 59)).unwrap().0);
+        assert_eq!(st::bedtime(&l, at(7, 0)), Some((false, at(15, 30))));
+        l.bedtime.clear();
+        assert_eq!(st::bedtime(&l, at(23, 0)), None);
+
+        l.daily = 60;
+        l.app_1 = "com.netflix.app".into();
+        l.app_1_minutes = 30;
+        let today: BTreeMap<String, u64> = [
+            ("com.netflix.app".into(), 1500),
+            ("com.webos.app.hdmi1".into(), 1800),
+            ("screen-off".into(), 9000),
+        ]
+        .into();
+        let a = st::assess(&l, at(20, 0), &today, Some("com.netflix.app"), true);
+        assert_eq!(a.tv, None);
+        assert_eq!(a.left, Some(300));
+        assert_eq!(
+            a.warnings,
+            vec![
+                (
+                    "soon:daily".into(),
+                    "5 minutes of screen time left today.".into()
+                ),
+                (
+                    "soon:app:com.netflix.app".into(),
+                    "5 minutes left for this app today.".into()
+                ),
+            ]
+        );
+        let more: BTreeMap<String, u64> = [("com.netflix.app".into(), 3600)].into();
+        let a = st::assess(&l, at(20, 0), &more, Some("com.netflix.app"), true);
+        assert_eq!(a.tv.unwrap().id, "daily");
+        assert_eq!(a.app.unwrap().action, "home");
+        // Bedtime sooner than the day's limit is what the notice is about.
+        l.bedtime = "20:03".into();
+        let a = st::assess(&l, at(20, 0), &BTreeMap::new(), None, true);
+        assert_eq!(a.warnings[0].1, "Bedtime in 3 minutes.");
+        assert_eq!(st::duration(3900), "1 h 05 min");
+        assert_eq!(
+            st::utc_offset(&json!({"utc": 1_796_601_600 - 7200,
+                "localtime": {"year": 2026, "month": 12, "day": 7, "hour": 0, "minute": 0, "second": 7}})),
+            Some(120)
+        );
+    }
+
+    #[test]
+    fn the_days_limit_warns_then_turns_the_screen_off_and_keeps_it_off() {
+        let f = Fixture::new();
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        tv_at(&f, 20, 0, &[("com.netflix.app", 30 * 60 - 290)]);
+        limits(&f, json!({"on": true, "daily": 30, "action": "screen_off"}));
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 10_000);
+        assert_eq!(toasts(&f), ["5 minutes of screen time left today."]);
+        let status = st::read_status(&f).unwrap();
+        assert!(status.left.unwrap() <= 290);
+        // The limit (290 s on): a notice, then the screen off a minute later.
+        let mut waited = 0;
+        while count(&f, "turnOffScreen") == 0 && waited < 400_000 {
+            run(&f, &mut keeper, &mut recorder, 0);
+            f.advance(5_000);
+            waited += 5_000;
+        }
+        assert_eq!(
+            toasts(&f)[1],
+            "Today's screen time is used up. The screen goes off in a minute."
+        );
+        assert!((340_000..=360_000).contains(&waited), "{waited}");
+        assert_eq!(count(&f, "powerOff"), 0);
+        // LG's screen saver brought it straight back: off again.
+        *f.power.borrow_mut() = "Screen Saver".into();
+        run(&f, &mut keeper, &mut recorder, 0);
+        assert_eq!(count(&f, "turnOffScreen"), 2);
+        // Turned on again later: told again, and off again a minute after.
+        *f.power.borrow_mut() = "Active".into();
+        run(&f, &mut keeper, &mut recorder, 100_000);
+        assert_eq!(toasts(&f).len(), 3);
+        assert_eq!(count(&f, "turnOffScreen"), 3);
+        let note = st::page_note(&f).unwrap();
+        assert!(note.starts_with("Today: 3"), "{note}");
+        assert!(note.ends_with(" min · 0 min left · Today's screen time is used up."));
+    }
+
+    #[test]
+    fn bedtime_switches_the_tv_off_and_again_after_it_is_switched_on() {
+        let f = Fixture::new();
+        tv_at(&f, 22, 10, &[]);
+        limits(
+            &f,
+            json!({"on": true, "bedtime": "22:00", "wake": "07:00", "action": "off"}),
+        );
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 70_000);
+        assert_eq!(
+            toasts(&f),
+            ["It's bedtime. The TV switches off in a minute."]
+        );
+        assert_eq!(count(&f, "powerOff"), 1);
+        assert_eq!(
+            system::json(&f, STATE).unwrap()["switched_off"],
+            json!(["bedtime"])
+        );
+        // Asleep: nothing.
+        run(&f, &mut keeper, &mut recorder, 60_000);
+        assert_eq!(count(&f, "powerOff"), 1);
+
+        // Switched on again, still bedtime: told, the screen off 10 s later, the TV off in 5 min.
+        *f.power.borrow_mut() = "Active".into();
+        keeper.woke();
+        run(&f, &mut keeper, &mut recorder, 20_000);
+        assert!(toasts(&f)[1].starts_with("It's bedtime. The screen goes off now"));
+        assert_eq!(count(&f, "turnOffScreen"), 1);
+        run(&f, &mut keeper, &mut recorder, 300_000);
+        assert_eq!(count(&f, "powerOff"), 2);
+
+        // A changed limit ends it, and forgets the switch-off.
+        *f.power.borrow_mut() = "Active".into();
+        limits(&f, json!({"on": true, "bedtime": "", "action": "off"}));
+        run(&f, &mut keeper, &mut recorder, 30_000);
+        assert!(!system::exists(&f, STATE));
+        assert_eq!(count(&f, "powerOff"), 2);
+    }
+
+    #[test]
+    fn an_apps_limit_goes_home_and_off_or_safe_mode_clears_everything() {
+        let f = Fixture::new();
+        *f.front.borrow_mut() = "com.netflix.app".into();
+        tv_at(&f, 18, 0, &[("com.netflix.app", 15 * 60)]);
+        limits(
+            &f,
+            json!({"on": true, "app_1": "com.netflix.app", "app_1_minutes": 15}),
+        );
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 70_000);
+        assert_eq!(
+            toasts(&f),
+            ["Today's time for this app is used up. Going to Home in a minute."]
+        );
+        assert_eq!(f.front.borrow().as_str(), HOME);
+        // Home itself has no limit: nothing more.
+        run(&f, &mut keeper, &mut recorder, 60_000);
+        assert_eq!(toasts(&f).len(), 1);
+        assert!(system::exists(&f, STATUS));
+
+        // Safe mode: the limits stop and their files go.
+        let _ = safety::enter_safe_mode(&f, "test");
+        run(&f, &mut keeper, &mut recorder, 5_000);
+        assert!(!system::exists(&f, STATUS));
+        assert!(!keeper.active(&f));
+    }
+
+    #[test]
+    fn limits_wait_for_watch_time_and_cost_nothing_when_off() {
+        let f = Fixture::new();
+        tv_at(&f, 12, 0, &[]);
+        f.put_json(PREFS, json!({"screen_time": {"on": true, "daily": 30}}));
+        let (mut keeper, mut recorder) = (Keeper::default(), watch::Recorder::default());
+        run(&f, &mut keeper, &mut recorder, 10_000);
+        assert_eq!(
+            st::page_note(&f).unwrap(),
+            "Paused: Record watch time is off"
+        );
+        assert!(f.calls().iter().all(|c| !c.contains("getPowerState")));
+
+        // Off: the supervisor never asks the TV for any of it.
+        f.put_json(PREFS, json!({"screen_time": {"on": false}}));
+        let mut s = supervisor(&f);
+        for _ in 0..3 {
+            s.tick(&[]);
+            f.advance(5_000);
+        }
+        assert!(!system::exists(&f, STATUS));
+        assert!(f.calls().iter().all(|c| !c.contains("getSystemTime")));
     }
 }

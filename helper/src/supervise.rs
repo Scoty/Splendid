@@ -137,6 +137,8 @@ pub struct Supervisor<'a, S: System> {
     /// LG's ad servers blocked through the hosts file, where the person asked.
     adblock: crate::adblock::Keeper,
     game: crate::game::Keeper,
+    /// Screen time limits, where the person set them.
+    screen_time: crate::screen_time::Keeper,
     /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
     /// it was started from there, as the boot hook and `enable` do.
     helper: Option<(u64, u64)>,
@@ -205,6 +207,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             },
             adblock: crate::adblock::Keeper::default(),
             game: crate::game::Keeper::default(),
+            screen_time: crate::screen_time::Keeper::default(),
             helper: system::file_id(system, installed_helper())
                 .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
             replace_failed: false,
@@ -279,6 +282,8 @@ impl<'a, S: System> Supervisor<'a, S> {
             self.remote_keys.woke(now);
             // And may switch its log uploads and consents on again.
             self.privacy.woke(now);
+            // A limit that switched it off may still hold.
+            self.screen_time.woke();
         }
         self.last_tick = Some(now);
 
@@ -342,6 +347,12 @@ impl<'a, S: System> Supervisor<'a, S> {
             if self.game.needs_front(system) {
                 let seen = front.clone().or_else(|| self.home().foreground().ok());
                 self.game.step(system, seen.as_deref());
+            }
+            let limits = crate::screen_time::wanted(system);
+            if limits.is_some() || self.screen_time.active(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.screen_time
+                    .step(system, now, limits, seen.as_deref(), &mut self.watch);
             }
             self.keep_ready(now, &users, front);
             let mounted = self.home().mounted();

@@ -97,6 +97,9 @@ pub fn get(system: &impl System) -> Result<Value> {
     if let Some(note) = crate::game::page_note(system) {
         notes.insert("game".into(), Value::from(note));
     }
+    if let Some(note) = crate::screen_time::page_note(system) {
+        notes.insert("screen-time".into(), Value::from(note));
+    }
     Ok(json!({
         "schema": settings::schema(),
         "values": values,
