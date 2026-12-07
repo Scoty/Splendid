@@ -33,6 +33,8 @@ const JS_FILTERS: &str = "/usr/lib/qt5/qml/KeyFilters";
 /// After a wake LG writes its list back up to a minute later; then the slower checks.
 const AFTER_WAKE_MS: [u64; 6] = [0, 3_000, 15_000, 60_000, 180_000, 600_000];
 const PERIODIC_MS: u64 = 30 * 60_000;
+/// After a refused or timed-out write (a busy TV can take longer than luna-send waits).
+const RETRY_MS: u64 = 60_000;
 const WRITES_PER_MINUTE: usize = 12;
 
 /// Where LG keeps one button's action.
@@ -228,8 +230,8 @@ impl Keeper {
         if self.writes.len() >= WRITES_PER_MINUTE {
             return;
         }
-        self.next_periodic = now + PERIODIC_MS;
-        let wrote = self.apply(system, &wanted, splendid);
+        let (wrote, failed) = self.apply(system, &wanted, splendid);
+        self.next_periodic = now + if failed { RETRY_MS } else { PERIODIC_MS };
         if wrote {
             self.writes.push_back(now);
         }
@@ -239,19 +241,19 @@ impl Keeper {
     /// Gives every button back to LG (Splendid removed).
     pub fn give_back(&mut self, system: &impl System) {
         if system::exists(system, JOURNAL) {
-            self.apply(system, &BTreeMap::new(), crate::APP);
+            let _ = self.apply(system, &BTreeMap::new(), crate::APP);
         }
         let _ = system::remove(system, STATUS);
     }
 
     /// Reads LG's places, works out what each should hold, saves LG's values, then writes.
-    /// Returns whether anything was written to the TV.
+    /// Returns whether anything was written to the TV, and whether something failed.
     fn apply(
         &mut self,
         system: &impl System,
         wanted: &BTreeMap<String, String>,
         splendid: &str,
-    ) -> bool {
+    ) -> (bool, bool) {
         let woke = std::mem::take(&mut self.woke);
         let mut status = Status::default();
         let mut journal: Journal = system::json(system, JOURNAL)
@@ -285,7 +287,7 @@ impl Keeper {
             }
             .into();
             let _ = system::write_json(system, STATUS, &status);
-            return false;
+            return (false, false);
         }
         status.mechanism = "native".into();
 
@@ -308,7 +310,7 @@ impl Keeper {
             Err(e) => {
                 status.error = Some(e);
                 let _ = system::write_json(system, STATUS, &status);
-                return false;
+                return (false, true);
             }
         };
         let mut mapping: Vec<Value> = other["mapping_info"]
@@ -318,6 +320,8 @@ impl Keeper {
         let mapping_before = mapping.clone();
         let mut settings_out = serde_json::Map::new();
         let mut configs_out = serde_json::Map::new();
+        // Buttons whose LG value goes back now: they leave the journal only once LG took it.
+        let mut giving_back: Vec<(&str, Slot)> = vec![];
 
         for (key, slot) in BUTTONS {
             let current = match slot {
@@ -355,10 +359,17 @@ impl Keeper {
                         None => continue,
                     }
                 }
-                None => match journal.held.remove(*key) {
+                None => match journal.held.get(*key) {
                     // Still ours: LG's goes back. Otherwise LG already put its own back.
-                    Some(h) if current == h.ours => h.lg,
-                    _ => continue,
+                    Some(h) if current == h.ours => {
+                        giving_back.push((key, *slot));
+                        h.lg.clone()
+                    }
+                    Some(_) => {
+                        journal.held.remove(*key);
+                        continue;
+                    }
+                    None => continue,
                 },
             };
             if target == current {
@@ -385,7 +396,7 @@ impl Keeper {
         } else if let Err(e) = write_private(system, JOURNAL, &journal) {
             status.error = Some(e);
             let _ = system::write_json(system, STATUS, &status);
-            return false;
+            return (false, true);
         }
 
         let mut wrote = false;
@@ -417,12 +428,15 @@ impl Keeper {
         if mapping != mapping_before || nudged {
             settings_out.insert("mapping_info".into(), Value::Array(mapping));
         }
+        let mut settings_ok = true;
         if !settings_out.is_empty() {
             wrote = true;
             if let Err(e) = set_other(system, Value::Object(settings_out)) {
+                settings_ok = false;
                 errors.push(e);
             }
         }
+        let mut configs_ok = true;
         if !configs_out.is_empty() {
             wrote = true;
             if let Err(e) = system::luna(
@@ -433,18 +447,44 @@ impl Keeper {
             )
             .and_then(crate::accepted)
             {
+                configs_ok = false;
+                errors.push(e);
+            }
+        }
+        // A refused write keeps LG's value in the journal, to be given back at the next check.
+        let mut given_back = false;
+        for (key, slot) in giving_back {
+            let ok = match slot {
+                Slot::KeyAction(_) => configs_ok,
+                Slot::Mapping(_) | Slot::Custom(_) => settings_ok,
+            };
+            if ok {
+                journal.held.remove(key);
+                given_back = true;
+            } else {
+                status.held.push(key.to_owned());
+            }
+        }
+        if given_back {
+            let saved = if journal.held.is_empty() {
+                system::remove(system, JOURNAL)
+            } else {
+                write_private(system, JOURNAL, &journal)
+            };
+            if let Err(e) = saved {
                 errors.push(e);
             }
         }
         if !errors.is_empty() {
             status.error = Some(errors.join("; "));
         }
-        if journal.held.is_empty() && wanted.is_empty() {
+        let failed = !errors.is_empty();
+        if journal.held.is_empty() && wanted.is_empty() && !failed {
             let _ = system::remove(system, STATUS);
         } else {
             let _ = system::write_json(system, STATUS, &status);
         }
-        wrote
+        (wrote, failed)
     }
 }
 
