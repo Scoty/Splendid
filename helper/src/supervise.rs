@@ -133,6 +133,8 @@ pub struct Supervisor<'a, S: System> {
     game: crate::game::Keeper,
     /// Screen time limits, where the person set them.
     screen_time: crate::screen_time::Keeper,
+    /// Apps that sell the TV's connection or mine crypto: found, removed when asked, blocked.
+    unwanted: crate::unwanted::Keeper,
     /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
     /// it was started from there, as the boot hook and `enable` do.
     helper: Option<(u64, u64)>,
@@ -199,6 +201,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             adblock: crate::adblock::Keeper::default(),
             game: crate::game::Keeper::default(),
             screen_time: crate::screen_time::Keeper::default(),
+            unwanted: crate::unwanted::Keeper::default(),
             helper: system::file_id(system, installed_helper())
                 .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
             replace_failed: false,
@@ -355,6 +358,13 @@ impl<'a, S: System> Supervisor<'a, S> {
             }
         }
         self.warmup.guard(system, now);
+        // The launcher's request is taken at once; the keeper paces its own looks.
+        let users = if system::exists(system, splendid_protocol::unwanted::REQUEST) {
+            self.launcher_users()
+        } else {
+            vec![]
+        };
+        self.unwanted.step(system, now, &users);
         self.keep_agent(now);
         Next::Continue
     }

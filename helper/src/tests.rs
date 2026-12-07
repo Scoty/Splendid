@@ -4523,3 +4523,286 @@ fn the_youtube_screen_is_read_from_a_dial_server_that_wants_an_origin() {
         Some("a".repeat(64).as_str())
     );
 }
+
+/// A store app as LG installs it: its folder, package record and services.
+fn store_app(f: &Fixture, root: &str, id: &str, title: &str, version: &str, services: &[&str]) {
+    f.put_json(
+        &format!("{root}/usr/palm/applications/{id}/appinfo.json"),
+        json!({"id": id, "title": title, "version": version, "type": "web"}),
+    );
+    f.put(
+        &format!("{root}/usr/palm/applications/{id}/index.html"),
+        b"<html>",
+    );
+    f.put_json(
+        &format!("{root}/usr/palm/packages/{id}/packageinfo.json"),
+        json!({"app": id, "id": id, "version": version, "services": services}),
+    );
+    for service in services {
+        f.put_json(
+            &format!("{root}/usr/palm/services/{service}/package.json"),
+            json!({"name": service, "main": "index.js"}),
+        );
+        f.put(
+            &format!("{root}/usr/palm/services/{service}/index.js"),
+            b"//",
+        );
+    }
+}
+
+/// A fixture with the run directory the supervisor makes at its start.
+fn unwanted_fixture() -> Fixture {
+    let f = Fixture::new();
+    fs::create_dir_all(f.p(crate::RUN)).unwrap();
+    f
+}
+
+fn unwanted_board(f: &Fixture) -> splendid_protocol::unwanted::Board {
+    serde_json::from_slice(&f.read(splendid_protocol::unwanted::STATUS)).unwrap()
+}
+
+fn store_removals(f: &Fixture) -> Vec<String> {
+    f.calls()
+        .into_iter()
+        .filter(|c| c.contains("appInstallService/"))
+        .collect()
+}
+
+#[test]
+fn unwanted_apps_found_at_the_first_look_are_reported_and_left() {
+    let f = unwanted_fixture();
+    const STORE: &str = "/media/cryptofs/apps";
+    store_app(
+        &f,
+        STORE,
+        "com.example.stickjump",
+        "Stick Jump",
+        "1.0.3",
+        &["com.example.stickjump.brd_sdk"],
+    );
+    store_app(
+        &f,
+        STORE,
+        "com.example.clean",
+        "Clean Game",
+        "2.0.0",
+        &["com.example.clean.service"],
+    );
+    // LG's own apps are never looked at, whatever they carry.
+    store_app(
+        &f,
+        STORE,
+        "com.webos.app.test",
+        "LG",
+        "1.0.0",
+        &["com.webos.app.test.brd_sdk"],
+    );
+    let sdk = f.spawn("/usr/bin/node", &["com.example.stickjump.brd_sdk"]);
+    f.put(
+        &format!("/proc/{sdk}/status"),
+        b"Name:\tnode\nVmRSS:\t  155648 kB\n",
+    );
+    let mut keeper = crate::unwanted::Keeper::default();
+    // Nothing is read in the first minutes after a boot.
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert!(!f.p(splendid_protocol::unwanted::STATUS).exists());
+    f.advance(200_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    let board = unwanted_board(&f);
+    assert_eq!(board.checked, 2);
+    assert!(board.block, "blocking is on by default");
+    assert_eq!(board.apps.len(), 1);
+    let app = &board.apps[0];
+    assert_eq!(app.id, "com.example.stickjump");
+    assert_eq!(app.title, "Stick Jump");
+    assert_eq!(app.families, ["bright-data"]);
+    assert_eq!(app.services, ["com.example.stickjump.brd_sdk"]);
+    assert!(app.running);
+    assert_eq!(app.memory_kb, 155_648);
+    // Already on the TV: reported, never removed behind the person's back.
+    assert!(store_removals(&f).is_empty());
+    assert!(f.alive(sdk));
+    let log = String::from_utf8(f.read(safety::LOG)).unwrap();
+    assert!(
+        log.contains(
+            "unwanted app found: Stick Jump (com.example.stickjump) with Bright Data's SDK"
+        )
+    );
+    // A restart keeps that: still reported, still not removed.
+    let mut keeper = crate::unwanted::Keeper::default();
+    f.advance(5_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert_eq!(unwanted_board(&f).apps.len(), 1);
+    assert!(store_removals(&f).is_empty());
+}
+
+#[test]
+fn an_unwanted_app_that_installs_while_blocking_is_on_is_removed() {
+    let f = unwanted_fixture();
+    const STORE: &str = "/media/cryptofs/apps";
+    f.uptime.set(400_000);
+    store_app(&f, STORE, "com.example.clean", "Clean Game", "2.0.0", &[]);
+    let mut keeper = crate::unwanted::Keeper::default();
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert!(unwanted_board(&f).apps.is_empty());
+    // A new install: the folder's time changes and the next look finds it.
+    std::thread::sleep(Duration::from_millis(20));
+    store_app(
+        &f,
+        STORE,
+        "portal",
+        "Free Games",
+        "1.2.0",
+        &["portal.brd_sdk"],
+    );
+    let sdk = f.spawn(
+        "/usr/bin/node",
+        &["/media/cryptofs/apps/usr/palm/services/portal.brd_sdk"],
+    );
+    f.reply("remove", Ok(json!({"returnValue": true})));
+    f.advance(5_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    let calls = f.calls();
+    let close = calls
+        .iter()
+        .position(|c| c.contains("closeByAppId") && c.contains("portal"))
+        .unwrap();
+    let remove = calls
+        .iter()
+        .position(|c| c.ends_with(r#"appInstallService/remove {"id":"portal"}"#))
+        .unwrap();
+    assert!(close < remove, "closed first: {calls:?}");
+    assert!(unwanted_board(&f).apps[0].removing);
+    // LG removes the files; the service that outlived them is ended, then the removal is done.
+    fs::remove_dir_all(f.p(&format!("{STORE}/usr/palm/applications/portal"))).unwrap();
+    f.advance(1_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert!(f.calls().contains(&format!("kill -15 {sdk}")));
+    f.advance(1_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    let board = unwanted_board(&f);
+    assert!(board.apps.is_empty());
+    assert_eq!(board.removed.len(), 1);
+    assert_eq!(board.removed[0].title, "Free Games");
+    assert!(board.removed[0].blocked);
+    // The TV said so.
+    assert!(f.calls().iter().any(|c| c.contains("createToast")
+        && c.contains(
+            "Splendid removed Free Games: it sells this TV's internet connection (Bright Data)"
+        )));
+}
+
+#[test]
+fn with_blocking_off_a_new_unwanted_app_is_only_reported() {
+    let f = unwanted_fixture();
+    const STORE: &str = "/media/cryptofs/apps";
+    f.uptime.set(400_000);
+    f.put_json(
+        "/media/developer/uk.scoty.splendid/preferences.json",
+        json!({"privacy": {"block_unwanted": false}}),
+    );
+    let mut keeper = crate::unwanted::Keeper::default();
+    keeper.step(&f, f.uptime_ms(), &[]);
+    std::thread::sleep(Duration::from_millis(20));
+    store_app(
+        &f,
+        STORE,
+        "com.example.game",
+        "Game",
+        "1.0",
+        &["com.example.game.hg_sdk"],
+    );
+    f.advance(5_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    let board = unwanted_board(&f);
+    assert!(!board.block);
+    assert_eq!(board.apps[0].families, ["honeygain"]);
+    assert!(store_removals(&f).is_empty());
+}
+
+#[test]
+fn unwanted_apps_are_removed_when_the_launcher_asks_and_nothing_else() {
+    let f = unwanted_fixture();
+    f.uptime.set(400_000);
+    const DEV: &str = "/media/developer/apps";
+    store_app(
+        &f,
+        DEV,
+        "com.example.sideloaded",
+        "Side",
+        "1.0",
+        &["com.example.sideloaded.massivesdk"],
+    );
+    store_app(&f, DEV, "com.example.clean", "Clean", "1.0", &[]);
+    let mut keeper = crate::unwanted::Keeper::default();
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert_eq!(unwanted_board(&f).apps.len(), 1);
+    // A request for an app that was not found is ignored.
+    f.put(
+        splendid_protocol::unwanted::REQUEST,
+        br#"{"remove": ["com.example.clean", "com.webos.app.home"]}"#,
+    );
+    f.advance(1_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert!(store_removals(&f).is_empty());
+    assert!(!f.p(splendid_protocol::unwanted::REQUEST).exists());
+    // A developer-mode app goes through the developer remove.
+    f.reply("remove", Ok(json!({"returnValue": true})));
+    f.put(
+        splendid_protocol::unwanted::REQUEST,
+        br#"{"remove": ["com.example.sideloaded"]}"#,
+    );
+    f.advance(1_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert_eq!(
+        store_removals(&f),
+        [
+            r#"/usr/bin/luna-send -n 1 -w 4000 luna://com.webos.appInstallService/dev/remove {"id":"com.example.sideloaded"}"#
+        ]
+    );
+    fs::remove_dir_all(f.p(&format!(
+        "{DEV}/usr/palm/applications/com.example.sideloaded"
+    )))
+    .unwrap();
+    f.advance(1_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    let board = unwanted_board(&f);
+    assert!(board.apps.is_empty());
+    assert!(!board.removed[0].blocked);
+    // Asked for, so no notice: the person saw it go.
+    assert!(!f.calls().iter().any(|c| c.contains("createToast")));
+}
+
+#[test]
+fn an_unwanted_app_the_tv_refuses_to_remove_is_reported_once() {
+    let f = unwanted_fixture();
+    const STORE: &str = "/media/cryptofs/apps";
+    f.uptime.set(400_000);
+    let mut keeper = crate::unwanted::Keeper::default();
+    keeper.step(&f, f.uptime_ms(), &[]);
+    std::thread::sleep(Duration::from_millis(20));
+    store_app(&f, STORE, "com.example.miner", "Clock", "1.0", &[]);
+    f.put(
+        &format!("{STORE}/usr/palm/applications/com.example.miner/js/coinhive.min.js"),
+        b"//",
+    );
+    f.reply(
+        "remove",
+        Ok(json!({"returnValue": false, "errorText": "busy"})),
+    );
+    f.advance(5_000);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    let board = unwanted_board(&f);
+    assert_eq!(board.apps[0].families, ["miner"]);
+    assert_eq!(
+        board.apps[0].error.as_deref(),
+        Some("The TV refused to remove it")
+    );
+    assert!(!board.apps[0].removing);
+    // Reported now: the next looks leave it to the person.
+    f.advance(RESCAN_FOR_TESTS);
+    keeper.step(&f, f.uptime_ms(), &[]);
+    assert_eq!(store_removals(&f).len(), 1);
+}
+
+const RESCAN_FOR_TESTS: u64 = 31 * 60_000;
