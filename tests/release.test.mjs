@@ -345,6 +345,7 @@ test("a release's notes are its changelog section and how to install it", () => 
   const notes = releaseNotes({ changelog, tag: 'v0.1.0', previous: 'v0.0.9', playerPin });
   assert.ok(notes.startsWith('First release.\n\n### Home\n\n- A row.\n\n## Install\n'));
   assert.ok(notes.includes('releases/download/v0.1.0/repo.json'));
+  assert.ok(notes.includes('releases/latest/download/repo.json'));
   assert.ok(notes.includes('`uk.scoty.splendid_0.1.0_arm.ipk`'));
   assert.ok(
     notes.includes(

@@ -198,11 +198,16 @@ Splendid as Home and for some TV controls; everything else works on developer-mo
 
 ### Homebrew Channel
 
-Add this repository in Homebrew Channel › Settings › Repositories (0.x versions are
-pre-releases, so the address names the version):
+Add this repository in Homebrew Channel › Settings › Repositories, for this version:
 
 ```text
 https://github.com/Scoty/Splendid/releases/download/v0.1.0/repo.json
+```
+
+or this one, to follow every release:
+
+```text
+https://github.com/Scoty/Splendid/releases/latest/download/repo.json
 ```
 
 Install **Splendid**. On a rooted TV that is all: Splendid downloads its players itself when you

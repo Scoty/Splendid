@@ -383,22 +383,20 @@ jobs:
           fi
 
           files=(release/*.ipk release/*.manifest.json release/packages.json release/sha256sums release/repo.json release/description.html release/player-description.html release/app-icon-large.png)
-          # The notes: this version's CHANGELOG.md section and how to install it.
+          # The notes: this version's CHANGELOG.md section and how to install it. A release is the
+          # repository's Latest; dev builds and Splendid Player stay pre-releases.
           previous="$(git tag --list 'v*' --sort=-v:refname |
             awk -v tag="$RELEASE_TAG" 'found { print; exit } $0 == tag { found = 1 }')"
           node tools/release-notes.mjs "$RELEASE_TAG" "$previous" > notes.md
           cat notes.md
-          # 0.x releases are pre-releases: tested builds, not yet "latest".
-          prerelease=false
-          [[ "$RELEASE_TAG" == v0.* ]] && prerelease=true
           if [ "$state" = true ]; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease="$prerelease" \
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest \
               --title "Splendid ${RELEASE_TAG#v}" --notes-file notes.md
           else
             gh release create "$RELEASE_TAG" "${files[@]}" \
               --target "$COMMIT_SHA" \
               --notes-file notes.md \
-              --prerelease="$prerelease" \
+              --latest \
               --title "Splendid ${RELEASE_TAG#v}"
           fi

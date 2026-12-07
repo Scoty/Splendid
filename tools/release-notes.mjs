@@ -34,7 +34,7 @@ export function releaseNotes({ changelog, tag, previous, playerPin }) {
     '',
     '## Install',
     '',
-    `- **Homebrew Channel:** add \`${download}/repo.json\` in Homebrew Channel › Settings › Repositories, then install **Splendid**.`,
+    `- **Homebrew Channel:** add \`${download}/repo.json\` in Homebrew Channel › Settings › Repositories, then install **Splendid**. To follow every release instead, add \`${REPOSITORY}/releases/latest/download/repo.json\`.`,
     '- **LG Dev Manager:** its [Splendid page](https://github.com/Scoty/lg-dev-manager) installs this release.',
     `- **By hand:** install \`uk.scoty.splendid_${version}_arm.ipk\` below with LG Dev Manager, webOS Dev Manager or \`ares-install\`.`,
     `- **Players:** on a rooted TV, Splendid downloads ${player} and the web player when you want them, checked against the sizes and SHA-256 sums it ships with. Without root, install the web player (\`uk.scoty.splendid.webplayer\`, below) and Splendid Player from its own release.`,
