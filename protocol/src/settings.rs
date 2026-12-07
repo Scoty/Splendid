@@ -1582,7 +1582,7 @@ pub const SETTINGS: &[Setting] = &[
         pref("/screen_time/on", Raw::Flag(false)),
     )
     .group("SCREEN TIME")
-    .desc("Counted with Record watch time, which turns on with them; a warning 5 minutes before")
+    .desc("Turns on Record watch time too; a warning 5 minutes before")
     .root(),
     s(
         "screen_time.daily",
