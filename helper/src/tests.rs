@@ -2543,6 +2543,43 @@ mod ready {
         );
     }
 
+    /// Seen on the C4: LG's Apps store and Universal Control Settings were each in front for a
+    /// while, and were then kept ready like apps (about 70 MB), as was nothing else of use.
+    #[test]
+    fn lgs_own_screens_and_hidden_apps_are_never_kept_ready() {
+        let f = tv();
+        f.running.borrow_mut().clear();
+        for (id, system_app, visible) in [
+            ("com.webos.app.discovery", true, true),
+            ("com.webos.app.connectionwizard", true, false),
+            ("com.example.hidden", false, false),
+        ] {
+            f.put_json(
+                &format!("/usr/palm/applications/{id}/appinfo.json"),
+                json!({"id": id, "type": "web", "systemApp": system_app, "visible": visible}),
+            );
+        }
+        plan(&f, 3, &["org.jellyfin.webos"]);
+        let mut w = Warmup::default();
+        for app in [
+            "org.jellyfin.webos",
+            "com.example.hidden",
+            "com.webos.app.connectionwizard",
+            "com.webos.app.discovery",
+            // LG's own app, but on LG's own list: it stays one to keep ready.
+            "com.webos.app.browser",
+        ] {
+            *f.front.borrow_mut() = app.into();
+            run(&f, &mut w, 15);
+        }
+        *f.front.borrow_mut() = HOME.into();
+        run(&f, &mut w, 180);
+        assert_eq!(
+            starts(&f),
+            vec!["com.webos.app.browser full", "org.jellyfin.webos full"]
+        );
+    }
+
     #[test]
     fn an_app_starts_only_if_memory_stays_under_the_limit() {
         let f = tv();

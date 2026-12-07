@@ -118,8 +118,10 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   (SAM's `launch` with `preload`, in LG's own mode), only while used memory stays under the limit
   (80 % by default) with the app's measured size added. Over the limit, ready apps behind the app
   in front close, least wanted first, and nothing loads again until Home is back under the limit.
-  An app that comes to the front when loaded hidden is never loaded again. Off, in safe mode or
-  when Splendid is removed, LG gets its list back.
+  An app that comes to the front when loaded hidden is never loaded again. LG's own screens are
+  never ready apps, however long they were in front: an app built into the TV (its Apps store,
+  Memory Care, Universal Control Settings) only when LG's own list preloads it (the browser), and
+  a hidden app never. Off, in safe mode or when Splendid is removed, LG gets its list back.
 - **Remote buttons** (Settings › System › Remote buttons, `helper/src/remote_keys.rs`). Only on
   webOS 11, whose native key filter reads LG's settings at each press; a TV with the older
   JavaScript key filters (`/usr/lib/qt5/qml/KeyFilters`) is left alone and says so. Only the

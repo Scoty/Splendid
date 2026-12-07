@@ -574,7 +574,9 @@ impl Warmup {
         out
     }
 
-    /// Whether an app can start hidden: LG allows it on its list, or it is a web app.
+    /// Whether an app can start hidden: LG allows it on its list, or it is a web app. LG's own
+    /// screens never are: an app built into the TV (its store, Memory Care, Universal Control
+    /// Settings) is kept ready only when LG's own list preloads it, and a hidden app never.
     fn kind(&mut self, system: &impl System, id: &str) -> Kind {
         if let Some(app) = self.lg.iter().find(|a| a.id == id) {
             return if app.allowed && !app.managed {
@@ -593,6 +595,8 @@ impl Warmup {
             &json!({"id": id}),
         ) {
             Ok(reply) if reply["returnValue"] == false => Kind::Missing,
+            Ok(reply) if reply["appInfo"]["systemApp"] == true => Kind::No,
+            Ok(reply) if reply["appInfo"]["visible"] == false => Kind::No,
             Ok(reply) if reply["appInfo"]["type"] == "web" => Kind::Ready("full".into()),
             Ok(_) => Kind::No,
             // No answer: asked again next time.
