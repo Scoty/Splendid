@@ -33,9 +33,12 @@ How it works (`src/addons.rs`):
   rests on a tile for 0.3 s (passing over tiles on the way down to the row changes nothing); in
   the row, Up goes back to that app. Jellyfin and Plex give their servers' unfinished titles;
   Litefin (a Jellyfin app) shows the Jellyfin server's and opens them in Litefin on that title (by
-  TMDB id; a title without one keeps Splendid's page). YouTube's come from the TV's own YouTube
-  app, which the root helper follows the way a linked phone does (YouTube's "lounge", found
-  through DIAL on the TV, no Google account); videos only this TV saw drop out after 30 days.
+  TMDB id; a title without one keeps Splendid's page). The launch also carries the episode's or
+  film's own server id with `play`, so a Litefin that takes `itemId` plays it from where it
+  stopped; older Litefin versions ignore it and open the title's page. YouTube's come from the
+  TV's own YouTube app, which the root helper follows the way a linked phone does (YouTube's
+  "lounge", found through DIAL on the TV, no Google account); videos only this TV saw drop out
+  after 30 days.
   Netflix, Prime Video, Disney+, Max, SkyShowtime, Apple TV, GeForce NOW and other apps share
   nothing, so they get no row. With the add-on off the helper records nothing
   (`inbox/played-off`).
