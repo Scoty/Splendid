@@ -67,6 +67,11 @@
   preview draws the same one in miniature. While one shows, LG's screen saver stays held and the
   video wallpaper's hand-over to it waits, for `saver.run_minutes`; the video itself stops under
   it. Lines are `Draw::Segment` (a capsule at any angle, optionally glowing).
+- **Ambient light** (`src/ambient.rs`; schema page `ambient`, `protocol/src/settings/ambient.rs`):
+  PicCap's and Hue Sync's services, asked as root only when their app folders exist (asking
+  starts them), Hue Sync as its own app id (`luna-send -a com.lighting.huesync`). Read in a root
+  shell of its own, and in the launcher only while its page is open, on a second platform worker:
+  starting Hue Sync is sent up to three times, 3 s apart, until it streams.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 

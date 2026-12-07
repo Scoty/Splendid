@@ -122,6 +122,15 @@ LG's own screen saver takes over (which also lets the TV look after the panel) u
 Appearance › Screensaver, with a live preview, or from the server page. Any key ends it. They
 show only while Splendid is on screen; LG's screen saver itself is left as it is.
 
+**Ambient light** (also from GlassHouse)
+
+Settings › System › Ambient light, and the server page, switch lights that follow the picture on
+and off: PicCap (the Homebrew Channel's screen capture for a Hyperion server) and LG's Philips Hue
+Sync app, with Hue Sync's own settings (mode, intensity, brightness, background lights, starting
+with the TV) and whether its bridge is connected. Starting Hue Sync is checked and sent again
+until it streams, as its service often says yes without starting. An app that isn't installed is
+never asked. Needs root.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net
