@@ -23,6 +23,8 @@ const SCREEN: &str = "/var/lib/splendid/youtube-screen";
 pub const CODE: &str = "/var/run/splendid/inbox/youtube-code";
 pub const APP: &str = "youtube.leanback.v4";
 const LOUNGE: &str = "https://www.youtube.com/api/lounge";
+/// The Origin sent to the TV's DIAL server, as YouTube's own web sender sends it.
+const DIAL_ORIGIN: &str = "https://www.youtube.com";
 const NAME: &str = "Splendid";
 /// Videos remembered.
 const KEEP: usize = 50;
@@ -317,25 +319,34 @@ fn screen_from_dial() -> Option<String> {
         else {
             continue;
         };
-        let Ok(mut app) = local
-            .get(&format!("{}/YouTube", app_url.trim_end_matches('/')))
-            .call()
-        else {
-            continue;
-        };
-        let text = app
-            .body_mut()
-            .with_config()
-            .limit(64 * 1024)
-            .read_to_string()
-            .unwrap_or_default();
-        if let Some(screen) =
-            between(&text, "<screenId>", "</screenId>").filter(|s| valid_screen(s))
-        {
-            return Some(screen.to_owned());
+        if let Some(screen) = screen_from_app_url(&local, &app_url) {
+            return Some(screen);
         }
     }
     None
+}
+
+/// The YouTube screen id in the DIAL server's state of the YouTube app (`<app_url>/YouTube`).
+pub fn screen_from_app_url(agent: &ureq::Agent, app_url: &str) -> Option<String> {
+    // LG's DIAL server answers 403, with nothing, to a request without an Origin header
+    // (C4, webOS 11.2); any YouTube origin gets the app's state with its screen id.
+    let mut app = agent
+        .get(&format!("{}/YouTube", app_url.trim_end_matches('/')))
+        .header("Origin", DIAL_ORIGIN)
+        .call()
+        .ok()?;
+    if app.status().as_u16() != 200 {
+        return None;
+    }
+    let text = app
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024)
+        .read_to_string()
+        .unwrap_or_default();
+    between(&text, "<screenId>", "</screenId>")
+        .filter(|s| valid_screen(s))
+        .map(str::to_owned)
 }
 
 fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
