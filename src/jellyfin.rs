@@ -760,6 +760,7 @@ fn continue_items(
                 detail,
                 at,
                 tmdb,
+                item: Some(item_id.clone()),
                 ..Default::default()
             },
         ));

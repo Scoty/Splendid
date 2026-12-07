@@ -59,12 +59,15 @@ pub const YOUTUBE_APP: &str = "youtube.leanback.v4";
 pub enum Action {
     /// A YouTube video in the TV's YouTube app, from this many seconds in.
     YouTube { video: String, start: u64 },
-    /// A Jellyfin title in Litefin, which opens it on its details page.
+    /// A Jellyfin title in Litefin, which opens it on its details page; one that takes an item id
+    /// plays that episode or film from where it stopped instead.
     Litefin {
         tmdb: u64,
         /// "movie" or "tv".
         kind: &'static str,
         title: String,
+        /// The server's id of the episode or film.
+        item: Option<String>,
     },
 }
 
@@ -83,6 +86,8 @@ pub struct Meta {
     pub at: u64,
     /// Jellyfin titles: the TMDB id and kind ("movie", "tv") Litefin opens them by.
     pub tmdb: Option<(u64, &'static str)>,
+    /// Jellyfin titles: the server's id of the episode or film itself.
+    pub item: Option<String>,
 }
 
 const TAG: i64 = 1 << 50;
@@ -264,6 +269,7 @@ fn youtube_titles(sources: &Sources, now: u64) -> Vec<(StackItem, Meta)> {
                     detail: info.channel.clone(),
                     at: v.at,
                     tmdb: None,
+                    item: None,
                 },
             ))
         })
@@ -279,14 +285,22 @@ fn in_litefin_card((item, mut meta): (StackItem, Meta)) -> (StackItem, Meta) {
             tmdb,
             kind,
             title: item.title.clone(),
+            item: meta.item.clone(),
         });
     }
     (item, meta)
 }
 
-/// Litefin's launch parameters for a title (`LaunchTargetManager.js` in Litefin).
-pub fn litefin_params(tmdb: u64, kind: &str, title: &str) -> serde_json::Value {
-    serde_json::json!({ "tmdbId": tmdb, "mediaType": kind, "title": title })
+/// Litefin's launch parameters for a title (`LaunchTargetManager.js` in Litefin). With the
+/// episode's or film's own id it also asks Litefin to play it from where it stopped; Litefin
+/// versions that don't know `itemId` open the title's page by its TMDB id, as before.
+pub fn litefin_params(tmdb: u64, kind: &str, title: &str, item: Option<&str>) -> serde_json::Value {
+    let mut params = serde_json::json!({ "tmdbId": tmdb, "mediaType": kind, "title": title });
+    if let Some(item) = item {
+        params["itemId"] = item.into();
+        params["play"] = true.into();
+    }
+    params
 }
 
 /// Where the root helper keeps what it recorded.
@@ -724,6 +738,7 @@ mod tests {
         };
         sources.jellyfin[0].1.tmdb = Some((603, "movie"));
         sources.jellyfin[1].1.tmdb = Some((1399, "tv"));
+        sources.jellyfin[1].1.item = Some("ep-s1e3".into());
         let row = titles(&sources, LITEFIN_APP, NOW);
         let actions: Vec<Option<Action>> = row.iter().map(|(_, m)| m.action.clone()).collect();
         assert_eq!(
@@ -733,11 +748,14 @@ mod tests {
                     tmdb: 603,
                     kind: "movie",
                     title: "Episode 0".into(),
+                    item: None,
                 }),
+                // The episode itself goes along, for a Litefin that plays it.
                 Some(Action::Litefin {
                     tmdb: 1399,
                     kind: "tv",
                     title: "Episode 1".into(),
+                    item: Some("ep-s1e3".into()),
                 }),
                 // No TMDB id: Splendid's own title page.
                 None,
@@ -756,8 +774,19 @@ mod tests {
     #[test]
     fn litefin_launch_parameters() {
         assert_eq!(
-            litefin_params(603, "movie", "The Matrix"),
+            litefin_params(603, "movie", "The Matrix", None),
             serde_json::json!({"tmdbId": 603, "mediaType": "movie", "title": "The Matrix"})
+        );
+        // The episode to play from where it stopped; a Litefin without itemId still has the TMDB id.
+        assert_eq!(
+            litefin_params(1399, "tv", "Game of Thrones", Some("0123abcd")),
+            serde_json::json!({
+                "tmdbId": 1399,
+                "mediaType": "tv",
+                "title": "Game of Thrones",
+                "itemId": "0123abcd",
+                "play": true
+            })
         );
     }
 
