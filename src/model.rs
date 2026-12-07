@@ -339,6 +339,9 @@ pub struct Preferences {
     /// the setup was neither finished nor skipped. A file saved before the setup existed reads
     /// as false, so an update never asks again.
     pub setup_pending: bool,
+    /// The names earlier builds saved for HDMI 1 and 2 at every start have been taken out
+    /// ([`Preferences::drop_old_input_names`]). A file saved before reads as false.
+    pub old_input_names_dropped: bool,
     /// The file as this build read it (not a setting): what a newer build saved stays in it.
     #[serde(skip)]
     pub as_read: crate::storage::AsRead,
@@ -399,6 +402,7 @@ impl Default for Preferences {
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
+            old_input_names_dropped: false,
             as_read: Default::default(),
         }
     }
@@ -460,6 +464,23 @@ impl Preferences {
     /// LG's label or the port ("HDMI 2").
     pub fn input_title<'a>(&'a self, input: &'a Input) -> &'a str {
         self.input_name(input).unwrap_or(&input.title)
+    }
+
+    /// Earlier builds saved "BEAST" for HDMI 1 and "Apple TV" for HDMI 2 at every start, as if
+    /// they had been typed in. Takes them out once, so those inputs show what the TV detects;
+    /// the same name typed in later stays.
+    pub fn drop_old_input_names(&mut self) {
+        if std::mem::replace(&mut self.old_input_names_dropped, true) {
+            return;
+        }
+        for (id, name) in [
+            ("com.webos.app.hdmi1", "BEAST"),
+            ("com.webos.app.hdmi2", "Apple TV"),
+        ] {
+            if self.input_names.get(id).is_some_and(|saved| saved == name) {
+                self.input_names.remove(id);
+            }
+        }
     }
 
     /// Saves a cleaned name; an empty name restores the port title.

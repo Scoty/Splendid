@@ -2434,17 +2434,6 @@ fn run() -> Result<(), String> {
             state.preferences.video_index = first;
         }
     }
-    // App labels: preserve any names explicitly saved by the user.
-    if webos {
-        for (id, label) in [
-            ("com.webos.app.hdmi1", "BEAST"),
-            ("com.webos.app.hdmi2", "Apple TV"),
-        ] {
-            if !state.preferences.input_names.contains_key(id) {
-                state.preferences.set_input_name(id, label);
-            }
-        }
-    }
     if options.test_extra_apps > 0 {
         eprintln!(
             "Splendid scroll preview: explicit {}-app expansion; preferences {}",
