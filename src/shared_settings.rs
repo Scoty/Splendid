@@ -9,7 +9,7 @@
 //! preferences file itself (helper/src/settings.rs).
 use crate::state::{Effect, State};
 use serde_json::{Map, Value};
-use splendid_protocol::settings::{self, Actor, Setting, Store};
+use splendid_protocol::settings::{self, Actor, Kind, Setting, Store};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -49,6 +49,14 @@ pub fn value(state: &State, setting: &Setting) -> Value {
 /// A Splendid setting's value as shown in a row.
 pub fn label(state: &State, setting: &Setting) -> String {
     let value = value(state, setting);
+    // An app by its name.
+    if let Kind::App { options } = setting.kind
+        && let Some(id) = value.as_str()
+        && !options.iter().any(|o| o.value.matches(&value))
+        && let Some(app) = state.inventory.apps.iter().find(|a| a.id == id)
+    {
+        return app.title.clone();
+    }
     let text = setting.label(&value);
     // The TV's own saver time, read from the TV, follows the switch.
     if setting.id == "home.tv_saver_handoff"
@@ -58,6 +66,37 @@ pub fn label(state: &State, setting: &Setting) -> String {
         return format!("{text} · {minutes} min");
     }
     text
+}
+
+/// What a setting's list offers, with each choice's label: its options, then for an app the
+/// TV's apps by name (as the server page lists them, helper/src/remote_keys.rs `apps`), without
+/// Splendid itself and the inputs, which are options where they can be chosen.
+pub fn choices(state: &State, setting: &Setting) -> Vec<(Value, String)> {
+    let (Kind::Choice { options } | Kind::App { options }) = setting.kind else {
+        return vec![];
+    };
+    let mut out: Vec<(Value, String)> = options
+        .iter()
+        .map(|o| (o.value.to_value(), o.label.to_owned()))
+        .collect();
+    if matches!(setting.kind, Kind::App { .. }) {
+        let mut apps: Vec<(Value, String)> = state
+            .inventory
+            .apps
+            .iter()
+            .filter(|app| {
+                app.id != crate::platform::APP_ID
+                    && !app.id.starts_with("com.webos.app.hdmi")
+                    && settings::valid_app_id(&app.id)
+                    && !out.iter().any(|(id, _)| *id == app.id.as_str())
+            })
+            .map(|app| (Value::from(app.id.as_str()), app.title.clone()))
+            .collect();
+        apps.sort_by_key(|(_, title)| title.to_lowercase());
+        apps.dedup_by(|a, b| a.0 == b.0);
+        out.extend(apps);
+    }
+    out
 }
 
 /// What OK on a Splendid setting's row does: the next value.

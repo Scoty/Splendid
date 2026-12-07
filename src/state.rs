@@ -137,8 +137,8 @@ pub enum Target {
     TvStatusRow(usize),
     /// Settings › System › Remote buttons row (index in `remote_buttons::rows`).
     RemoteRow(usize),
-    /// A choice in a remote button's list (index in `remote_buttons::choices`).
-    RemotePick(usize),
+    /// A choice in a setting's list (index in `shared_settings::choices`).
+    Pick(usize),
     /// Settings › System › Privacy row (index in `privacy::rows`).
     PrivacyRow(usize),
     /// Settings › System › Game row (index in `game_view`'s list).
@@ -305,8 +305,8 @@ pub enum SettingsLevel {
     TvStatus,
     /// Settings › System › Remote buttons.
     RemoteButtons,
-    /// What one remote button opens (its row in `remote_buttons::rows`).
-    RemotePick(usize),
+    /// A setting's list of choices (its id): what a remote button opens.
+    Pick(&'static str),
     /// Settings › System › Privacy.
     Privacy,
     /// Settings › System › Game.
@@ -2173,7 +2173,7 @@ impl State {
                 SettingsLevel::Tv => Target::TvRow(0),
                 SettingsLevel::TvStatus => Target::TvStatusRow(0),
                 SettingsLevel::RemoteButtons => Target::RemoteRow(0),
-                SettingsLevel::RemotePick(_) => Target::RemotePick(0),
+                SettingsLevel::Pick(_) => Target::Pick(0),
                 SettingsLevel::Privacy => Target::PrivacyRow(0),
                 SettingsLevel::Game => Target::GameRow(0),
                 SettingsLevel::Ambient => Target::AmbientRow(0),
@@ -2315,7 +2315,7 @@ impl State {
                                 | SettingsLevel::Tv
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
-                                | SettingsLevel::RemotePick(_)
+                                | SettingsLevel::Pick(_)
                                 | SettingsLevel::Privacy
                                 | SettingsLevel::Game
                                 | SettingsLevel::Ambient
@@ -2354,7 +2354,7 @@ impl State {
                                 | SettingsLevel::Tv
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
-                                | SettingsLevel::RemotePick(_)
+                                | SettingsLevel::Pick(_)
                                 | SettingsLevel::Privacy
                                 | SettingsLevel::Game
                                 | SettingsLevel::Ambient
@@ -2527,6 +2527,25 @@ impl State {
         self.scroll_goal = 0.;
         self.panel_started = Some(Instant::now());
         self.dirty = true;
+    }
+
+    /// Opens a setting's list of choices on its current value.
+    pub(crate) fn open_pick(&mut self, setting: &'static splendid_protocol::settings::Setting) {
+        let current = crate::shared_settings::value(self, setting);
+        let at = crate::shared_settings::choices(self, setting)
+            .iter()
+            .position(|(v, _)| *v == current)
+            .unwrap_or(0);
+        self.settings_push(SettingsLevel::Pick(setting.id), Target::Pick(at));
+    }
+
+    /// The page and row a setting's list was opened from.
+    fn pick_parent(&self, id: &str) -> (SettingsLevel, Target) {
+        let row = crate::remote_buttons::rows()
+            .iter()
+            .position(|s| s.id == id)
+            .unwrap_or(0);
+        (SettingsLevel::RemoteButtons, Target::RemoteRow(row))
     }
 
     pub(crate) fn settings_pop(&mut self, level: SettingsLevel, target: Target) {
@@ -3076,12 +3095,11 @@ impl State {
                     Target::GameRow(i) => Some((i, crate::game::ROWS)),
                     Target::AmbientRow(i) => Some((i, crate::ambient::rows(self).len())),
                     Target::SaverRow(i) => Some((i, crate::screensaver::ROWS)),
-                    Target::RemotePick(i) => Some((
+                    Target::Pick(i) => Some((
                         i,
                         match self.settings_level {
-                            SettingsLevel::RemotePick(row) => crate::remote_buttons::rows()
-                                .get(row)
-                                .map_or(1, |s| crate::remote_buttons::choices(self, s).len()),
+                            SettingsLevel::Pick(id) => splendid_protocol::settings::find(id)
+                                .map_or(1, |s| crate::shared_settings::choices(self, s).len()),
                             _ => 1,
                         },
                     )),
@@ -3119,7 +3137,7 @@ impl State {
                         Target::TvRow(_) => Target::TvRow(n),
                         Target::TvStatusRow(_) => Target::TvStatusRow(n),
                         Target::RemoteRow(_) => Target::RemoteRow(n),
-                        Target::RemotePick(_) => Target::RemotePick(n),
+                        Target::Pick(_) => Target::Pick(n),
                         Target::PrivacyRow(_) => Target::PrivacyRow(n),
                         Target::GameRow(_) => Target::GameRow(n),
                         Target::AmbientRow(_) => Target::AmbientRow(n),
@@ -4239,42 +4257,33 @@ impl State {
             Target::AmbientRow(row) => return crate::ambient::activate(self, row),
             Target::SaverRow(row) => return crate::screensaver::activate(self, row),
             Target::RemoteRow(row) => {
-                let Some(setting) = crate::remote_buttons::rows().get(row).copied() else {
-                    return vec![];
-                };
-                let current = crate::shared_settings::value(self, setting);
-                let at = crate::remote_buttons::choices(self, setting)
-                    .iter()
-                    .position(|(v, _)| current == v.as_str())
-                    .unwrap_or(0);
-                self.settings_push(SettingsLevel::RemotePick(row), Target::RemotePick(at));
+                if let Some(setting) = crate::remote_buttons::rows().get(row).copied() {
+                    self.open_pick(setting);
+                }
                 return vec![];
             }
-            Target::RemotePick(k) => {
-                let SettingsLevel::RemotePick(row) = self.settings_level else {
+            Target::Pick(k) => {
+                let SettingsLevel::Pick(id) = self.settings_level else {
                     return vec![];
                 };
-                let Some(setting) = crate::remote_buttons::rows().get(row).copied() else {
+                let Some(setting) = splendid_protocol::settings::find(id) else {
                     return vec![];
                 };
-                let Some((value, _)) = crate::remote_buttons::choices(self, setting)
+                let Some((value, _)) = crate::shared_settings::choices(self, setting)
                     .into_iter()
                     .nth(k)
                 else {
                     return vec![];
                 };
-                let effects = match crate::shared_settings::set(
-                    self,
-                    setting,
-                    &serde_json::Value::from(value),
-                ) {
+                let effects = match crate::shared_settings::set(self, setting, &value) {
                     Ok(effects) => effects,
                     Err(error) => {
                         self.notify(error);
                         vec![]
                     }
                 };
-                self.settings_pop(SettingsLevel::RemoteButtons, Target::RemoteRow(row));
+                let (level, target) = self.pick_parent(id);
+                self.settings_pop(level, target);
                 return effects;
             }
             Target::StackSource(index) => {
@@ -5501,8 +5510,9 @@ impl State {
                 SettingsLevel::RemoteButtons => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(REMOTE_BUTTONS_ROW))
                 }
-                SettingsLevel::RemotePick(row) => {
-                    self.settings_pop(SettingsLevel::RemoteButtons, Target::RemoteRow(row))
+                SettingsLevel::Pick(id) => {
+                    let (level, target) = self.pick_parent(id);
+                    self.settings_pop(level, target)
                 }
                 SettingsLevel::Privacy => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(PRIVACY_ROW))

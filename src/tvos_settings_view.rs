@@ -5,6 +5,8 @@ use crate::state::SettingsLevel;
 mod ambient;
 #[path = "game_view.rs"]
 mod game;
+#[path = "pick_view.rs"]
+mod pick;
 #[path = "privacy_view.rs"]
 mod privacy;
 #[path = "remote_buttons_view.rs"]
@@ -2666,7 +2668,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::Tv => tv_page(out, state, assets),
         SettingsLevel::TvStatus => tv_status::render(out, state, assets),
         SettingsLevel::RemoteButtons => remote_buttons::render(out, state, assets),
-        SettingsLevel::RemotePick(row) => remote_buttons::pick(out, state, assets, row),
+        SettingsLevel::Pick(id) => pick::render(out, state, assets, id),
         SettingsLevel::Privacy => privacy::render(out, state, assets),
         SettingsLevel::Game => game::render(out, state, assets),
         SettingsLevel::Ambient => ambient::render(out, state, assets),

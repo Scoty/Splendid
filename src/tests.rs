@@ -4549,11 +4549,11 @@ fn remote_buttons_page_picks_what_a_button_opens() {
     assert!(state.activate().is_empty());
     assert_eq!(
         state.settings_level,
-        crate::state::SettingsLevel::RemotePick(0)
+        crate::state::SettingsLevel::Pick("remote.netflix")
     );
-    assert_eq!(state.focus, Target::RemotePick(0));
-    let choices = crate::remote_buttons::choices(&state, rows[0]);
-    let ids: Vec<_> = choices.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(state.focus, Target::Pick(0));
+    let choices = crate::shared_settings::choices(&state, rows[0]);
+    let ids: Vec<_> = choices.iter().map(|(id, _)| id.as_str().unwrap()).collect();
     assert_eq!(&ids[..3], ["lg", "splendid", "nothing"]);
     assert_eq!(
         &ids[ids.len() - 2..],
@@ -4570,7 +4570,7 @@ fn remote_buttons_page_picks_what_a_button_opens() {
     for _ in 0..choices.len() + 2 {
         state.direction(Direction::Down, &controls(&state));
     }
-    assert_eq!(state.focus, Target::RemotePick(choices.len() - 1));
+    assert_eq!(state.focus, Target::Pick(choices.len() - 1));
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(state.preferences.remote_keys.netflix, "org.jellyfin.webos");
     assert_eq!(
@@ -4582,7 +4582,7 @@ fn remote_buttons_page_picks_what_a_button_opens() {
 
     // The list opens on the current choice; Back leaves it unchanged.
     assert!(state.activate().is_empty());
-    assert_eq!(state.focus, Target::RemotePick(choices.len() - 1));
+    assert_eq!(state.focus, Target::Pick(choices.len() - 1));
     state.back();
     assert_eq!(state.focus, Target::RemoteRow(0));
     assert_eq!(state.preferences.remote_keys.netflix, "org.jellyfin.webos");
@@ -4590,7 +4590,7 @@ fn remote_buttons_page_picks_what_a_button_opens() {
     // The ? button has no "Nothing": LG always opens something for it.
     let help = rows.iter().position(|s| s.id == "remote.help").unwrap();
     assert!(
-        !crate::remote_buttons::choices(&state, rows[help])
+        !crate::shared_settings::choices(&state, rows[help])
             .iter()
             .any(|(id, _)| id == "nothing")
     );

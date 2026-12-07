@@ -4,7 +4,7 @@
 //! and publishes how it went in `remote-keys.json` in the run directory.
 use crate::state::State;
 use serde::Deserialize;
-use splendid_protocol::settings::{self, Kind, Page, Setting};
+use splendid_protocol::settings::{self, Page, Setting};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -32,10 +32,11 @@ impl HelperStatus {
 /// the run directory's tmpfs). Closed, nothing is read.
 pub fn tick(state: &mut State, run: Option<&Path>, at: &mut Option<Instant>) {
     let open = state.page == crate::state::Page::Settings
-        && matches!(
-            state.settings_level,
-            crate::state::SettingsLevel::RemoteButtons | crate::state::SettingsLevel::RemotePick(_)
-        );
+        && match state.settings_level {
+            crate::state::SettingsLevel::RemoteButtons => true,
+            crate::state::SettingsLevel::Pick(id) => id.starts_with("remote."),
+            _ => false,
+        };
     if !open {
         *at = None;
         return;
@@ -59,51 +60,6 @@ pub fn rows() -> Vec<&'static Setting> {
 /// The preference key of a row (`remote.netflix` → `netflix`).
 fn key(setting: &Setting) -> &str {
     setting.id.trim_start_matches("remote.")
-}
-
-/// What a row can be set to: its fixed choices, then the TV's apps by name.
-pub fn choices(state: &State, setting: &Setting) -> Vec<(String, String)> {
-    let Kind::App { options } = setting.kind else {
-        return vec![];
-    };
-    let mut out: Vec<(String, String)> = options
-        .iter()
-        .map(|o| {
-            (
-                o.value.to_value().as_str().unwrap_or("").to_owned(),
-                o.label.to_owned(),
-            )
-        })
-        .collect();
-    // The same apps as the server page's list (helper/src/remote_keys.rs `apps`): by name,
-    // without Splendid itself (a choice above) and the inputs (choices too).
-    let mut apps: Vec<(String, String)> = state
-        .inventory
-        .apps
-        .iter()
-        .filter(|app| {
-            app.id != crate::platform::APP_ID
-                && !app.id.starts_with("com.webos.app.hdmi")
-                && settings::valid_app_id(&app.id)
-                && !out.iter().any(|(id, _)| *id == app.id)
-        })
-        .map(|app| (app.id.clone(), app.title.clone()))
-        .collect();
-    apps.sort_by_key(|(_, title)| title.to_lowercase());
-    apps.dedup_by(|a, b| a.0 == b.0);
-    out.extend(apps);
-    out
-}
-
-/// A row's value as shown: the choice's label, the app's name, or its id.
-pub fn label(state: &State, setting: &Setting) -> String {
-    let value = crate::shared_settings::value(state, setting);
-    let id = value.as_str().unwrap_or("lg");
-    choices(state, setting)
-        .into_iter()
-        .find(|(v, _)| v == id)
-        .map(|(_, l)| l)
-        .unwrap_or_else(|| id.to_owned())
 }
 
 /// Under a row: the schema's note, or that this TV has no such button.

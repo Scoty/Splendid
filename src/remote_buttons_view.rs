@@ -1,4 +1,4 @@
-//! Settings › System › Remote buttons: each button and what it opens, then a list to pick from.
+//! Settings › System › Remote buttons: each button and what it opens (chosen from `pick_view`).
 use super::settings_art::Art;
 use super::*;
 
@@ -21,7 +21,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         .iter()
         .map(|setting| {
             (
-                crate::remote_buttons::label(state, setting),
+                crate::shared_settings::label(state, setting),
                 crate::remote_buttons::note(state, setting),
             )
         })
@@ -44,46 +44,4 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         })
         .collect();
     described_list(out, state, assets, entries);
-}
-
-/// One button's choices: LG's own, Splendid, nothing, the inputs, then the TV's apps by name.
-pub(super) fn pick(out: &mut Scene, state: &State, assets: &Assets, row: usize) {
-    let Some(setting) = crate::remote_buttons::rows().get(row).copied() else {
-        return;
-    };
-    panels(out, MAX_HEIGHT);
-    let start = out.draw.len();
-    art_preview(
-        out,
-        state,
-        assets,
-        Art::System,
-        setting.name,
-        "Press OK to choose",
-        MAX_HEIGHT,
-    );
-    out.settings_sidebar_range = start..out.draw.len();
-    let current = crate::shared_settings::value(state, setting);
-    clip_list(out);
-    for (k, (id, label)) in crate::remote_buttons::choices(state, setting)
-        .iter()
-        .enumerate()
-    {
-        cell(
-            out,
-            state,
-            assets,
-            Target::RemotePick(k),
-            scrolled_cell(state, k),
-            CellContent {
-                name: label,
-                value: None,
-                desc: None,
-                chevron: false,
-                checked: current == id.as_str(),
-                partial: false,
-            },
-        );
-    }
-    out.draw.push(Draw::Clip(None));
 }
