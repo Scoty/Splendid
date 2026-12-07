@@ -3133,6 +3133,103 @@ mod remote_keys {
         assert!(!system::exists(&f, STATUS));
     }
 
+    /// What a webOS 11.2 C4 reads back when several keys are asked at once: each element gets
+    /// its row's `_id`, and null fields are left out.
+    fn as_read(list: &Value) -> Value {
+        let rows = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let mut row = serde_json::Map::new();
+                row.insert("_id".into(), json!(format!("e7c{}", 24 + i)));
+                for (name, entry) in item.as_object().unwrap() {
+                    if name == "_id" {
+                        continue;
+                    }
+                    let kept = entry
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .filter(|(_, v)| !v.is_null())
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    row.insert(name.clone(), Value::Object(kept));
+                }
+                Value::Object(row)
+            });
+        Value::Array(rows.collect())
+    }
+
+    #[test]
+    fn a_list_read_back_without_its_null_fields_still_gives_lgs_value_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, as_read(&lg_list()));
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        let held_list = sets[sets.len() - 1]["settings"]["mapping_info"].clone();
+        assert_eq!(
+            entry(&held_list, "netflix")["app_id"],
+            "youtube.leanback.v4"
+        );
+        let lg_netflix = entry(&as_read(&lg_list()), "netflix").clone();
+
+        // The half-hourly check reads Splendid's value back without its null launch_param: it is
+        // still Splendid's, so nothing is written and LG's value stays in the journal.
+        webos11(&f, as_read(&held_list));
+        let writes = sets.len();
+        f.advance(31 * 60_000);
+        keeper.step(&f, f.uptime_ms(), false);
+        assert_eq!(payloads(&f, "setSystemSettings").len(), writes);
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(journal["held"]["netflix"]["lg"], lg_netflix);
+
+        // Back to LG's: its value is written back, and only then is nothing left.
+        choose(&f, json!({"netflix": "lg"}));
+        webos11(&f, as_read(&held_list));
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets.len(), writes + 1);
+        assert_eq!(
+            entry(&sets[writes]["settings"]["mapping_info"], "netflix"),
+            &lg_netflix
+        );
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn a_wake_nudge_reaches_entries_read_back_with_their_row_id() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, as_read(&lg_list()));
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        let held_list = sets[sets.len() - 1]["settings"]["mapping_info"].clone();
+
+        // After a wake the setting reads right, each row with its `_id` first: the nudge must
+        // still differ from it, or LG's key library is not made to read it again.
+        keeper.woke(f.uptime_ms());
+        webos11(&f, as_read(&held_list));
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        let nudge = &sets[sets.len() - 2]["settings"]["mapping_info"];
+        assert_eq!(entry(nudge, "netflix")["launch_param"], json!(""));
+        assert_eq!(entry(nudge, "amazon")["launch_param"], Value::Null);
+        assert_eq!(entry(nudge, "hulu").get("launch_param"), None, "not active");
+        let list = &sets[sets.len() - 1]["settings"]["mapping_info"];
+        assert_eq!(entry(list, "netflix")["app_id"], "youtube.leanback.v4");
+    }
+
     #[test]
     fn older_key_filters_are_left_alone() {
         let f = Fixture::new();
