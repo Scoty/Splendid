@@ -35,6 +35,7 @@ pub enum Page {
     Game,
     Ambient,
     ScreenTime,
+    ServiceMenu,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -124,6 +125,12 @@ pub const PAGES: &[PageInfo] = &[
         title: "Screen time",
         path: "Settings › System › Screen time",
         summary: "A daily limit, a bedtime and limits for apps",
+    },
+    PageInfo {
+        page: Page::ServiceMenu,
+        title: "Service menu",
+        path: "Settings › System › TV controls › Service menu",
+        summary: "LG's In Start and EZ Adjust, behind two confirmations",
     },
 ];
 
@@ -1675,6 +1682,45 @@ pub const SETTINGS: &[Setting] = &[
     )
     .desc("A minute after an app's limit")
     .root(),
+    // Service menu: LG's own menus for service. Opening them, or changing their lock, only while
+    // "Allow opening" is on ([`needs`]), and each open is confirmed besides.
+    s(
+        "service.allowed",
+        ServiceMenu,
+        "Allow opening",
+        TOGGLE,
+        pref("/service_menu", Raw::Flag(false)),
+    )
+    .group("SERVICE MENU")
+    .desc("Its changes can harm the TV. LG asks for a PIN, often 0413"),
+    s(
+        "service.locked",
+        ServiceMenu,
+        "Cut-down menu",
+        TOGGLE,
+        lg("other", "svcMenuFlag", Form::Bool),
+    )
+    .desc("LG's lock: off shows every page, once the TV is switched off and on")
+    .root(),
+    s(
+        "service.in_start",
+        ServiceMenu,
+        "Open In Start",
+        action(Some("Open LG's In Start menu?")),
+        Store::Action { by: Actor::Tv },
+    )
+    .group("OPEN")
+    .desc("Diagnostics: power-on hours, firmware, error logs, OLED panel care")
+    .root(),
+    s(
+        "service.ez_adjust",
+        ServiceMenu,
+        "Open EZ Adjust",
+        action(Some("Open LG's EZ Adjust menu?")),
+        Store::Action { by: Actor::Tv },
+    )
+    .desc("Hardware: Tool Options, model options, factory white balance")
+    .root(),
 ];
 
 pub fn find(id: &str) -> Option<&'static Setting> {
@@ -1918,6 +1964,24 @@ pub fn check_changes(
     Ok(out)
 }
 
+/// A setting that changes only while another is on: LG's service menu opens, and its lock
+/// changes, only while "Allow opening" is on.
+pub fn needs(id: &str) -> Option<&'static str> {
+    match id {
+        "service.locked" | "service.in_start" | "service.ez_adjust" => Some("service.allowed"),
+        _ => None,
+    }
+}
+
+/// Why a change waits for another setting ([`needs`]), given how to read that one's value.
+pub fn held_back(
+    setting: &Setting,
+    value_of: impl FnOnce(&'static Setting) -> Value,
+) -> Option<String> {
+    let needed = find(needs(setting.id)?)?;
+    (value_of(needed) != true).then(|| format!("{}: turn on {} first", setting.name, needed.name))
+}
+
 /// A change another one brings with it: screen time limits are counted with Record watch time,
 /// so turning them on turns it on too.
 pub fn implied(id: &str, value: &Value) -> Option<(&'static str, Value)> {
@@ -2055,6 +2119,30 @@ mod tests {
         changes.insert("nope.x".into(), json!(1));
         assert!(check_changes(&changes).is_err());
         assert!(check_changes(&Default::default()).is_err());
+    }
+
+    #[test]
+    fn the_service_menu_waits_for_allow_opening() {
+        let open = find("service.in_start").unwrap();
+        assert!(open.destructive() && open.root);
+        let file = |prefs: Value| move |s: &'static Setting| pref_value(&prefs, s);
+        assert_eq!(
+            held_back(open, file(json!({}))).as_deref(),
+            Some("Open In Start: turn on Allow opening first")
+        );
+        let locked = find("service.locked").unwrap();
+        assert!(held_back(locked, file(json!({"service_menu": false}))).is_some());
+        assert_eq!(held_back(open, file(json!({"service_menu": true}))), None);
+        // Allowing it waits for nothing.
+        let allowed = find("service.allowed").unwrap();
+        assert_eq!(held_back(allowed, file(json!({}))), None);
+        for s in on_page(Page::ServiceMenu) {
+            assert!(
+                s.id == "service.allowed" || needs(s.id).is_some(),
+                "{}",
+                s.id
+            );
+        }
     }
 
     #[test]

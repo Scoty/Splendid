@@ -581,6 +581,9 @@ pub struct Preferences {
     pub game: Game,
     /// Settings › System › Screen time.
     pub screen_time: ScreenTime,
+    /// Settings › System › TV controls › Service menu: LG's service menu opens (and its lock
+    /// changes) only while this is on, and each open is confirmed besides.
+    pub service_menu: bool,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
     /// in place of LG's preload list (0: LG's own list).
     pub ready_apps: u8,
@@ -654,6 +657,7 @@ impl Default for Preferences {
             privacy: Privacy::default(),
             game: Game::default(),
             screen_time: ScreenTime::default(),
+            service_menu: false,
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,

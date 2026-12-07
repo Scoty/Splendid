@@ -127,10 +127,23 @@ pub fn set(system: &impl System, changes: &BTreeMap<String, Value>) -> Result<Va
     let checked = settings::check_changes(changes)?;
     let mut results = Map::new();
     let mut for_launcher = BTreeMap::new();
+    // Read once, for a change that waits for one of Splendid's own (the service menu).
+    let mut preferences: Option<Value> = None;
     for (s, value) in checked {
         if by_launcher(s) {
             for_launcher.insert(s.id.to_owned(), value);
             continue;
+        }
+        if settings::needs(s.id).is_some() {
+            let prefs = preferences.get_or_insert_with(|| {
+                crate::agent::preferences_path(system)
+                    .and_then(|p| system::json(system, p).ok())
+                    .unwrap_or_default()
+            });
+            if let Some(why) = settings::held_back(s, |n| settings::pref_value(prefs, n)) {
+                results.insert(s.id.into(), Value::from(why));
+                continue;
+            }
         }
         let result = tv::write(&RootLuna(system), s, &value);
         results.insert(s.id.into(), outcome(result));

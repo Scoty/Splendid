@@ -514,11 +514,31 @@ fn act(luna: &impl Luna, id: &str) -> Result<(), String> {
         "tv.screen_off" => power("turnOffScreen", json!({})),
         "tv.screen_saver" => power("turnOnScreenSaver", json!({})),
         "tv.power_off" => power("powerOff", json!({"reason": "remoteKey"})),
+        "service.in_start" => service_menu(luna, "inStart"),
+        "service.ez_adjust" => service_menu(luna, "ezAdjust"),
         // tvpower's reboot does not reboot on every set (GlassHouse): use the shell.
         "tv.restart" => luna
             .root_shell("[ \"$(id -u)\" = 0 ] && sync && /sbin/reboot")
             .map(|_| ()),
         other => Err(format!("No TV action {other}")),
+    }
+}
+
+/// LG's service menu app, opened on one of its menus (GlassHouse: `irKey` names it).
+const SERVICE_MENU_APP: &str = "com.webos.app.factorywin";
+
+fn service_menu(luna: &impl Luna, menu: &str) -> Result<(), String> {
+    let reply = luna.call(
+        "luna://com.webos.applicationManager/launch",
+        json!({"id": SERVICE_MENU_APP, "params": {"irKey": menu}}),
+    )?;
+    if reply["returnValue"] == true {
+        Ok(())
+    } else {
+        Err(reply["errorText"]
+            .as_str()
+            .unwrap_or("The TV didn't open it")
+            .to_owned())
     }
 }
 
@@ -626,6 +646,23 @@ mod tests {
         assert!(write(&fake, find("general.hour_24").unwrap(), &json!(true)).is_err());
         // Smart Tips: this TV has neither key, so nothing is written.
         assert!(write(&fake, find("tv.smart_tips").unwrap(), &json!(false)).is_err());
+    }
+
+    #[test]
+    fn service_menu_opens_lgs_app_on_its_menu_and_locks_with_a_bool() {
+        let fake = Fake::default();
+        write(&fake, find("service.ez_adjust").unwrap(), &Value::Null).unwrap();
+        write(&fake, find("service.in_start").unwrap(), &Value::Null).unwrap();
+        write(&fake, find("service.locked").unwrap(), &json!(false)).unwrap();
+        let calls = fake.calls.borrow();
+        assert_eq!(calls[0].0, "luna://com.webos.applicationManager/launch");
+        assert_eq!(
+            calls[0].1,
+            json!({"id": "com.webos.app.factorywin", "params": {"irKey": "ezAdjust"}})
+        );
+        assert_eq!(calls[1].1["params"]["irKey"], "inStart");
+        assert_eq!(calls[2].1["category"], "other");
+        assert_eq!(calls[2].1["settings"]["svcMenuFlag"], false);
     }
 
     #[test]

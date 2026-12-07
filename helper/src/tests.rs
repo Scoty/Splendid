@@ -2172,6 +2172,53 @@ fn settings_changes_go_to_the_tv_the_launcher_or_the_file() {
 }
 
 #[test]
+fn the_service_menu_opens_only_while_allowed() {
+    use splendid_protocol::Command;
+    let f = Fixture::new();
+    let path = "/media/developer/uk.scoty.splendid/preferences.json";
+    f.put_json(path, json!({}));
+    let set = |changes: Value| {
+        let changes = serde_json::from_value(changes).unwrap();
+        crate::agent::execute(&f, &Command::SetSettings { changes }, "", "").unwrap()
+    };
+    let opened = || {
+        f.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.contains("com.webos.app.factorywin"))
+            .count()
+    };
+    // Not allowed: nothing reaches the TV, and the page says why.
+    let got = set(json!({"service.in_start": null, "service.locked": false}));
+    assert_eq!(
+        got["results"]["service.in_start"],
+        "Open In Start: turn on Allow opening first"
+    );
+    assert!(
+        got["results"]["service.locked"]
+            .as_str()
+            .unwrap()
+            .ends_with("turn on Allow opening first")
+    );
+    assert_eq!(opened(), 0);
+    assert!(!f.calls.borrow().iter().any(|c| c.contains("svcMenuFlag")));
+    // Allowed (in Splendid's file, with no launcher running): it opens.
+    assert_eq!(
+        set(json!({"service.allowed": true}))["results"]["service.allowed"],
+        "ok"
+    );
+    let got = set(json!({"service.ez_adjust": null}));
+    assert_eq!(got["results"]["service.ez_adjust"], "ok");
+    assert_eq!(opened(), 1);
+    assert!(
+        f.calls
+            .borrow()
+            .iter()
+            .any(|c| c.contains(r#""irKey":"ezAdjust""#))
+    );
+}
+
+#[test]
 fn inbox_files_from_other_users_are_ignored() {
     // Files can be given another owner only as root (as on the TV); elsewhere this has nothing
     // to show.
