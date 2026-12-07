@@ -3,8 +3,10 @@
 //! setting as Home will show it (the option in focus, else the one chosen), the right glass
 //! holds its choices as Settings rows; Back and Continue at the bottom. The favorite apps step
 //! needs the width for its grid: its preview is a tray with the Home row above the grid. Home
-//! Assistant's step shows its sign-in QR code there until it is signed in. The unwanted apps
-//! check lists what the root helper found; its preview is the app in focus and what it does.
+//! Assistant's step shows its sign-in QR code there until it is signed in. The privacy step
+//! lists what the root helper found, then what LG collects and LG's ad servers, as a list that
+//! keeps the row in focus in view; its preview is the row in focus and what it does. Splendid as
+//! Home, the last step on a rooted TV, previews what the Home button will open.
 use super::movie_view::{BUTTON_H, Button, button, button_width, two_state};
 use super::tvos_settings_view::{self, CellContent, LEFT, LEFT_W, PANEL_RADIUS, RIGHT, WIDTH};
 use super::*;
@@ -107,7 +109,8 @@ fn draw(
         frame(out, Rect::new(RIGHT, PANEL_TOP, WIDTH, PANEL_H));
     }
     let switched = setup.step == Step::Favorites
-        || (!setup.forward && state.setup_neighbour(setup.step, true) == Some(Step::Favorites));
+        || (!setup.forward && state.setup_neighbour(setup.step, true) == Some(Step::Favorites))
+        || (setup.forward && state.setup_neighbour(setup.step, false) == Some(Step::Favorites));
     if switched && !reduced && t < 1. {
         out.fade(frames, t, 1.);
     }
@@ -121,6 +124,7 @@ fn draw(
         Step::HomeAssistant => home_assistant(out, state, assets),
         Step::Unwanted => unwanted(out, state, assets),
         Step::Favorites => favorites(out, state, assets, setup),
+        Step::Home => home(out, state, assets),
     }
     let preview_start = out.draw.len();
     preview(out, state, assets, setup.step, now);
@@ -423,7 +427,7 @@ fn clock(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
         language.t("setupClockHint"),
     );
     for (index, hour_24) in [false, true].into_iter().enumerate() {
-        let sample = language.clock(now, hour_24, false);
+        let sample = language.clock(now, hour_24, state.preferences.show_seconds);
         row(
             out,
             state,
@@ -705,6 +709,9 @@ const UNWANTED_STEP: f32 = 116.;
 /// The unwanted apps check: what the root helper found, each removed on two presses of OK, and
 /// Block unwanted apps at the bottom of the panel.
 fn unwanted(out: &mut Scene, state: &State, assets: &Assets) {
+    if state.setup_privacy_full() {
+        return privacy(out, state, assets);
+    }
     let language = state.preferences.language;
     let rows = state.unwanted_rows();
     let found = state.unwanted.as_ref().map(|b| b.apps.len());
@@ -740,48 +747,7 @@ fn unwanted(out: &mut Scene, state: &State, assets: &Assets) {
         );
     }
     for (index, entry) in rows.iter().enumerate().skip(first).take(UNWANTED_ROWS) {
-        let confirming = state.unwanted_confirming(entry);
-        let (name, value, desc, checked) = match entry {
-            crate::unwanted::Row::All(n) => (
-                language.format("setupUnwantedRemoveAll", &[("n", &n.to_string())]),
-                Some(language.t(if *n == 0 {
-                    "setupUnwantedRemoving"
-                } else if confirming {
-                    "setupUnwantedConfirm"
-                } else {
-                    "setupUnwantedRemove"
-                })),
-                Some(language.t("setupUnwantedAllDesc").to_owned()),
-                false,
-            ),
-            crate::unwanted::Row::App(app) => {
-                let value = if state.unwanted_removing(app) {
-                    "setupUnwantedRemoving"
-                } else if confirming {
-                    "setupUnwantedConfirm"
-                } else if app.error.is_some() {
-                    "setupUnwantedRetry"
-                } else {
-                    "setupUnwantedRemove"
-                };
-                let mut desc = sdk_names(state, &app.families);
-                if app.running {
-                    desc = format!("{desc} · {}", language.t("setupUnwantedRunning"));
-                }
-                (
-                    app.title.clone(),
-                    Some(language.t(value)),
-                    Some(desc),
-                    false,
-                )
-            }
-            crate::unwanted::Row::Removed(removed) => (
-                removed.title.clone(),
-                Some(language.t("setupUnwantedRemoved")),
-                Some(sdk_names(state, &removed.families)),
-                true,
-            ),
-        };
+        let (name, value, desc, checked) = unwanted_cell(state, entry);
         row(
             out,
             state,
@@ -819,6 +785,309 @@ fn unwanted(out: &mut Scene, state: &State, assets: &Assets) {
     );
 }
 
+/// A row of the unwanted apps check: its name, value, line under it and whether it is ticked.
+fn unwanted_cell(
+    state: &State,
+    entry: &crate::unwanted::Row,
+) -> (String, Option<&'static str>, Option<String>, bool) {
+    let language = state.preferences.language;
+    let confirming = state.unwanted_confirming(entry);
+    match entry {
+        crate::unwanted::Row::All(n) => (
+            language.format("setupUnwantedRemoveAll", &[("n", &n.to_string())]),
+            Some(language.t(if *n == 0 {
+                "setupUnwantedRemoving"
+            } else if confirming {
+                "setupUnwantedConfirm"
+            } else {
+                "setupUnwantedRemove"
+            })),
+            Some(language.t("setupUnwantedAllDesc").to_owned()),
+            false,
+        ),
+        crate::unwanted::Row::App(app) => {
+            let value = if state.unwanted_removing(app) {
+                "setupUnwantedRemoving"
+            } else if confirming {
+                "setupUnwantedConfirm"
+            } else if app.error.is_some() {
+                "setupUnwantedRetry"
+            } else {
+                "setupUnwantedRemove"
+            };
+            let mut desc = sdk_names(state, &app.families);
+            if app.running {
+                desc = format!("{desc} · {}", language.t("setupUnwantedRunning"));
+            }
+            (
+                app.title.clone(),
+                Some(language.t(value)),
+                Some(desc),
+                false,
+            )
+        }
+        crate::unwanted::Row::Removed(removed) => (
+            removed.title.clone(),
+            Some(language.t("setupUnwantedRemoved")),
+            Some(sdk_names(state, &removed.families)),
+            true,
+        ),
+    }
+}
+
+/// Rows of the setup's privacy step in view at once.
+const PRIVACY_ROWS: usize = 4;
+/// The privacy rows' names and the lines under them (`setup::PRIVACY`'s order).
+const PRIVACY_TEXT: [(&str, &str); 5] = [
+    ("setupPrivacyViewing", "setupPrivacyViewingDesc"),
+    ("setupPrivacyAds", "setupPrivacyAdsDesc"),
+    ("setupPrivacyReports", "setupPrivacyReportsDesc"),
+    ("setupPrivacyLogs", "setupPrivacyLogsDesc"),
+    ("setupPrivacyBlocker", "setupPrivacyBlockerDesc"),
+];
+
+/// Privacy row `index` is kept off (the ad blocker: on).
+fn privacy_on(state: &State, index: usize) -> bool {
+    match crate::setup::privacy_setting(index) {
+        Some(setting) if setting.id == "privacy.blocker" => state.preferences.privacy.blocker,
+        Some(setting) => crate::shared_settings::value(state, setting) == "off",
+        None => false,
+    }
+}
+
+/// Privacy row `index`'s value: kept off or LG's setting (the ad blocker: on or off).
+fn privacy_value(state: &State, index: usize) -> &'static str {
+    let language = state.preferences.language;
+    let on = privacy_on(state, index);
+    language.t(match (index + 1 == PRIVACY_TEXT.len(), on) {
+        (true, true) => "stateOn",
+        (true, false) => "stateOff",
+        (false, true) => "setupPrivacyOff",
+        (false, false) => "setupPrivacyLg",
+    })
+}
+
+/// Under Block unwanted apps in the setup: what the check found, or what blocking does.
+fn block_desc(state: &State) -> String {
+    let language = state.preferences.language;
+    match state.unwanted.as_ref() {
+        Some(board) if board.apps.is_empty() => format!(
+            "{} · {}",
+            language.t("setupUnwantedNone"),
+            language.format("setupUnwantedChecked", &[("n", &board.checked.to_string())])
+        ),
+        Some(_) => language.t("setupUnwantedBlockDesc").to_owned(),
+        None if state.unwanted_unanswered() => language.t("setupUnwantedFailed").to_owned(),
+        None => language.t("setupUnwantedChecking").to_owned(),
+    }
+}
+
+/// The setup's privacy step: the unwanted apps the check found and Block unwanted apps, then
+/// what LG collects and LG's ad servers. Four rows show at a time; the list keeps the row in
+/// focus in view (or the last one, while focus is on the buttons).
+fn privacy(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    // Apps found come first: the title says so until they are gone.
+    match state.unwanted.as_ref().map(|b| b.apps.len()) {
+        Some(found @ 1..) => {
+            let key = if found == 1 {
+                "setupUnwantedOne"
+            } else {
+                "setupUnwantedMany"
+            };
+            let heading = language.format(key, &[("n", &found.to_string())]);
+            title(out, assets, &heading, language.t("setupUnwantedHintFound"));
+        }
+        _ => title(
+            out,
+            assets,
+            language.t("setupPrivacyTitle"),
+            language.t("setupPrivacyHint"),
+        ),
+    }
+    let list = state.setup_privacy_list();
+    let rows = state.unwanted_rows();
+    let focused = list
+        .iter()
+        .position(|t| *t == state.focus)
+        .or_else(|| state.setup.as_ref().map(|s| s.grid_focus))
+        .unwrap_or(0);
+    let first = focused
+        .saturating_sub(PRIVACY_ROWS - 1)
+        .min(list.len().saturating_sub(PRIVACY_ROWS));
+    let mut y = ROW_TOP;
+    for target in list.iter().skip(first).take(PRIVACY_ROWS) {
+        let (name, value, desc, checked) = match target {
+            Target::SetupUnwanted(index) => match rows.get(*index) {
+                Some(entry) => unwanted_cell(state, entry),
+                None => continue,
+            },
+            Target::SetupBlock => (
+                language.t("setupUnwantedBlock").to_owned(),
+                Some(language.t(if state.preferences.privacy.block_unwanted {
+                    "stateOn"
+                } else {
+                    "stateOff"
+                })),
+                Some(block_desc(state)),
+                false,
+            ),
+            Target::SetupPrivacy(index) => {
+                let (name, desc) = PRIVACY_TEXT[*index];
+                (
+                    language.t(name).to_owned(),
+                    Some(privacy_value(state, *index)),
+                    Some(language.t(desc).to_owned()),
+                    false,
+                )
+            }
+            _ => continue,
+        };
+        row(
+            out,
+            state,
+            assets,
+            target.clone(),
+            y,
+            UNWANTED_ROW_H,
+            CellContent {
+                name: &name,
+                value,
+                desc: desc.as_deref(),
+                chevron: false,
+                checked,
+                partial: false,
+            },
+        );
+        y += UNWANTED_STEP;
+    }
+    // More rows below: a quiet arrow under the last one in view.
+    if first + PRIVACY_ROWS < list.len() {
+        let size = 32.;
+        out.icon(
+            assets,
+            "chevron-down",
+            Rect::new(
+                ROW_X + (ROW_W - size) / 2.,
+                PANEL_TOP + PANEL_H - 24. - size,
+                size,
+                size,
+            ),
+            c(0xffffff, 0.5),
+        );
+    }
+}
+
+/// Privacy row `index` in the preview: kept off or LG's, and what that means.
+fn privacy_preview(out: &mut Scene, state: &State, assets: &Assets, index: usize) {
+    let language = state.preferences.language;
+    let blocker = index + 1 == PRIVACY_TEXT.len();
+    let on = privacy_on(state, index);
+    let icon = match (blocker, on) {
+        (true, _) => "shield",
+        (false, true) => "eye-off",
+        (false, false) => "eye",
+    };
+    badge(out, state, assets, icon, STAGE.y + 40., on);
+    let what = match (blocker, on) {
+        (true, true) => "setupPrivacyBlockerOn",
+        (true, false) => "setupPrivacyBlockerOff",
+        (false, true) => "setupPrivacyKeptOff",
+        (false, false) => "setupPrivacyAsLg",
+    };
+    preview_lines(out, assets, language.t(what), STAGE.y + 232.);
+    caption(
+        out,
+        assets,
+        language.t(PRIVACY_TEXT[index].0),
+        privacy_value(state, index),
+    );
+}
+
+/// Up to three centred lines of `value` in the preview, from `y`.
+fn preview_lines(out: &mut Scene, assets: &Assets, value: &str, y: f32) {
+    let body = text(26., 500, 0.);
+    for (n, line) in wrap(assets, value, body, STAGE.w - 32., 3)
+        .iter()
+        .enumerate()
+    {
+        out.text(
+            line.as_str(),
+            Rect::new(STAGE.x, y + n as f32 * 36., STAGE.w, 36.),
+            body,
+            c(0xffffff, 0.9),
+            true,
+        );
+    }
+}
+
+/// The preview's name and the line under it.
+fn caption(out: &mut Scene, assets: &Assets, name: &str, detail: &str) {
+    out.text(
+        tvos_settings_view::ellipsis_for_smart(assets, name, text(31., 600, 0.), LEFT_W - 48.),
+        Rect::new(LEFT + 24., CAPTION_Y, LEFT_W - 48., 44.),
+        text(31., 600, 0.),
+        WHITE,
+        true,
+    );
+    out.text(
+        tvos_settings_view::ellipsis_for_smart(assets, detail, text(25., 500, 0.), LEFT_W - 48.),
+        Rect::new(LEFT + 24., CAPTION_Y + 52., LEFT_W - 48., 40.),
+        text(25., 500, 0.),
+        c(0xffffff, 0.68),
+        true,
+    );
+}
+
+/// Splendid as Home: Splendid or LG's Home, as Settings › System › Splendid as Home turns it.
+fn home(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    title(
+        out,
+        assets,
+        language.t("setupHomeTitle"),
+        language.t("setupHomeHint"),
+    );
+    let on = state.setup_home_on();
+    for (index, (name, desc, splendid)) in [
+        ("setupHomeSplendid", "setupHomeSplendidDesc", true),
+        ("setupHomeLg", "setupHomeLgDesc", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupChoice(index),
+            ROW_TOP + index as f32 * 116.,
+            104.,
+            CellContent {
+                name: language.t(name),
+                value: None,
+                desc: Some(language.t(desc)),
+                chevron: false,
+                checked: on == splendid,
+                partial: false,
+            },
+        );
+    }
+}
+
+/// What the Home button will open with the choice in focus.
+fn home_preview(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let splendid = state.setup_shown_home();
+    badge(out, state, assets, "tv", STAGE.y + 40., splendid);
+    let what = if splendid {
+        "setupHomeSplendidPreview"
+    } else {
+        "setupHomeLgPreview"
+    };
+    preview_lines(out, assets, language.t(what), STAGE.y + 232.);
+}
+
 /// "Bright Data", or "Crypto miner" in the person's language.
 fn sdk_names(state: &State, families: &[String]) -> String {
     let language = state.preferences.language;
@@ -834,6 +1103,9 @@ fn sdk_names(state: &State, families: &[String]) -> String {
 
 /// The check's preview: the app in focus and what it does, what Block does, or what was found.
 fn unwanted_preview(out: &mut Scene, state: &State, assets: &Assets) {
+    if let Target::SetupPrivacy(index) = state.focus {
+        return privacy_preview(out, state, assets, index);
+    }
     let language = state.preferences.language;
     let rows = state.unwanted_rows();
     let row = match state.focus {
@@ -1079,10 +1351,12 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
         Step::HomeAssistant => "Home Assistant",
         Step::Unwanted => return unwanted_preview(out, state, assets),
         Step::Favorites => return home_row(out, state, assets),
+        Step::Home => language.t("setupHomeName"),
     };
     match step {
         Step::Welcome => language_preview(out, state, assets, now),
         Step::Sounds => sounds_preview(out, state, assets),
+        Step::Home => home_preview(out, state, assets),
         Step::HomeAssistant => ha_preview(out, state, assets),
         Step::Greeting => greeting_preview(out, state, assets, now),
         Step::Clock => clock_preview(out, state, assets, now),
@@ -1111,6 +1385,12 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
     } else if step == Step::HomeAssistant && !state.setup_ha_connected() {
         // How the sign-in goes, as Settings › Smart Home says it.
         state.ha_auth_status.as_str()
+    } else if step == Step::Home {
+        language.t(if state.setup_home_on() {
+            "stateOn"
+        } else {
+            "stateOff"
+        })
     } else {
         language.t("setupOnHome")
     };
@@ -1359,7 +1639,12 @@ fn sounds_preview(out: &mut Scene, state: &State, assets: &Assets) {
 /// The time in the format in focus, and the date under it.
 fn clock_preview(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     let language = state.preferences.language;
-    let time = language.clock(now, state.setup_shown_hour_24(), false);
+    // As Home shows it: with seconds while they are on.
+    let time = language.clock(
+        now,
+        state.setup_shown_hour_24(),
+        state.preferences.show_seconds,
+    );
     let style = heading_fixed(assets, 112., 700).tracking(-0.03);
     out.text(
         time,
@@ -1553,10 +1838,10 @@ fn buttons(out: &mut Scene, state: &State, assets: &Assets, step: Step) {
         (language.t("back"), Target::SetupBack)
     };
     let alone = state.setup.as_ref().is_some_and(|s| s.only.is_some());
+    let last = state.setup_neighbour(step, true).is_none();
     let primary = match step {
         Step::Welcome => language.t("setupStart"),
-        Step::Favorites => language.t("done"),
-        _ if alone => language.t("done"),
+        _ if alone || last => language.t("done"),
         _ => language.t("setupContinue"),
     };
     let items = [

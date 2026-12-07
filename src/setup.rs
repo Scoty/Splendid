@@ -1,11 +1,13 @@
 //! Setup: a few questions over Home (language, navigation sounds, greeting, clock, weather
-//! place, Home Assistant, a check for unwanted apps, favorite apps).
+//! place, Home Assistant, privacy and unwanted apps, favorite apps, Splendid as Home).
 //! It opens on the first start, when there is no settings file yet, and again from Settings ›
 //! General › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
 //! setup left halfway keeps what was picked; finishing or skipping it marks it done.
 //!
-//! The unwanted apps check (`src/unwanted.rs`) is a step while the root helper runs, and opens
-//! alone from Settings › System › Privacy › Found on this TV.
+//! The privacy step (what LG collects, LG's ad servers, and the unwanted apps check of
+//! `src/unwanted.rs`) is a step while the root helper runs; the unwanted apps check alone opens
+//! from Settings › System › Privacy › Found on this TV. Splendid as Home is the last step on a
+//! rooted TV whose webOS allows Home takeover.
 use crate::i18n::Language;
 use crate::model::App;
 use crate::smart_home::Command;
@@ -46,14 +48,17 @@ pub enum Step {
     Clock,
     Weather,
     HomeAssistant,
-    /// Apps that sell the TV's internet connection or mine crypto: reported, removed on two
-    /// presses of OK, and Block unwanted apps.
+    /// Privacy: apps that sell the TV's internet connection or mine crypto (reported, removed
+    /// on two presses of OK, and Block unwanted apps), then what LG collects and LG's ad
+    /// servers. Opened alone from Settings, only the unwanted apps check.
     Unwanted,
     Favorites,
+    /// Splendid as Home: Splendid takes over the Home button, or LG's Home stays.
+    Home,
 }
 
 impl Step {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Welcome,
         Self::Sounds,
         Self::Greeting,
@@ -62,6 +67,7 @@ impl Step {
         Self::HomeAssistant,
         Self::Unwanted,
         Self::Favorites,
+        Self::Home,
     ];
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
@@ -219,8 +225,8 @@ impl State {
         effects
     }
 
-    /// The steps this setup goes through: Home Assistant only while its add-on is on, the
-    /// unwanted apps check only while the root helper runs.
+    /// The steps this setup goes through: Home Assistant only while its add-on is on, privacy
+    /// only while the root helper runs, Splendid as Home only where it can be.
     pub fn setup_steps(&self) -> Vec<Step> {
         if let Some(only) = self.setup.as_ref().and_then(|s| s.only) {
             return vec![only];
@@ -230,9 +236,45 @@ impl State {
             .filter(|step| match step {
                 Step::HomeAssistant => self.addon_on(crate::addons::Addon::SmartHome),
                 Step::Unwanted => self.safety.is_some() || self.unwanted.is_some(),
+                Step::Home => self.setup_home_offered(),
                 _ => true,
             })
             .collect()
+    }
+
+    /// Splendid as Home can be offered: a rooted TV (the root helper runs, or root features
+    /// answer) whose webOS allows Home takeover, as far as the helper says.
+    pub fn setup_home_offered(&self) -> bool {
+        match &self.safety {
+            Some(status) => status.takeover_supported(),
+            None => self.root.is_some(),
+        }
+    }
+
+    /// Splendid is Home now (or is becoming it).
+    pub fn setup_home_on(&self) -> bool {
+        self.safety.as_ref().is_some_and(|status| status.enabled)
+    }
+
+    /// The privacy step opened in the setup, not alone from Settings: it lists what LG collects
+    /// and LG's ad servers after the unwanted apps check.
+    pub fn setup_privacy_full(&self) -> bool {
+        self.setup
+            .as_ref()
+            .is_some_and(|setup| setup.step == Step::Unwanted && setup.only.is_none())
+    }
+
+    /// The privacy step's rows from the top: the unwanted apps check's rows, Block unwanted
+    /// apps, then (in the setup) what LG collects and LG's ad servers.
+    pub fn setup_privacy_list(&self) -> Vec<Target> {
+        let mut list: Vec<Target> = (0..self.unwanted_rows().len())
+            .map(Target::SetupUnwanted)
+            .collect();
+        list.push(Target::SetupBlock);
+        if self.setup_privacy_full() {
+            list.extend((0..PRIVACY.len()).map(Target::SetupPrivacy));
+        }
+        list
     }
 
     /// The step after `step` (or before it, not `forward`) in this setup.
@@ -283,10 +325,13 @@ impl State {
             Step::HomeAssistant if self.setup_ha_connected() => Target::SetupNext,
             Step::HomeAssistant if !self.ha_servers.is_empty() => Target::SetupHaServer(0),
             Step::HomeAssistant => Target::SetupHaAddress,
-            Step::Unwanted if self.unwanted_rows().is_empty() => Target::SetupNext,
-            Step::Unwanted => Target::SetupUnwanted(0),
+            Step::Unwanted if !self.unwanted_rows().is_empty() => Target::SetupUnwanted(0),
+            // In the setup, the first of its settings; alone, nothing was found: Done.
+            Step::Unwanted if setup.only.is_none() => Target::SetupBlock,
+            Step::Unwanted => Target::SetupNext,
             Step::Favorites if self.setup_apps().is_empty() => Target::SetupNext,
             Step::Favorites => Target::SetupApp(setup.grid_focus.min(self.setup_apps().len() - 1)),
+            Step::Home => Target::SetupChoice(usize::from(!self.setup_home_on())),
         }
     }
 
@@ -403,8 +448,15 @@ impl State {
                 matches!(self.focus, Target::SetupPlace(_))
                     || self.setup_shown_unit() != self.preferences.temperature_unit
             }
+            Step::Home => self.setup_shown_home() != self.setup_home_on(),
             Step::HomeAssistant | Step::Unwanted | Step::Favorites => false,
         }
+    }
+
+    /// Splendid as Home: the choice in focus (Splendid first, LG's Home second), else Home now.
+    pub fn setup_shown_home(&self) -> bool {
+        self.setup_focused_choice(Step::Home)
+            .map_or(self.setup_home_on(), |index| index == 0)
     }
 
     /// Identity of what the step's preview shows; a change fades it in. Typing a name is
@@ -433,7 +485,7 @@ impl State {
             Step::Unwanted => {
                 // The row in focus and what it says.
                 format!("{:?}", self.focus).hash(&mut h);
-                self.preferences.privacy.block_unwanted.hash(&mut h);
+                format!("{:?}", self.preferences.privacy).hash(&mut h);
                 if let Target::SetupUnwanted(index) = self.focus
                     && let Some(row) = self.unwanted_rows().get(index)
                 {
@@ -442,6 +494,7 @@ impl State {
                 }
             }
             Step::Favorites => self.setup_chosen().hash(&mut h),
+            Step::Home => self.setup_shown_home().hash(&mut h),
         }
         Some((step, h.finish()))
     }
@@ -460,6 +513,13 @@ impl State {
                 setup.grid_focus = index;
                 setup.reveal(index, count);
             }
+        }
+        // The privacy row Up from the buttons returns to.
+        if let Some(at) = self.setup_privacy_list().iter().position(|t| *t == target)
+            && let Some(setup) = self.setup.as_mut()
+            && setup.step == Step::Unwanted
+        {
+            setup.grid_focus = at;
         }
         self.dirty = true;
     }
@@ -534,6 +594,27 @@ impl State {
                 return vec![];
             }
             if matches!(self.focus, Target::SetupApp(_)) {
+                return vec![];
+            }
+        }
+        // The privacy rows are a list that scrolls: Up and Down go row by row, past the ones
+        // out of view, and Down from the last row reaches Continue.
+        if setup.step == Step::Unwanted {
+            let list = self.setup_privacy_list();
+            let back_to = setup.grid_focus.min(list.len().saturating_sub(1));
+            let next = match (list.iter().position(|t| *t == self.focus), direction) {
+                (Some(at), Direction::Up) => Some(list.get(at.wrapping_sub(1)).cloned()),
+                (Some(at), Direction::Down) => {
+                    Some(Some(list.get(at + 1).cloned().unwrap_or(Target::SetupNext)))
+                }
+                (Some(_), _) => Some(None),
+                (None, Direction::Up) if !list.is_empty() => Some(list.get(back_to).cloned()),
+                _ => None,
+            };
+            if let Some(next) = next {
+                if let Some(next) = next {
+                    self.setup_focus(next);
+                }
                 return vec![];
             }
         }
@@ -641,6 +722,7 @@ impl State {
                         };
                     }
                     Step::Clock => self.preferences.hour_24 = index == 1,
+                    Step::Home => return Some(self.setup_home_choose(index == 0)),
                     Step::Weather | Step::HomeAssistant | Step::Unwanted | Step::Favorites => {
                         return Some(vec![]);
                     }
@@ -716,6 +798,10 @@ impl State {
                 self.preferences.privacy.block_unwanted = !self.preferences.privacy.block_unwanted;
                 vec![Effect::Save]
             }
+            Target::SetupPrivacy(index) => match privacy_setting(index) {
+                Some(setting) => crate::shared_settings::activate(self, setting),
+                None => vec![],
+            },
             Target::SetupApp(index) => {
                 let Some(id) = self.setup_apps().get(index).map(|app| app.id.clone()) else {
                     return Some(vec![]);
@@ -734,6 +820,26 @@ impl State {
             _ => return None,
         };
         Some(effects)
+    }
+
+    /// Splendid as Home chosen (or LG's Home), as Settings › System › Splendid as Home does it:
+    /// taking over at once, giving Home back to LG only on a second OK.
+    fn setup_home_choose(&mut self, splendid: bool) -> Vec<Effect> {
+        let on = self.setup_home_on();
+        if splendid && !on {
+            let language = self.preferences.language;
+            self.notify(language.t("setupHomeMaking"));
+            vec![Effect::Safety("enable")]
+        } else if !splendid && on {
+            let language = self.preferences.language;
+            if self.confirmed(&Target::SetupChoice(1), language.t("setupHomeGiveBack")) {
+                vec![Effect::Safety("disable")]
+            } else {
+                vec![]
+            }
+        } else {
+            vec![]
+        }
     }
 
     /// Back: the step before; on the first step, back to Settings when opened from there. On
@@ -831,4 +937,19 @@ impl State {
     pub fn setup_animating(&self) -> bool {
         self.setup.as_ref().is_some_and(Setup::animating) || self.setup_closing.is_some()
     }
+}
+
+/// What LG collects and LG's ad servers, as the setup's privacy step lists them (ids in the
+/// shared settings schema, Settings › System › Privacy).
+pub const PRIVACY: [&str; 5] = [
+    "privacy.viewing",
+    "privacy.ads",
+    "privacy.reports",
+    "privacy.logs",
+    "privacy.blocker",
+];
+
+/// The schema's setting for privacy row `index`.
+pub fn privacy_setting(index: usize) -> Option<&'static splendid_protocol::settings::Setting> {
+    splendid_protocol::settings::find(PRIVACY.get(index)?)
 }

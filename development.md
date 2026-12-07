@@ -98,8 +98,8 @@ the keyboard first; Weather Location then returns to its parent Location row, HD
 that HDMI row, and the Background gallery to Background in the sidebar. Back from the sidebar
 focuses the Settings tab, then returns Home. **System** in the sidebar groups **Refresh apps & inputs**
 and the vector power-icon **Quit app** action separately from General preferences.
-The **Clock** subpage contains **Clock format** (12-hour or 24-hour) and **Time format** (`HH:MM`
-or `HH:MM:SS`, defaulting to `HH:MM`). Choosing a format returns to its row in Clock, and Back
+The **Clock** subpage contains **Clock format** (12-hour or 24-hour, defaulting to 24-hour) and
+**Time format** (`HH:MM` or `HH:MM:SS`, defaulting to `HH:MM:SS`). Choosing a format returns to its row in Clock, and Back
 from Clock restores its General row. With seconds shown, the header clock redraws once per second
 instead of once per minute. Existing saved hour and seconds preferences are retained.
 General has an **App names** subpage with independent **Show on Home** and **Show on Apps** toggles.
@@ -129,7 +129,8 @@ System text events update app/location queries; Done/Back stops editing and rest
 
 Splendid opens a short setup over Home when it starts without a settings file (a fresh install):
 language, navigation sounds (on or off), the greeting (Classic or Rude, and an optional name),
-the 12- or 24-hour clock, the weather place and unit, Home Assistant, and the favorite apps. Each choice is saved as it is made. Done or
+the 12- or 24-hour clock, the weather place and unit, Home Assistant, privacy, the favorite apps and
+Splendid as Home. Each choice is saved as it is made. Done or
 **Skip setup** clears `setup_pending` in `preferences.json`, so it never opens again by itself; a
 file saved before the setup existed has no such key and reads as done, so an update never asks.
 Each step is laid out like Settings: on the left a glass panel previews only that step's setting
@@ -143,12 +144,22 @@ network or a typed address on the right, the phone sign-in QR code (or the token
 preview's place on the left. Its listener runs only while the step shows. Signed in, the step
 shows the connection and the Smart Home tab switch, previewed in Home's tabs. Continue leaves it
 unconnected; with the Home Assistant add-on off the step is left out.
+The **Privacy** step shows while the root helper runs: apps that sell the TV's connection or mine
+crypto and **Block unwanted apps** first, then what LG collects (viewing information, ad tracking,
+usage reports, log uploads) and **Block LG's ad servers**, the same settings as Settings › System ›
+Privacy. Four rows show at a time and the list scrolls with focus; apps the first check finds take
+focus. Opened alone from Settings › System › Privacy, the step shows only the apps.
+**Splendid as Home** is the last step where the takeover is supported (the root helper on webOS 25
+or 26, or root without the helper yet). OK on Splendid as Home takes Home over as Settings › System
+› Splendid as Home does; giving Home back to LG asks for a second OK.
 The favorite apps step shows Home's row, at two thirds of its size, in a tray above the grid. The
 previews are still between changes (a 0.18 s fade on a new value), so the setup does not animate
 while idle, and nothing is fetched for a place that is only in focus.
 Back steps back; on the first step it does nothing on a first start and returns to Settings when
 the setup was opened from **Settings › General › Run setup again**. Favorites start from Home's
-current six; picking more makes the Home row scroll, as before. Scripted desktop runs
+current six; picking more makes the Home row scroll, as before. Until favorites are chosen, Home's
+six are Netflix, YouTube, Apple TV, Max, Prime Video and SkyShowtime where installed, then other
+apps in the TV's order, never Disney+ or Live TV. Scripted desktop runs
 (`--script`) start on Home; the `setup` action opens the setup:
 `pnpm dev --preferences /tmp/p.json --script 'setup,enter' --screenshot .build/setup.png`.
 
