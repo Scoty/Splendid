@@ -153,7 +153,10 @@ A small server for a home server or NAS (Docker): every TV's health, logs, scree
 on one page, with restart, roll back, remote keys and build installs; a **Metrics** tab like
 GlassHouse's (per-core CPU, temperature, memory, network, storage and flash health, each HDMI
 input's signal, the Magic Remote, watch time, system info, and 24 hours of charts); and every
-setting of the TV's Settings. See [docs/REMOTE.md](docs/REMOTE.md).
+setting of the TV's Settings. It can also put every TV in **Home Assistant** over MQTT (also from
+GlassHouse): its settings, what is on screen, an app list to open, the remote's keys and battery,
+and its health, through MQTT discovery, with TLS if you want it. See
+[docs/REMOTE.md](docs/REMOTE.md).
 
 ![Server](docs/screenshots/server.jpg)
 
@@ -261,6 +264,8 @@ More in [development.md](development.md), [docs/ARCHITECTURE.md](docs/ARCHITECTU
   YouTube sign-in reads only your watch history; its token stays on the TV.
 - Settings, favorites and tokens stay in a local JSON file on the TV. The remote server keeps TV
   tokens only as hashes.
+- Home Assistant over MQTT is off unless you give the server a broker. Then your broker gets each
+  TV's settings, what is on screen and its health, and keeps the last of each.
 - No API keys are built in. Ratings come from your own Jellyfin server's plugin.
 - Weather uses the location you choose, never IP geolocation.
 

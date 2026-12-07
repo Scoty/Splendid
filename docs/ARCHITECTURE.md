@@ -21,7 +21,7 @@
 | `src/`            | `splendid`           | MIT              | The launcher. Rust 2024, SDL2 (SDL-webOS), OpenGL ES 2 with a draw-list renderer: `State` → `view::scene` → `Renderer`. Text and icons are vector meshes (`vector-geometry`, `tools/vector-assets`). |
 | `helper/`         | `splendid-helper`    | MIT              | Root helper: Home takeover, the safety-net supervisor, TV telemetry, the remote agent, `splendidctl`'s backend.                                                                                      |
 | `protocol/`       | `splendid-protocol`  | MIT              | Messages between the TV agent and the server; telemetry parsers shared by the helper and the launcher.                                                                                               |
-| `server/`         | `splendid-server`    | MIT              | Remote debugging and control server (axum), with its web page and Docker image.                                                                                                                      |
+| `server/`         | `splendid-server`    | MIT              | Remote debugging and control server (axum), with its web page and Docker image; its MQTT bridge (`bridge.rs`, `mqtt.rs`) puts every TV in Home Assistant.                                            |
 | `tv/`             | shell                | MIT              | Boot hook, `splendidctl` (with a pure-shell emergency restore), wake helper.                                                                                                                         |
 | `extras/player/`  | web app              | MIT              | The web player: Jellyfin, Plex, YouTube and music on every supported webOS, with Skip Intro (`skip.js`).                                                                                             |
 | `extras/aerials/` | web app              | MIT              | Full-screen aerial videos.                                                                                                                                                                           |
@@ -95,7 +95,9 @@ privileges of their own. Started as an app, the launcher runs jailed, not as roo
 run as root: webOS starts a native app under LG Home's id as root with no jailer. So it opens the
 files it writes in folders others can write (the inbox, its logs) without following links, and
 bounds the pictures it decodes. Details: [SAFETY-NET.md](SAFETY-NET.md). The agent
-connects out to the server ([REMOTE.md](REMOTE.md)).
+connects out to the server ([REMOTE.md](REMOTE.md)). Home Assistant reaches the TVs through the
+server, never directly: the server's MQTT bridge turns each TV's settings schema, telemetry and
+Metrics read into MQTT discovery, and Home Assistant's commands into the agent's typed commands.
 
 ## Players
 
