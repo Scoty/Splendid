@@ -254,7 +254,8 @@ impl Reader {
 }
 
 fn storage(system: &impl System) -> Storage {
-    let mounts = system::read(system, "/proc/mounts", 1024 * 1024)
+    // /proc/mounts is a link to self/mounts, and system::read follows no links.
+    let mounts = system::read(system, "/proc/self/mounts", 1024 * 1024)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
     let partitions = parse::partitions(&mounts)

@@ -2959,9 +2959,11 @@ mod metrics {
         f.put("/proc/sys/kernel/osrelease", b"5.4.268\n");
         fs::create_dir_all(f.p("/mnt/lg/appstore")).unwrap();
         f.put(
-            "/proc/mounts",
+            "/proc/self/mounts",
             b"/dev/mmcblk0p30 /mnt/lg/appstore ext4 rw 0 0\n",
         );
+        // As on the TV: /proc/mounts is only a link.
+        std::os::unix::fs::symlink("self/mounts", f.p("/proc/mounts")).unwrap();
         f.put("/proc/77/comm", b"surface-manager\n");
         f.put("/proc/77/statm", b"50000 2560 0 0 0 0 0\n");
         replies(&f);
@@ -3223,6 +3225,51 @@ mod remote_keys {
     }
 
     const PERIODIC: u64 = 30 * 60_000;
+
+    /// Seen on the C4: "As LG has it" lost LG's Netflix entry when the TV turned the write away.
+    #[test]
+    fn a_refused_give_back_keeps_lgs_value_until_the_tv_takes_it() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        let held_list = sets[sets.len() - 1]["settings"]["mapping_info"].clone();
+        assert_eq!(
+            entry(&held_list, "netflix")["app_id"],
+            "youtube.leanback.v4"
+        );
+
+        // Back to LG's, and the TV refuses the write.
+        choose(&f, json!({"netflix": "lg"}));
+        webos11(&f, held_list.clone());
+        f.reply(
+            "setSystemSettings",
+            Ok(json!({"returnValue": false, "errorText": "refused"})),
+        );
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms(), false);
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(
+            journal["held"]["netflix"]["lg"],
+            entry(&lg_list(), "netflix").clone()
+        );
+        let status = crate::remote_keys::read_status(&f).unwrap();
+        assert_eq!(status.held, ["netflix"].map(String::from));
+        assert!(status.error.is_some_and(|e| e.contains("refused")));
+
+        // The check a minute later gives it back, and then nothing is left.
+        webos11(&f, held_list);
+        f.advance(60_000);
+        keeper.step(&f, f.uptime_ms(), false);
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets[sets.len() - 1]["settings"]["mapping_info"], lg_list());
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
 
     #[test]
     fn older_key_filters_are_left_alone() {

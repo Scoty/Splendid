@@ -12,7 +12,7 @@
 //!   The level comes from `com.webos.service.mrcu/getDeviceInfo` (`batteryLevel`).
 //! - System: `/var/run/nyx/device_info.json` (never `nduid`), `/var/luna/preferences/
 //!   environmentCondition`, `/etc/starfish-release`, `getSystemProperties`.
-//! - Storage: `/proc/mounts` + `statvfs`; eMMC `life_time` and `pre_eol_info`.
+//! - Storage: `/proc/self/mounts` + `statvfs`; eMMC `life_time` and `pre_eol_info`.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -724,7 +724,7 @@ pub fn pre_eol(text: &str) -> Option<u8> {
         .filter(|v| (1..=3).contains(v))
 }
 
-/// Writable storage from `/proc/mounts`: one entry per block device, at its shortest mount
+/// Writable storage from `/proc/self/mounts`: one entry per block device, at its shortest mount
 /// point (LG mounts some partitions several times). Read-only images, memory filesystems and
 /// loop devices are left out.
 pub fn partitions(mounts: &str) -> Vec<(String, String)> {
