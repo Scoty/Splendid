@@ -4501,6 +4501,82 @@ fn default_favorites_take_max_and_skyshowtime_and_leave_out_disney_and_live_tv()
 }
 
 #[test]
+fn the_privacy_step_lists_lg_data_and_ad_servers_after_unwanted_apps() {
+    let mut state = ready();
+    state.safety = Some(Default::default());
+    state.unwanted = Some(splendid_protocol::unwanted::Board {
+        checked: 12,
+        block: true,
+        ..Default::default()
+    });
+    state.open_setup(false);
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Unwanted {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    assert!(shows(&state, "Privacy"));
+    // Block unwanted apps first, then what LG collects and LG's ad servers.
+    assert_eq!(state.focus, Target::SetupBlock);
+    assert_eq!(
+        state.setup_privacy_list(),
+        [
+            Target::SetupBlock,
+            Target::SetupPrivacy(0),
+            Target::SetupPrivacy(1),
+            Target::SetupPrivacy(2),
+            Target::SetupPrivacy(3),
+            Target::SetupPrivacy(4),
+        ]
+    );
+    // Down walks the list, keeping the row in focus in view, then reaches the buttons.
+    for index in 0..crate::setup::PRIVACY.len() {
+        state.direction(Direction::Down, &controls(&state));
+        assert_eq!(state.focus, Target::SetupPrivacy(index));
+        assert!(
+            controls(&state)
+                .iter()
+                .any(|c| c.target == Target::SetupPrivacy(index))
+        );
+    }
+    assert!(shows(&state, "Block LG's ad servers"));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::SetupNext);
+    // Up from the buttons comes back to the row it left.
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::SetupPrivacy(4));
+    // OK changes the setting, as Settings › System › Privacy does.
+    for (index, setting) in crate::setup::PRIVACY.iter().enumerate() {
+        let setting = splendid_protocol::settings::find(setting).unwrap();
+        let before = crate::shared_settings::value(&state, setting);
+        state.focus = Target::SetupPrivacy(index);
+        state.activate();
+        assert_ne!(
+            crate::shared_settings::value(&state, setting),
+            before,
+            "{}",
+            setting.id
+        );
+    }
+    // Opened alone (from the unwanted apps notice), the step stays about the apps.
+    let mut alone = ready();
+    alone.safety = Some(Default::default());
+    alone.unwanted = state.unwanted.clone();
+    alone.open_setup_step(crate::setup::Step::Unwanted, Target::Setting(0));
+    assert!(!alone.setup_privacy_full());
+    assert!(
+        !controls(&alone)
+            .iter()
+            .any(|c| matches!(c.target, Target::SetupPrivacy(_)))
+    );
+}
+
+#[test]
 fn first_setup_cannot_be_backed_out_of_but_can_be_skipped() {
     let mut state = ready();
     state.preferences.setup_pending = true;
@@ -4597,7 +4673,7 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     // Every step draws its preview without a control of its own.
     for step in 0..crate::setup::Step::ALL.len() {
         let mut state = ready();
-        // The root helper's check is a step too.
+        // The root helper's privacy step is a step too.
         state.unwanted = Some(Default::default());
         state.open_setup(false);
         for _ in 0..step {
@@ -6125,8 +6201,8 @@ fn setup_checks_for_unwanted_apps_while_the_root_helper_runs() {
         state.focus = Target::SetupNext;
         state.activate();
     }
-    // Nothing heard yet: "Checking…", focus on Continue.
-    assert_eq!(state.focus, Target::SetupNext);
+    // Nothing heard yet: "Checking…" under Block unwanted apps, which has focus.
+    assert_eq!(state.focus, Target::SetupBlock);
     let shows = |state: &State, wanted: &str| {
         scene(state)
             .draw
@@ -6134,14 +6210,14 @@ fn setup_checks_for_unwanted_apps_while_the_root_helper_runs() {
             .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
     };
     assert!(shows(&state, "Checking your apps…"));
+    assert!(shows(&state, "Privacy"));
     // Nothing found: said plainly, and Block unwanted apps is there, on.
     state.unwanted = Some(splendid_protocol::unwanted::Board {
         checked: 41,
         block: true,
         ..Default::default()
     });
-    assert!(shows(&state, "No unwanted apps"));
-    assert!(shows(&state, "41 apps checked"));
+    assert!(shows(&state, "No unwanted apps · 41 apps checked"));
     assert!(
         controls(&state)
             .iter()
@@ -6216,6 +6292,57 @@ fn an_unwanted_app_is_removed_only_on_a_second_ok() {
             scan: false,
         })]
     );
+}
+
+#[test]
+fn apps_found_after_the_privacy_step_opens_take_focus() {
+    let dir = std::env::temp_dir().join(format!("splendid-found-late-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("inbox")).unwrap();
+    let mut state = ready();
+    state.safety = Some(Default::default());
+    state.open_setup(false);
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Unwanted {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Nothing heard yet: focus waits on Block unwanted apps.
+    let mut at = None;
+    assert!(!crate::unwanted::tick(&mut state, Some(&dir), &mut at));
+    assert_eq!(state.focus, Target::SetupBlock);
+    // The first answer finds an app: it comes first, and focus moves to it.
+    let board = splendid_protocol::unwanted::Board {
+        checked: 40,
+        apps: vec![unwanted_found("a.one", "One", "bright-data")],
+        ..Default::default()
+    };
+    std::fs::write(
+        dir.join("unwanted.json"),
+        serde_json::to_vec(&board).unwrap(),
+    )
+    .unwrap();
+    at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    crate::unwanted::tick(&mut state, Some(&dir), &mut at);
+    assert_eq!(state.focus, Target::SetupUnwanted(0));
+    // Later answers leave focus where the person put it.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::SetupBlock);
+    let more = splendid_protocol::unwanted::Board {
+        checked: 41,
+        apps: vec![
+            unwanted_found("a.one", "One", "bright-data"),
+            unwanted_found("b.two", "Two", "honeygain"),
+        ],
+        ..Default::default()
+    };
+    std::fs::write(
+        dir.join("unwanted.json"),
+        serde_json::to_vec(&more).unwrap(),
+    )
+    .unwrap();
+    at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    crate::unwanted::tick(&mut state, Some(&dir), &mut at);
+    assert_eq!(state.focus, Target::SetupBlock);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

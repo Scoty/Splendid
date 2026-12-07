@@ -1588,6 +1588,132 @@
     "zh": "已从这台电视移除",
     "pt": "Removido desta TV"
   },
+  "setupPrivacyTitle": {
+    "en": "Privacy",
+    "de": "Privatsphäre",
+    "es": "Privacidad",
+    "zh": "隐私",
+    "pt": "Privacidade"
+  },
+  "setupPrivacyHint": {
+    "en": "Keep off what LG collects, and keep out apps that sell this TV's internet connection or mine crypto.",
+    "de": "Halte fern, was LG sammelt, und Apps, die die Internetverbindung dieses Fernsehers verkaufen oder Krypto schürfen.",
+    "es": "Mantén desactivado lo que recopila LG y fuera las apps que venden la conexión a internet de este televisor o minan criptomonedas.",
+    "zh": "关闭 LG 收集的信息，并阻止出售这台电视网络连接或用它挖矿的应用。",
+    "pt": "Mantenha desligado o que a LG coleta e longe os apps que vendem a conexão de internet desta TV ou mineram cripto."
+  },
+  "setupPrivacyViewing": {
+    "en": "Viewing information",
+    "de": "Sehgewohnheiten",
+    "es": "Información de visualización",
+    "zh": "观看信息",
+    "pt": "Informações de visualização"
+  },
+  "setupPrivacyViewingDesc": {
+    "en": "Live Plus and screen content recognition",
+    "de": "Live Plus und Erkennung der Bildschirminhalte",
+    "es": "Live Plus y reconocimiento del contenido en pantalla",
+    "zh": "Live Plus 与屏幕内容识别",
+    "pt": "Live Plus e reconhecimento do conteúdo na tela"
+  },
+  "setupPrivacyAds": {
+    "en": "Ad tracking",
+    "de": "Werbe-Tracking",
+    "es": "Seguimiento publicitario",
+    "zh": "广告跟踪",
+    "pt": "Rastreamento de anúncios"
+  },
+  "setupPrivacyAdsDesc": {
+    "en": "Personalised ads and ad cookies",
+    "de": "Personalisierte Werbung und Werbe-Cookies",
+    "es": "Anuncios personalizados y cookies publicitarias",
+    "zh": "个性化广告与广告 Cookie",
+    "pt": "Anúncios personalizados e cookies de anúncios"
+  },
+  "setupPrivacyReports": {
+    "en": "Usage reports",
+    "de": "Nutzungsberichte",
+    "es": "Informes de uso",
+    "zh": "使用情况报告",
+    "pt": "Relatórios de uso"
+  },
+  "setupPrivacyReportsDesc": {
+    "en": "Extra usage data and sharing with other companies",
+    "de": "Zusätzliche Nutzungsdaten und Weitergabe an andere Firmen",
+    "es": "Datos de uso adicionales y cesión a otras empresas",
+    "zh": "额外的使用数据及与其他公司共享",
+    "pt": "Dados extras de uso e compartilhamento com outras empresas"
+  },
+  "setupPrivacyLogs": {
+    "en": "Log uploads",
+    "de": "Log-Uploads",
+    "es": "Envío de registros",
+    "zh": "日志上传",
+    "pt": "Envio de logs"
+  },
+  "setupPrivacyLogsDesc": {
+    "en": "LG's debug and crash logs",
+    "de": "Fehler- und Absturzprotokolle von LG",
+    "es": "Registros de depuración y fallos de LG",
+    "zh": "LG 的调试与崩溃日志",
+    "pt": "Logs de depuração e de falhas da LG"
+  },
+  "setupPrivacyBlocker": {
+    "en": "Block LG's ad servers",
+    "de": "LGs Werbeserver blockieren",
+    "es": "Bloquear los servidores de anuncios de LG",
+    "zh": "拦截 LG 广告服务器",
+    "pt": "Bloquear servidores de anúncios da LG"
+  },
+  "setupPrivacyBlockerDesc": {
+    "en": "LG's ad, tracking and recognition servers, for every app",
+    "de": "LGs Werbe-, Tracking- und Erkennungsserver, für jede App",
+    "es": "Servidores de anuncios, seguimiento y reconocimiento de LG, para todas las apps",
+    "zh": "LG 的广告、跟踪与识别服务器，对所有应用生效",
+    "pt": "Servidores de anúncios, rastreamento e reconhecimento da LG, para todos os apps"
+  },
+  "setupPrivacyLg": {
+    "en": "LG's setting",
+    "de": "Wie bei LG",
+    "es": "Ajuste de LG",
+    "zh": "LG 的设置",
+    "pt": "Ajuste da LG"
+  },
+  "setupPrivacyOff": {
+    "en": "Kept off",
+    "de": "Bleibt aus",
+    "es": "Desactivado",
+    "zh": "保持关闭",
+    "pt": "Mantido desligado"
+  },
+  "setupPrivacyKeptOff": {
+    "en": "Splendid keeps it off and checks again after each switch-on and every hour, as LG turns some of it back on.",
+    "de": "Splendid hält es aus und prüft nach jedem Einschalten und jede Stunde erneut, da LG manches wieder einschaltet.",
+    "es": "Splendid lo mantiene desactivado y lo revisa tras cada encendido y cada hora, porque LG vuelve a activar parte.",
+    "zh": "Splendid 会保持关闭，并在每次开机后和每小时重新检查，因为 LG 会自行重新开启其中一部分。",
+    "pt": "O Splendid mantém desligado e verifica de novo a cada vez que a TV liga e a cada hora, pois a LG religa parte disso."
+  },
+  "setupPrivacyAsLg": {
+    "en": "Left as LG's menus have it.",
+    "de": "So, wie es in LGs Menüs eingestellt ist.",
+    "es": "Como lo tienen los menús de LG.",
+    "zh": "保持 LG 菜单中的设置。",
+    "pt": "Como está nos menus da LG."
+  },
+  "setupPrivacyBlockerOn": {
+    "en": "No app reaches LG's ad, tracking or recognition servers. LG's store, updates and the clock still work.",
+    "de": "Keine App erreicht LGs Werbe-, Tracking- oder Erkennungsserver. LGs Store, Updates und die Uhrzeit funktionieren weiter.",
+    "es": "Ninguna app llega a los servidores de anuncios, seguimiento o reconocimiento de LG. La tienda de LG, las actualizaciones y el reloj siguen funcionando.",
+    "zh": "任何应用都无法连接 LG 的广告、跟踪或识别服务器。LG 商店、更新和时钟仍可正常使用。",
+    "pt": "Nenhum app alcança os servidores de anúncios, rastreamento ou reconhecimento da LG. A loja da LG, as atualizações e o relógio continuam funcionando."
+  },
+  "setupPrivacyBlockerOff": {
+    "en": "Apps reach LG's ad servers as usual.",
+    "de": "Apps erreichen LGs Werbeserver wie gewohnt.",
+    "es": "Las apps llegan a los servidores de anuncios de LG como siempre.",
+    "zh": "应用可照常连接 LG 的广告服务器。",
+    "pt": "Os apps alcançam os servidores de anúncios da LG normalmente."
+  },
   "setupFavoritesTitle": {
     "en": "Choose your favorite apps",
     "de": "Wähle deine Lieblings-Apps",

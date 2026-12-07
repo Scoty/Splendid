@@ -129,7 +129,8 @@ System text events update app/location queries; Done/Back stops editing and rest
 
 Splendid opens a short setup over Home when it starts without a settings file (a fresh install):
 language, navigation sounds (on or off), the greeting (Classic or Rude, and an optional name),
-the 12- or 24-hour clock, the weather place and unit, Home Assistant, and the favorite apps. Each choice is saved as it is made. Done or
+the 12- or 24-hour clock, the weather place and unit, Home Assistant, privacy and the favorite apps.
+Each choice is saved as it is made. Done or
 **Skip setup** clears `setup_pending` in `preferences.json`, so it never opens again by itself; a
 file saved before the setup existed has no such key and reads as done, so an update never asks.
 Each step is laid out like Settings: on the left a glass panel previews only that step's setting
@@ -143,6 +144,11 @@ network or a typed address on the right, the phone sign-in QR code (or the token
 preview's place on the left. Its listener runs only while the step shows. Signed in, the step
 shows the connection and the Smart Home tab switch, previewed in Home's tabs. Continue leaves it
 unconnected; with the Home Assistant add-on off the step is left out.
+The **Privacy** step shows while the root helper runs: apps that sell the TV's connection or mine
+crypto and **Block unwanted apps** first, then what LG collects (viewing information, ad tracking,
+usage reports, log uploads) and **Block LG's ad servers**, the same settings as Settings › System ›
+Privacy. Four rows show at a time and the list scrolls with focus; apps the first check finds take
+focus. Opened alone from Settings › System › Privacy, the step shows only the apps.
 The favorite apps step shows Home's row, at two thirds of its size, in a tray above the grid. The
 previews are still between changes (a 0.18 s fade on a new value), so the setup does not animate
 while idle, and nothing is fetched for a place that is only in focus.
