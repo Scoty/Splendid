@@ -43,9 +43,16 @@ First Splendid release, built on Luma 2.2.160 (whose history is in its own repos
 
 - A short setup on first start: language, navigation sounds (moving onto On plays a sample
   click), greeting (Classic or Rude, and your name), 12- or 24-hour clock, weather place and
-  unit, Home Assistant, unwanted apps and your favorite apps (more than six scroll on Home). Each
-  step previews its setting as Home will show it. Run it again from Settings › General › Run
-  setup again.
+  unit, Home Assistant, privacy, your favorite apps (more than six scroll on Home) and, last,
+  Splendid as Home where the takeover is supported. Each step previews its setting as Home will
+  show it. Run it again from Settings › General › Run setup again.
+- The setup's Privacy step lists the unwanted apps found (they take focus) and Block unwanted
+  apps, then keeps off what LG collects and blocks LG's ad servers, as Settings › System ›
+  Privacy does. Splendid as Home starts on the current choice; giving Home back to LG needs a
+  second OK.
+- A new install shows a 24-hour clock with seconds, and Home's six favorites are Netflix,
+  YouTube, Apple TV, Max, Prime Video and SkyShowtime where installed, then other apps (never
+  Disney+ or Live TV).
 - Home Assistant in the setup: choose a server found on the network or enter its address, then
   scan the QR code with your phone and sign in (or use an access token). Continue skips it, and
   it is left out while the Home Assistant add-on is off.
