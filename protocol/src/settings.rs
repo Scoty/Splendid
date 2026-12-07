@@ -405,8 +405,12 @@ pub const TEXT_FONTS: &[Choice] = &[
     c("nunitosans", "Nunito Sans"),
     c("nunito", "Nunito"),
 ];
+/// Splendid's comes before LG's own screen saver at 2 minutes and less: LG's shortest Start-after
+/// time, and the C4's out of the box, is 3 minutes.
 pub const SCREENSAVER_MINUTES: &[Choice] = &[
     n(0, "Off"),
+    n(1, "1 min"),
+    n(2, "2 min"),
     n(5, "5 min"),
     n(10, "10 min"),
     n(15, "15 min"),
@@ -424,14 +428,6 @@ pub const SAVER_STYLES: &[Choice] = &[
     c("filament", "Filament"),
     c("rain", "Rain"),
     c("random", "Random"),
-];
-/// How long a drawn screensaver keeps LG's away, in minutes.
-pub const SAVER_RUN: &[Choice] = &[
-    n(15, "15 min"),
-    n(30, "30 min"),
-    n(60, "1 hour"),
-    n(120, "2 hours"),
-    n(240, "4 hours"),
 ];
 pub const UI_RESOLUTIONS: &[Choice] = &[
     c("auto", "Auto"),
@@ -839,7 +835,7 @@ pub const SETTINGS: &[Setting] = &[
         Appearance,
         "Start after",
         choice(SCREENSAVER_MINUTES),
-        pref("/screensaver_minutes", Raw::Number(10)),
+        pref("/screensaver_minutes", Raw::Number(2)),
     )
     .group("SCREENSAVER")
     .desc("Minutes without the remote before Splendid's screensaver starts on Home"),
@@ -848,7 +844,7 @@ pub const SETTINGS: &[Setting] = &[
         Appearance,
         "Style",
         choice(SAVER_STYLES),
-        pref("/saver/style", Raw::Text("wallpaper")),
+        pref("/saver/style", Raw::Text("starfield")),
     )
     .desc("Wallpaper clears Home away; the others are drawn on black"),
     s(
@@ -865,14 +861,6 @@ pub const SETTINGS: &[Setting] = &[
         pref("/saver/brightness", Raw::Number(100)),
     )
     .desc("Of the drawn screensavers"),
-    s(
-        "appearance.saver_run",
-        Appearance,
-        "Runs for",
-        choice(SAVER_RUN),
-        pref("/saver/run_minutes", Raw::Number(60)),
-    )
-    .desc("Then LG's screen saver takes over, which also cares for the panel"),
     s(
         "appearance.saver_preview",
         Appearance,

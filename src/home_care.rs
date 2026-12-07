@@ -203,8 +203,6 @@ impl State {
             && self.preferences.tv_saver_handoff
             && self.effective_background() == "video"
             && self.home_quiet()
-            // A drawn screensaver runs first, for its chosen time.
-            && !self.drawn_saver_due()
             && let Some(minutes) = self.saver_minutes
             && idle >= u64::from(minutes) * 60
         {
@@ -403,6 +401,8 @@ mod tests {
     fn video_hands_over_to_the_tv_screen_saver_and_a_key_brings_it_back() {
         let mut state = State::new(crate::model::Preferences::default());
         state.preferences.background = "video".into();
+        // No drawn screensaver in front of it (one runs first: screensaver tests).
+        state.preferences.saver.style = "wallpaper".into();
         state.saver_minutes = Some(5);
         assert!(state.idle_tick(true).is_empty());
         state.last_input = Instant::now() - std::time::Duration::from_secs(5 * 60);

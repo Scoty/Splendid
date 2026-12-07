@@ -1,23 +1,21 @@
-//! Splendid's screensaver: when it starts, which style, how it ends, and how long it keeps LG's
-//! screen saver away; and its page, Settings › Appearance › Screensaver. The drawn styles are in
-//! `saver.rs`.
+//! Splendid's screensaver: when it starts, which style and how it ends; and its page, Settings ›
+//! Appearance › Screensaver. The drawn styles are in `saver.rs`.
 //!
 //! After the chosen minutes without the remote on a quiet Home, the interface clears away (as OK
 //! on the video caption does). With the Wallpaper style that is all; with a drawn style the saver
-//! fades in over it on black. Any key ends it. While a drawn saver runs, for the chosen time,
-//! LG's screen saver is held back and the video wallpaper's hand-over to it waits; then LG's saver
-//! takes over as before, which also lets the TV run its panel care.
+//! fades in over it on black. Any key ends it. LG's own screen saver is never held back: it takes
+//! over at the TV's own Start-after time, as it would over any app, which also lets the TV run
+//! its panel care. So Splendid's shows only when its time is shorter than the TV's.
 use crate::saver::{self, Frame, Showing, Style};
 use crate::state::{Effect, State};
 use splendid_protocol::settings::{self, Setting};
 use std::time::Instant;
 
 /// The page's rows, by the shared schema's ids.
-const IDS: [&str; 5] = [
+const IDS: [&str; 4] = [
     "appearance.screensaver",
     "appearance.saver_style",
     "appearance.saver_brightness",
-    "appearance.saver_run",
     "appearance.saver_preview",
 ];
 pub const ROWS: usize = IDS.len();
@@ -79,9 +77,19 @@ pub fn value(state: &State, i: usize) -> String {
 
 /// Under a row: the schema's note, or why it does nothing now.
 pub fn note(state: &State, i: usize) -> String {
-    let off = state.preferences.screensaver_minutes == 0;
+    let minutes = u32::from(state.preferences.screensaver_minutes);
     match i {
-        0 if off => "Off: Home stays as it is, and LG's screen saver comes at the TV's time".into(),
+        0 if minutes == 0 => {
+            "Off: Home stays as it is, and LG's screen saver comes at the TV's time".into()
+        }
+        // LG's own takes over at the TV's time, so Splendid's must come before it.
+        0 if let Some(tv) = state.saver_minutes => {
+            if minutes < tv {
+                format!("Then LG's own screen saver at {tv} min, the TV's time")
+            } else {
+                format!("LG's own screen saver comes first, at {tv} min")
+            }
+        }
         STYLE_ROW => match Style::from_id(&state.preferences.saver.style) {
             Some(style) => style.about().into(),
             None if state.preferences.saver.style == "random" => {
@@ -89,7 +97,7 @@ pub fn note(state: &State, i: usize) -> String {
             }
             None => row(i).description.unwrap_or_default().into(),
         },
-        2..=4 if !drawn(state) => "For the drawn styles".into(),
+        2..=3 if !drawn(state) => "For the drawn styles".into(),
         _ => row(i).description.unwrap_or_default().into(),
     }
 }
@@ -163,18 +171,9 @@ impl State {
     }
 
     /// A drawn saver shows (and no key has ended it).
+    #[cfg(test)]
     pub fn saver_showing(&self) -> bool {
         self.saver.as_ref().is_some_and(|s| s.ended.is_none())
-    }
-
-    /// A drawn style is chosen and its time has not run out: LG's screen saver, and the video
-    /// wallpaper's hand-over to it, wait for it.
-    pub fn drawn_saver_due(&self) -> bool {
-        let minutes = u64::from(self.preferences.screensaver_minutes);
-        minutes > 0
-            && drawn(self)
-            && self.last_input.elapsed().as_secs()
-                < (minutes + u64::from(self.preferences.saver.run_minutes)) * 60
     }
 }
 

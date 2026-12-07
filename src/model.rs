@@ -313,24 +313,23 @@ impl RemoteKeys {
     }
 }
 
-/// Settings › Appearance › Screensaver: what Splendid's own screensaver draws (`src/saver.rs`).
+/// Settings › Appearance › Screensaver: what Splendid's own screensaver draws (`src/saver.rs`),
+/// until LG's own screen saver takes over at the TV's time. (`run_minutes`, how long a drawn one
+/// kept LG's away, is gone: files that have it still read.)
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Saver {
-    /// `wallpaper` (Home clears away), a drawn style's id, or `random`.
+    /// `wallpaper` (Home clears away), a drawn style's id (Starfield unless chosen), or `random`.
     pub style: String,
     /// Brightness of the drawn styles, 20-100 %.
     pub brightness: u8,
-    /// Minutes a drawn style keeps LG's screen saver away before it takes over.
-    pub run_minutes: u16,
 }
 
 impl Default for Saver {
     fn default() -> Self {
         Self {
-            style: "wallpaper".into(),
+            style: "starfield".into(),
             brightness: 100,
-            run_minutes: 60,
         }
     }
 }
@@ -343,11 +342,10 @@ impl Saver {
                 .any(|c| c.value.matches(&serde_json::Value::from(id)))
         };
         if !known(&self.style) {
-            self.style = "wallpaper".into();
+            self.style = Self::default().style;
         }
         self.style = self.style.to_ascii_lowercase();
         self.brightness = (self.brightness.clamp(20, 100) / 5) * 5;
-        self.run_minutes = self.run_minutes.clamp(5, 240);
     }
 }
 
@@ -638,7 +636,7 @@ impl Default for Preferences {
             phrase_title_pct: 100,
             phrase_subtitle_pct: 130,
             ui_sounds: true,
-            screensaver_minutes: 10,
+            screensaver_minutes: 2,
             saver: Saver::default(),
             ui_resolution: UiResolution::Qhd,
             auto_ui_cap: UiResolution::Uhd,

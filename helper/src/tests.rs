@@ -364,7 +364,6 @@ impl System for Fixture {
             | "releaseBlockSystemApp"
             | "createToast"
             | "setPreloadPolicy"
-            | "removeNopTimer"
             | "setSystemSettings" => {
                 json!({"returnValue": true})
             }
@@ -387,7 +386,7 @@ impl System for Fixture {
                     "hour": second / 3600, "minute": second / 60 % 60, "second": second % 60}})
             }
             "getSystemSettings" => {
-                json!({"returnValue": true, "settings": {"screenSaverTimer": "10"}})
+                json!({"returnValue": true, "settings": {}})
             }
             "getPanelUsageTime" => json!({"returnValue": true, "panelUsageTime": 28614}),
             "getConfigs" => json!({"returnValue": true, "configs": {}}),
@@ -1727,143 +1726,6 @@ fn luna_calls(f: &Fixture, method: &str) -> Vec<String> {
         .collect()
 }
 
-/// Ticks once a second for `seconds`, with the launcher `pid` beating.
-fn beating(f: &Fixture, s: &mut Supervisor<'_, Fixture>, pid: u32, seconds: u32) {
-    for _ in 0..seconds {
-        f.beat(pid, "0.1.0");
-        s.tick(&[]);
-        f.advance(1_000);
-    }
-}
-
-#[test]
-fn lg_screen_saver_is_held_off_only_while_the_launcher_asks_from_the_front() {
-    let f = Fixture::new();
-    let config = enabled(&f);
-    Home::new(&f).apply(&config, true).unwrap();
-    let mut s = supervisor(&f);
-    let pid = f.launcher();
-    beating(&f, &mut s, pid, 40);
-    assert!(
-        luna_calls(&f, "removeNopTimer").is_empty(),
-        "nothing held until asked"
-    );
-    let resets = |f: &Fixture| luna_calls(f, "removeNopTimer").len();
-
-    // Asked (the remote was used): the TV's 10-minute timer is restarted every 30 s.
-    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
-    beating(&f, &mut s, pid, 61);
-    let calls = luna_calls(&f, "removeNopTimer");
-    assert_eq!(calls.len(), 3, "{calls:?}");
-    assert!(calls[0].contains(r#""timerId":"[TIMER]ScreenSaver:600""#));
-    assert!(calls[0].contains(r#""option":"reset""#));
-
-    // Another app in front: never held for it.
-    *f.front.borrow_mut() = "com.netflix.app".into();
-    let before = resets(&f);
-    beating(&f, &mut s, pid, 90);
-    assert_eq!(resets(&f), before);
-    *f.front.borrow_mut() = HOME.into();
-    beating(&f, &mut s, pid, 31);
-    assert!(resets(&f) > before);
-
-    // Another launcher's pid (left by an earlier one) holds nothing.
-    f.put(safety::HOLD_SAVER, b"4242\n");
-    let before = resets(&f);
-    beating(&f, &mut s, pid, 60);
-    assert_eq!(resets(&f), before);
-
-    // Splendid's own screensaver is due: the launcher stops asking and LG's timer runs again.
-    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
-    beating(&f, &mut s, pid, 31);
-    system::remove(&f, safety::HOLD_SAVER).unwrap();
-    let before = resets(&f);
-    beating(&f, &mut s, pid, 120);
-    assert_eq!(resets(&f), before);
-
-    // A launcher whose beat stopped (hung, then killed) holds nothing.
-    f.advance(9_000);
-    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
-    for _ in 0..60 {
-        s.tick(&[]);
-        f.advance(1_000);
-    }
-    assert_eq!(resets(&f), before);
-}
-
-#[test]
-fn lg_home_in_front_is_never_held_and_a_tv_without_the_saver_is_left_alone() {
-    // Splendid as an ordinary app, behind LG's own Home (Home's id, nothing of ours mounted).
-    let f = Fixture::new();
-    let mut s = supervisor(&f);
-    let pid = f.spawn(
-        &format!("{DIR}/{EXE}"),
-        &[&format!("{DIR}/{EXE}"), r#"{"nid":"uk.scoty.splendid"}"#],
-    );
-    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
-    *f.front.borrow_mut() = HOME.into();
-    beating(&f, &mut s, pid, 61);
-    assert!(luna_calls(&f, "removeNopTimer").is_empty());
-    // In front: held from the next check (the TV restarted its timer at the change anyway).
-    *f.front.borrow_mut() = APP.into();
-    beating(&f, &mut s, pid, 30);
-    assert_eq!(luna_calls(&f, "removeNopTimer").len(), 1);
-
-    // LG's screen saver switched off: nothing to restart, and the setting is read again later.
-    let f = Fixture::new();
-    let mut s = supervisor(&f);
-    let pid = f.spawn(
-        &format!("{DIR}/{EXE}"),
-        &[&format!("{DIR}/{EXE}"), r#"{"nid":"uk.scoty.splendid"}"#],
-    );
-    *f.front.borrow_mut() = APP.into();
-    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
-    f.reply(
-        "getSystemSettings",
-        Ok(json!({"returnValue": true, "settings": {"screenSaverTimer": "0"}})),
-    );
-    beating(&f, &mut s, pid, 61);
-    assert!(luna_calls(&f, "removeNopTimer").is_empty());
-    assert_eq!(
-        luna_calls(&f, "getSystemSettings").len(),
-        1,
-        "kept 10 minutes"
-    );
-    f.advance(600_000);
-    beating(&f, &mut s, pid, 1);
-    // Read again: 10 minutes now, so it is held.
-    let calls = luna_calls(&f, "removeNopTimer");
-    assert_eq!(calls.len(), 1);
-    assert!(calls[0].contains("ScreenSaver:600"));
-}
-
-#[test]
-fn a_refused_screen_saver_restart_is_logged_once_and_tried_again_later() {
-    let f = Fixture::new();
-    let config = enabled(&f);
-    Home::new(&f).apply(&config, true).unwrap();
-    let mut s = supervisor(&f);
-    let pid = f.launcher();
-    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
-    for _ in 0..3 {
-        f.reply(
-            "removeNopTimer",
-            Ok(json!({"returnValue": false, "errorText": "unknown timer"})),
-        );
-    }
-    beating(&f, &mut s, pid, 300);
-    assert_eq!(luna_calls(&f, "removeNopTimer").len(), 1, "waits 5 minutes");
-    beating(&f, &mut s, pid, 1);
-    assert_eq!(luna_calls(&f, "removeNopTimer").len(), 2);
-    // The Start-after time is read again before each retry.
-    assert_eq!(luna_calls(&f, "getSystemSettings").len(), 2);
-    let log = String::from_utf8(f.read(safety::LOG)).unwrap();
-    assert_eq!(
-        log.matches("could not hold LG's screen saver off").count(),
-        1
-    );
-}
-
 #[test]
 fn home_preloading_is_off_while_splendid_holds_home_and_given_back_after() {
     let f = Fixture::new();
@@ -2246,14 +2108,14 @@ fn inbox_files_from_other_users_are_ignored() {
     assert!(safety::safe_mode(&f).is_none());
     assert!(Home::new(&f).mounted());
 
-    // A beat or hold-saver another user forged for the launcher's pid is not believed.
+    // A beat or relaunch pid another user forged for the launcher's pid is not believed.
     assert!(safety::read_beat(&f).is_some());
     chown(&f, safety::BEAT, 5000);
     assert!(safety::read_beat(&f).is_none());
-    f.put(safety::HOLD_SAVER, format!("{pid}\n").as_bytes());
-    assert_eq!(safety::read_pid(&f, safety::HOLD_SAVER), Some(pid));
-    chown(&f, safety::HOLD_SAVER, 5000);
-    assert_eq!(safety::read_pid(&f, safety::HOLD_SAVER), None);
+    f.put(safety::RELAUNCH_SIGNAL, format!("{pid}\n").as_bytes());
+    assert_eq!(safety::read_pid(&f, safety::RELAUNCH_SIGNAL), Some(pid));
+    chown(&f, safety::RELAUNCH_SIGNAL, 5000);
+    assert_eq!(safety::read_pid(&f, safety::RELAUNCH_SIGNAL), None);
 
     // A launcher running as its own user may write for itself.
     chown(&f, &format!("/proc/{pid}"), 5000);

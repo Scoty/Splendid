@@ -38,39 +38,19 @@ pub struct Heartbeat {
     dir: Option<PathBuf>,
     last: Option<Instant>,
     version: String,
-    /// `inbox/hold-saver` holds this launcher's pid.
-    holding: bool,
 }
 
 impl Heartbeat {
     pub fn new(dir: Option<PathBuf>) -> Self {
+        // Older launchers asked root to hold LG's screen saver back through this file; nothing
+        // asks any more, so one left by a launcher that ended without its goodbye goes too.
+        if let Some(dir) = &dir {
+            let _ = std::fs::remove_file(inbox(dir).join("hold-saver"));
+        }
         Self {
             dir,
             last: None,
             version: build_identity(),
-            holding: false,
-        }
-    }
-
-    /// Asks the supervisor to keep LG's screen saver away (`inbox/hold-saver` holds this
-    /// launcher's pid while `hold`), or stops asking. Written only when it changes. The supervisor
-    /// acts on it only while this launcher beats in front.
-    pub fn hold_saver(&mut self, hold: bool) {
-        let Some(dir) = &self.dir else { return };
-        if hold == self.holding {
-            return;
-        }
-        let path = inbox(dir).join("hold-saver");
-        let done = if hold {
-            write_inbox(&path, &format!("{}\n", std::process::id())).is_ok()
-        } else {
-            match std::fs::remove_file(&path) {
-                Ok(()) => true,
-                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-            }
-        };
-        if done {
-            self.holding = hold;
         }
     }
 
@@ -150,7 +130,6 @@ pub fn announce_relaunch_signal(dir: Option<&Path>) {
 /// Records a normal end, so the supervisor does not count the next start as a crash.
 pub fn goodbye(dir: Option<&Path>) {
     if let Some(dir) = dir {
-        let _ = std::fs::remove_file(inbox(dir).join("hold-saver"));
         let _ = write_inbox(
             &inbox(dir).join("bye"),
             &format!("{}\n", std::process::id()),

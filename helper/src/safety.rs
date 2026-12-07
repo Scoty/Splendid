@@ -41,9 +41,6 @@ pub const BEAT: &str = "/var/run/splendid/inbox/beat";
 pub const BYE: &str = "/var/run/splendid/inbox/bye";
 /// The pid of a launcher that takes SIGUSR1 as "relaunched" (builds that do write it at start).
 pub const RELAUNCH_SIGNAL: &str = "/var/run/splendid/inbox/relaunch";
-/// The pid of a launcher that wants LG's screen saver kept away: from the last key until its own
-/// screensaver is due. The supervisor restarts LG's idle timer while that launcher beats in front.
-pub const HOLD_SAVER: &str = "/var/run/splendid/inbox/hold-saver";
 pub const STARTS: &str = "/var/run/splendid/starts";
 pub const RELEASED: &str = "/var/run/splendid/released";
 pub const DEGRADED: &str = "/var/run/splendid/degraded";
@@ -135,7 +132,7 @@ pub fn read_beat(system: &impl System) -> Option<Beat> {
     written_by(system, owner, beat.pid).then_some(beat)
 }
 
-/// A pid left in the inbox (`hold-saver`, `relaunch`), when root or that process wrote it.
+/// A pid left in the inbox (`relaunch`), when root or that process wrote it.
 pub fn read_pid(system: &impl System, path: &str) -> Option<u32> {
     let (text, owner) = system::text_and_owner(system, path)?;
     let pid = text.parse().ok()?;
