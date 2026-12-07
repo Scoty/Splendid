@@ -60,6 +60,13 @@
   and LG's Game Optimizer settings act on the input on screen, so only the server page shows
   them; the launcher never reads them. Game Optimizer for Moonlight is the helper's
   (`helper/src/game.rs`), journalled in `/var/lib/splendid/game.json`.
+- **Screensavers** (`src/screensaver.rs`, drawn by `src/saver.rs`): after
+  `screensaver_minutes` on a quiet Home the interface clears away and, unless the style is the
+  wallpaper, a drawn saver fades in over everything at 30 frames a second. Each style is a pure
+  function of the time since it started and a seed (no state between frames), so the Settings
+  preview draws the same one in miniature. While one shows, LG's screen saver stays held and the
+  video wallpaper's hand-over to it waits, for `saver.run_minutes`; the video itself stops under
+  it. Lines are `Draw::Segment` (a capsule at any angle, optionally glowing).
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 

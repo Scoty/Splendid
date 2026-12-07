@@ -111,6 +111,17 @@ Sound. A change LG's own menu would grey out is refused. New in Splendid: Game O
 Moonlight (Settings › System › Game, also on the server page) switches the picture to LG's Game
 Optimizer while Moonlight streams and puts your picture mode back after. Needs root.
 
+**Screensavers** (also from GlassHouse)
+
+After the chosen minutes without the remote on Home, the interface clears away to the wallpaper,
+or one of six screensavers drawn on black by Splendid itself: Clock, Starfield, Bokeh,
+Tesseract, Filament and Rain, or a different one each time. Like GlassHouse's they never stand
+still, start somewhere new each time and turn their colours round the whole wheel every five
+minutes, to spare the OLED panel. Choose the style, its brightness and how long it runs before
+LG's own screen saver takes over (which also lets the TV look after the panel) under Settings ›
+Appearance › Screensaver, with a live preview, or from the server page. Any key ends it. They
+show only while Splendid is on screen; LG's screen saver itself is left as it is.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net
