@@ -63,8 +63,9 @@ try {
     return state;
   };
   const home = await scenario('home', 'down');
-  // The redesigned Home selects HDMI 2 after one Down from its hero.
-  assert.deepEqual(home.focus, { Input: 'com.webos.app.hdmi2' });
+  // One Down from Home's hero selects the nearest input circle: HDMI 1, the leftmost, as the
+  // inputs read HDMI 1, HDMI 2 from left to right.
+  assert.deepEqual(home.focus, { Input: 'com.webos.app.hdmi1' });
   const hidden = await scenario('apps', 'apps,down,down,menu,down,enter');
   assert.ok(hidden.preferences.hidden.includes('netflix'));
   assert.deepEqual(hidden.focus, { App: 'youtube.leanback.v4' });
