@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod pairing;
 pub mod settings;
 pub mod telemetry;
+pub mod unwanted;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
