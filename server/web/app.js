@@ -10,6 +10,8 @@ const state = {
   follow: null,
   source: 'launcher',
   socket: null,
+  /** The TV whose page is mounted. */
+  shown: null,
   // TVs that asked to connect from the TV, waiting for approval here.
   requests: [],
   // LG TVs found on the network (null until the first search this visit).
@@ -240,10 +242,17 @@ async function route() {
   readPairLink();
   if (!token()) return showPair();
   connect();
-  const match = location.hash.match(/^#\/tv\/([A-Za-z0-9-]+)$/);
+  const shown = shownDevice();
   try {
-    if (match) await showDevice(match[1]);
-    else await showDevices();
+    if (!shown) {
+      state.shown = null;
+      await showDevices();
+    } else if (state.shown === shown.id && document.getElementById('page-tabs')) {
+      showTab(shown.id, shown.tab);
+    } else {
+      await showDevice(shown.id);
+      showTab(shown.id, shown.tab);
+    }
   } catch (error) {
     fail(error);
   }
@@ -700,6 +709,7 @@ async function showDevice(id) {
   const list = await api('GET', '/api/devices');
   const meta = list.devices.find((x) => x.id === id) || {};
   state.devices.set(id, Object.assign(known, d, { id, name: meta.name }));
+  state.shown = id;
   const k = (key, label) =>
     h(
       'button',
@@ -720,9 +730,10 @@ async function showDevice(id) {
       { class: 'enter' },
       h('h1', { class: 'title' }, h('span', { class: 'dot', id: 'dot' }), meta.name || id),
       h('p', { class: 'lead', id: 'subtitle' }),
+      deviceTabs(id),
       h(
         'div',
-        { class: 'cols' },
+        { class: 'cols', id: 'tab-control' },
         h(
           'div',
           { class: 'stack' },
@@ -904,6 +915,7 @@ async function showDevice(id) {
           ),
         ),
       ),
+      h('div', { id: 'tab-settings', hidden: true }),
     ),
   );
   renderSources(id);
@@ -1005,7 +1017,8 @@ function refresh(id, type) {
     if (type !== 'log') renderDeviceCards();
     return;
   }
-  if (location.hash !== '#/tv/' + id) return;
+  if (shownDevice()?.id !== id) return;
+  settingsRefresh(id, type);
   const d = state.devices.get(id) || {};
   if (type === 'log') return renderLog(id);
   const dot = document.getElementById('dot');

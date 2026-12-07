@@ -6,6 +6,7 @@
 //! device token in `Authorization: Bearer`. Every frame is one JSON [`AgentMessage`] or
 //! [`ServerMessage`]. Requests carry an id; replies echo it.
 pub mod pairing;
+pub mod settings;
 pub mod telemetry;
 
 use serde::{Deserialize, Serialize};
@@ -186,11 +187,20 @@ pub enum Command {
         app_id: String,
     },
     Reboot,
+    /// The settings schema ([`settings::schema`]) with every value the TV has.
+    GetSettings,
+    /// Changes settings by schema id (at most [`settings::MAX_CHANGES`]). Preferences go to the
+    /// running launcher, which applies them at once; LG's settings and TV actions are done by
+    /// the agent.
+    SetSettings {
+        /// A sorted map, so the signed text is the same whichever map type serde_json uses.
+        changes: std::collections::BTreeMap<String, Value>,
+    },
 }
 
 impl Command {
     /// Names as listed in [`Hello::commands`].
-    pub const ALL: [&'static str; 16] = [
+    pub const ALL: [&'static str; 18] = [
         "status",
         "telemetry",
         "logs",
@@ -207,18 +217,24 @@ impl Command {
         "set-preferences",
         "launch",
         "reboot",
+        "get-settings",
+        "set-settings",
     ];
 
     /// Commands that change the TV. The server asks for confirmation before sending them.
     pub fn destructive(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Command::Stock
-                | Command::Rollback
-                | Command::Install { .. }
-                | Command::SetPreferences { .. }
-                | Command::Reboot
-        )
+            | Command::Rollback
+            | Command::Install { .. }
+            | Command::SetPreferences { .. }
+            | Command::Reboot => true,
+            // An action that asks first, or a setting this build doesn't know (a newer TV's).
+            Command::SetSettings { changes } => changes
+                .keys()
+                .any(|id| settings::find(id).is_none_or(settings::Setting::destructive)),
+            _ => false,
+        }
     }
 }
 
@@ -311,6 +327,15 @@ mod tests {
         assert!(Command::Rollback.destructive());
         assert!(!Command::Status.destructive());
         assert!(!Command::Key { key: Key::Ok }.destructive());
+        let changes = |id: &str| Command::SetSettings {
+            changes: [(id.to_owned(), json!(null))].into(),
+        };
+        assert!(!changes("tv.screen_off").destructive());
+        assert!(changes("tv.restart").destructive());
+        // A newer TV's setting the server doesn't know asks first.
+        assert!(changes("future.thing").destructive());
+        assert_eq!(Command::ALL.len(), 18);
+        assert!(serde_json::from_str::<Command>(r#"{"name":"get-settings"}"#).is_ok());
     }
 }
 

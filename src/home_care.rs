@@ -6,6 +6,7 @@ use crate::state::{Effect, Overlay, Page, State, Target};
 use crate::tv_controls::Change;
 use crate::view::Scene;
 use serde::{Deserialize, Serialize};
+use splendid_protocol::settings::{self as schema, Setting};
 use std::time::Instant;
 
 /// When the remote's battery shows after the date on Home.
@@ -20,111 +21,34 @@ pub enum RemoteBattery {
 
 /// Idle power-off choices in hours (0 = never).
 pub const IDLE_OFF_HOURS: [u8; 4] = [0, 1, 2, 4];
-/// Ready apps: how many of the last apps used the root helper keeps loaded (0: LG's own list).
-pub const READY_APPS: [u8; 4] = [3, 2, 1, 0];
-/// Ready apps: used memory, in % of the TV's RAM, that loading them may not pass.
-pub const READY_LIMITS: [u8; 3] = [80, 90, 70];
 
-/// Rows added at the end of Settings › System › TV controls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HomeRow {
+/// A row of Settings › System › TV controls: the TV's own settings, then Home and apps (the
+/// apps-in-memory panel and Splendid's settings of the schema's Home and apps page).
+#[derive(Clone, Copy, Debug)]
+pub enum TvPageRow {
+    Tv(&'static Setting),
     RunningApps,
-    ReadyApps,
-    ReadyLimit,
-    RemoteBattery,
-    PixelShift,
-    SaverHandoff,
-    IdleOff,
+    Home(&'static Setting),
 }
 
-impl HomeRow {
-    pub const ALL: [HomeRow; 7] = [
-        HomeRow::RunningApps,
-        HomeRow::ReadyApps,
-        HomeRow::ReadyLimit,
-        HomeRow::RemoteBattery,
-        HomeRow::PixelShift,
-        HomeRow::SaverHandoff,
-        HomeRow::IdleOff,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            HomeRow::RunningApps => "Apps in memory",
-            HomeRow::ReadyApps => "Keep apps ready",
-            HomeRow::ReadyLimit => "Memory for ready apps",
-            HomeRow::RemoteBattery => "Remote battery on Home",
-            HomeRow::PixelShift => "Pixel shift on Home",
-            HomeRow::SaverHandoff => "TV screen saver over video",
-            HomeRow::IdleOff => "Turn TV off when idle",
-        }
-    }
-
-    pub fn description(self) -> Option<&'static str> {
-        Some(match self {
-            HomeRow::RunningApps => "See and close apps kept in memory · also Back on Home",
-            HomeRow::ReadyApps => {
-                "Your last apps wait in the background and open at once, instead of LG's list"
-            }
-            HomeRow::ReadyLimit => {
-                "They load only below this memory use and close when the app in front needs it"
-            }
-            HomeRow::RemoteBattery => "Shown after the date",
-            HomeRow::PixelShift => "Moves Home by 2 px every 2 minutes to protect the panel",
-            HomeRow::SaverHandoff => {
-                "Stops the video wallpaper and starts LG's saver at the TV's time"
-            }
-            HomeRow::IdleOff => "After this long without the remote on Splendid",
-        })
-    }
-
-    pub fn heading(self) -> Option<&'static str> {
-        (self == HomeRow::RunningApps).then_some("HOME AND APPS")
-    }
-
-    pub fn value(self, state: &State) -> Option<String> {
-        let p = &state.preferences;
-        let on_off = |b: bool| if b { "On" } else { "Off" }.to_owned();
-        Some(match self {
-            HomeRow::RunningApps => return None,
-            HomeRow::ReadyApps => match p.ready_apps {
-                0 => "Off".into(),
-                1 => "Last app".into(),
-                n => format!("Last {n} apps"),
-            },
-            HomeRow::ReadyLimit => format!("Up to {} %", p.ready_limit),
-            HomeRow::RemoteBattery => match p.remote_battery {
-                RemoteBattery::Off => "Off".into(),
-                RemoteBattery::Low => "When low".into(),
-                RemoteBattery::Always => "Always".into(),
-            },
-            HomeRow::PixelShift => on_off(p.pixel_shift),
-            HomeRow::SaverHandoff => {
-                if !p.tv_saver_handoff {
-                    "Off".into()
-                } else {
-                    match state.saver_minutes {
-                        Some(m) => format!("On · {m} min"),
-                        None => "On".into(),
-                    }
-                }
-            }
-            HomeRow::IdleOff => match p.idle_off_hours {
-                0 => "Never".into(),
-                1 => "1 hour".into(),
-                h => format!("{h} hours"),
-            },
-        })
-    }
+fn home_rows() -> impl Iterator<Item = &'static Setting> {
+    schema::on_page(schema::Page::HomeApps)
 }
 
-/// The choice after `value` in `choices` (the first when `value` is not one of them).
-fn next(choices: &[u8], value: u8) -> u8 {
-    let i = choices
-        .iter()
-        .position(|c| *c == value)
-        .map_or(0, |i| (i + 1) % choices.len());
-    choices[i]
+/// The TV controls page's rows, in order.
+pub fn tv_page() -> impl Iterator<Item = TvPageRow> {
+    crate::tv_controls::rows()
+        .map(TvPageRow::Tv)
+        .chain([TvPageRow::RunningApps])
+        .chain(home_rows().map(TvPageRow::Home))
+}
+
+pub fn tv_page_rows() -> usize {
+    tv_page().count()
+}
+
+pub fn tv_page_row(index: usize) -> Option<TvPageRow> {
+    tv_page().nth(index)
 }
 
 /// What the root helper is asked for ready apps (`inbox/warmup`, see helper/src/warmup.rs): how
@@ -166,18 +90,6 @@ pub fn ready_now(dir: Option<&std::path::Path>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// Rows of the TV controls page: the TV's own, then Home and apps.
-pub fn tv_page_rows() -> usize {
-    crate::tv_controls::Row::ALL.len() + HomeRow::ALL.len()
-}
-
-/// The TV-controls row index of a Home row, or the Home row at an index.
-pub fn home_row(index: usize) -> Option<HomeRow> {
-    index
-        .checked_sub(crate::tv_controls::Row::ALL.len())
-        .and_then(|i| HomeRow::ALL.get(i).copied())
 }
 
 /// Pixel-shift offsets: a slow orbit around the true position, one step every two minutes.
@@ -287,7 +199,7 @@ impl State {
         {
             self.rested = true;
             self.dirty = true;
-            out.push(Effect::Tv(Some(Change::ScreenSaver)));
+            out.push(Effect::Tv(Some(Change::screen_saver())));
         }
         let hours = u64::from(self.preferences.idle_off_hours);
         // Splendid in front and not playing, or behind the screen saver Splendid started.
@@ -380,32 +292,30 @@ impl State {
         self.dirty = true;
     }
 
-    /// OK on a Home and apps row of the TV controls page.
-    pub fn care_row_activate(&mut self, row: HomeRow) -> Vec<Effect> {
-        let p = &mut self.preferences;
-        match row {
-            HomeRow::RunningApps => return self.open_running(),
-            HomeRow::RemoteBattery => {
-                p.remote_battery = match p.remote_battery {
-                    RemoteBattery::Low => RemoteBattery::Always,
-                    RemoteBattery::Always => RemoteBattery::Off,
-                    RemoteBattery::Off => RemoteBattery::Low,
+    /// OK on a row of the TV controls page.
+    pub fn tv_row_activate(&mut self, index: usize) -> Vec<Effect> {
+        match tv_page_row(index) {
+            None => vec![],
+            Some(TvPageRow::RunningApps) => self.open_running(),
+            Some(TvPageRow::Home(setting)) => crate::shared_settings::activate(self, setting),
+            Some(TvPageRow::Tv(setting)) => {
+                let Some(tv) = self.tv.clone() else {
+                    return vec![Effect::Tv(None)];
+                };
+                let Some(change) = tv.next_change(setting) else {
+                    return vec![];
+                };
+                if setting.destructive()
+                    && !self.confirmed(
+                        &Target::TvRow(index),
+                        &format!("Press OK again: {}", setting.name),
+                    )
+                {
+                    return vec![];
                 }
-            }
-            HomeRow::ReadyApps => p.ready_apps = next(&READY_APPS, p.ready_apps),
-            HomeRow::ReadyLimit => p.ready_limit = next(&READY_LIMITS, p.ready_limit),
-            HomeRow::PixelShift => p.pixel_shift = !p.pixel_shift,
-            HomeRow::SaverHandoff => p.tv_saver_handoff = !p.tv_saver_handoff,
-            HomeRow::IdleOff => {
-                let i = IDLE_OFF_HOURS
-                    .iter()
-                    .position(|h| *h == p.idle_off_hours)
-                    .map_or(0, |i| (i + 1) % IDLE_OFF_HOURS.len());
-                p.idle_off_hours = IDLE_OFF_HOURS[i];
+                vec![Effect::Tv(Some(change))]
             }
         }
-        self.dirty = true;
-        vec![Effect::Save]
     }
 
     /// OK on "Remove app" in an app's menu: asks once more, then removes it.
@@ -487,7 +397,7 @@ mod tests {
         }
         assert_eq!(
             state.idle_tick(true),
-            vec![Effect::Tv(Some(Change::ScreenSaver))]
+            vec![Effect::Tv(Some(Change::screen_saver()))]
         );
         assert!(state.rested);
         assert!(state.idle_tick(true).is_empty());
@@ -524,24 +434,29 @@ mod tests {
             plan,
             serde_json::json!({"apps": 3, "limit": 80, "favourites": ["netflix", "youtube.leanback.v4"]})
         );
-        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Last 3 apps");
-        assert_eq!(
-            state.care_row_activate(HomeRow::ReadyApps),
-            vec![Effect::Save]
-        );
-        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Last 2 apps");
-        state.care_row_activate(HomeRow::ReadyApps);
-        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Last app");
-        state.care_row_activate(HomeRow::ReadyApps);
-        assert_eq!(HomeRow::ReadyApps.value(&state).unwrap(), "Off");
-        state.care_row_activate(HomeRow::ReadyApps);
+        let row = |id| {
+            tv_page()
+                .position(|r| matches!(r, TvPageRow::Home(s) if s.id == id))
+                .unwrap()
+        };
+        let value =
+            |state: &State, id| crate::shared_settings::label(state, schema::find(id).unwrap());
+        let (apps, limit) = (row("home.ready_apps"), row("home.ready_limit"));
+        assert_eq!(value(&state, "home.ready_apps"), "Last 3 apps");
+        assert_eq!(state.tv_row_activate(apps), vec![Effect::Save]);
+        assert_eq!(value(&state, "home.ready_apps"), "Last 2 apps");
+        state.tv_row_activate(apps);
+        assert_eq!(value(&state, "home.ready_apps"), "Last app");
+        state.tv_row_activate(apps);
+        assert_eq!(value(&state, "home.ready_apps"), "Off");
+        state.tv_row_activate(apps);
         assert_eq!(state.preferences.ready_apps, 3);
-        assert_eq!(HomeRow::ReadyLimit.value(&state).unwrap(), "Up to 80 %");
-        state.care_row_activate(HomeRow::ReadyLimit);
+        assert_eq!(value(&state, "home.ready_limit"), "Up to 80 %");
+        state.tv_row_activate(limit);
         assert_eq!(state.preferences.ready_limit, 90);
-        state.care_row_activate(HomeRow::ReadyLimit);
+        state.tv_row_activate(limit);
         assert_eq!(state.preferences.ready_limit, 70);
-        state.care_row_activate(HomeRow::ReadyLimit);
+        state.tv_row_activate(limit);
         assert_eq!(state.preferences.ready_limit, 80);
     }
 

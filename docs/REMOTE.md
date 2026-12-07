@@ -74,6 +74,15 @@ in a bridged container neither reaches the network, and pairing over SSH (below)
 
 ## What the page can do
 
+Each TV's page has two tabs: **Control** (below) and **Settings**.
+
+- **Settings**: every setting of Splendid's own Settings on the TV, and the TV controls
+  (picture mode, OLED light, energy saving, sound output, sleep timer, screen shift, logo
+  luminance, LG's ads and promotions, Quick Start+, blocking TV updates, screen off, restart,
+  power off), page by page as on the TV. A change is sent at once and shows on the TV at once,
+  without restarting Splendid. The pages and their settings come from the TV itself, so a TV
+  with a newer Splendid shows its new settings here too. Settings that need root say so on a TV
+  without it. Restarting or turning off the TV asks first.
 - **Health**: CPU, memory, SoC temperature over the last hour, panel hours, uptime, load,
   storage wear and network rate (the same numbers as the launcher's TV status widget).
 - **Safety net**: whether Splendid is Home, the installed and last-known-good builds, crash trips;
@@ -164,7 +173,20 @@ server. JSON over WebSocket at `/api/agent`, `Authorization: Bearer <device toke
 
 Commands: `status`, `telemetry`, `logs`, `follow`, `restart`, `lg-home`, `stock`, `resume`,
 `rollback`, `key`, `screenshot`, `install`, `get-preferences`, `set-preferences`, `launch`,
-`reboot`. Builds are downloaded from `/api/builds/<file>.ipk` with the device token.
+`reboot`, `get-settings`, `set-settings`. Builds are downloaded from `/api/builds/<file>.ipk` with
+the device token.
+
+Settings follow one schema, `protocol/src/settings.rs`: each setting's id, page, kind (toggle,
+choice, number, text, action, info) and where its value lives (a Splendid preference, an LG
+setting, a value worked out as root, or an action). `get-settings` answers
+`{schema, values, root, launcher}`; `set-settings {changes: {id: value}}` (at most 64) answers
+`{results: {id: "ok" | why not}}`. A change set is checked whole against the schema: one unknown
+id or bad value refuses it. Splendid's own settings go to the running launcher through
+`/var/run/splendid/settings.json` (only root can write there; answered in
+`inbox/settings-done`), which applies them as if they were chosen on the TV; with no launcher
+running the agent writes the preferences file. LG's settings and the TV's actions are done by
+the agent. The server refuses a known setting with a bad value, and asks for confirmation for an
+action that asks first or an id it doesn't know (a newer TV's).
 
 Browser API (all with `Authorization: Bearer <admin token>`): `GET/POST /api/devices`,
 `GET/DELETE /api/devices/{id}`, `GET /api/devices/{id}/logs?source=`,

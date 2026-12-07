@@ -38,6 +38,10 @@ pub trait System {
     fn pause(&self) {
         thread::sleep(Duration::from_secs(1));
     }
+    /// A short wait while polling for an answer.
+    fn nap(&self, ms: u64) {
+        thread::sleep(Duration::from_millis(ms));
+    }
     /// SIGTERM (or SIGKILL when `hard`) one validated process.
     fn signal(&self, pid: u32, hard: bool) -> Result<()>;
     /// Sets one thread's nice value (`setpriority` on its thread id).

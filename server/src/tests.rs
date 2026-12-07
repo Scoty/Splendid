@@ -193,6 +193,12 @@ async fn browser_guards() {
             .contains("content-security-policy: default-src 'none'")
     );
     assert!(!page.headers.contains("unsafe-inline"));
+    // The page's scripts are served from here (the policy allows no other).
+    for script in ["/app.js", "/settings.js"] {
+        let got = http(addr, "GET", script, &[], b"").await;
+        assert_eq!(got.status, 200, "{script}");
+        assert!(got.headers.contains("text/javascript"), "{script}");
+    }
     // No token, wrong token.
     assert_eq!(
         http(addr, "GET", "/api/devices", &[], b"").await.status,
@@ -460,6 +466,48 @@ async fn tv_round_trip() {
         .status,
         404
     );
+
+    // Settings: a known setting with a bad value never reaches the TV; an action that asks
+    // first, or an id this build doesn't know (a newer TV's), needs confirmation.
+    let set = |changes: Value, confirm: bool| json!({"command": {"name": "set-settings", "changes": changes}, "confirm": confirm});
+    for (changes, confirm, status) in [
+        (json!({"tv.backlight": "bright"}), false, 400),
+        (json!({}), false, 400),
+        (json!({"Bad Id": 1}), true, 400),
+        (json!({"tv.restart": null}), false, 428),
+        (json!({"future.setting": 1}), false, 428),
+    ] {
+        let got = post(addr, &path, set(changes.clone(), confirm)).await;
+        assert_eq!(got.status, status, "{changes}");
+    }
+    let body = set(json!({"general.hour_24": true, "tv.backlight": 70}), false);
+    let to = path.clone();
+    let caller = tokio::spawn(async move { post(addr, &to, body).await });
+    let (rid, command) = next_request(&mut tv).await;
+    assert_eq!(
+        command,
+        Command::SetSettings {
+            changes: [
+                ("general.hour_24".to_owned(), json!(true)),
+                ("tv.backlight".to_owned(), json!(70)),
+            ]
+            .into()
+        }
+    );
+    let results = json!({"results": {"general.hour_24": "ok", "tv.backlight": "ok"}});
+    send(
+        &mut tv,
+        &AgentMessage::Reply(Reply {
+            id: rid,
+            ok: true,
+            result: results.clone(),
+            error: None,
+        }),
+    )
+    .await;
+    let reply = caller.await.unwrap();
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.json()["result"], results);
 
     // Builds: upload, list, download as the TV, refuse strangers.
     let ipk =

@@ -1916,7 +1916,6 @@ fn youtube_link(out: &mut Scene, state: &State, assets: &Assets) {
 }
 
 fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
-    use crate::tv_controls::Row;
     panels(out, MAX_HEIGHT);
     let start = out.draw.len();
     art_preview(
@@ -1933,47 +1932,46 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
         MAX_HEIGHT,
     );
     out.settings_sidebar_range = start..out.draw.len();
+    use crate::home_care::TvPageRow;
     let tv = state.tv.clone().unwrap_or_default();
-    let values: Vec<Option<String>> = Row::ALL
-        .iter()
+    let rows: Vec<(TvPageRow, Option<String>)> = crate::home_care::tv_page()
         .map(|row| {
-            if state.tv.is_some() {
-                tv.value(*row)
-            } else {
-                Some("…".into())
-            }
+            let value = match row {
+                TvPageRow::Tv(setting) if state.tv.is_none() => {
+                    (!setting.is_action()).then(|| "…".into())
+                }
+                TvPageRow::Tv(setting) => tv.value(setting),
+                TvPageRow::RunningApps => None,
+                TvPageRow::Home(setting) => Some(crate::shared_settings::label(state, setting)),
+            };
+            (row, value)
         })
         .collect();
-    use crate::home_care::HomeRow;
-    let home_values: Vec<Option<String>> =
-        HomeRow::ALL.iter().map(|row| row.value(state)).collect();
-    let entries = Row::ALL
+    let entries = rows
         .iter()
         .enumerate()
-        .map(|(i, row)| Entry {
-            heading: row.heading(),
-            target: Target::TvRow(i),
-            content: CellContent {
-                name: row.name(),
-                value: values[i].as_deref(),
-                desc: row.description(),
-                chevron: false,
-                checked: false,
-                partial: false,
-            },
+        .map(|(i, (row, value))| {
+            let (heading, name, desc) = match row {
+                TvPageRow::Tv(s) | TvPageRow::Home(s) => (s.group, s.name, s.description),
+                TvPageRow::RunningApps => (
+                    Some("HOME AND APPS"),
+                    "Apps in memory",
+                    Some("See and close apps kept in memory · also Back on Home"),
+                ),
+            };
+            Entry {
+                heading,
+                target: Target::TvRow(i),
+                content: CellContent {
+                    name,
+                    value: value.as_deref(),
+                    desc,
+                    chevron: matches!(row, TvPageRow::RunningApps),
+                    checked: false,
+                    partial: false,
+                },
+            }
         })
-        .chain(HomeRow::ALL.iter().enumerate().map(|(i, row)| Entry {
-            heading: row.heading(),
-            target: Target::TvRow(Row::ALL.len() + i),
-            content: CellContent {
-                name: row.name(),
-                value: home_values[i].as_deref(),
-                desc: row.description(),
-                chevron: *row == HomeRow::RunningApps,
-                checked: false,
-                partial: false,
-            },
-        }))
         .collect();
     described_list(out, state, assets, entries);
 }
