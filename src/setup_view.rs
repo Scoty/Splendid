@@ -2,7 +2,8 @@
 //! step's question at the top; under it the left glass shows a preview of only this step's
 //! setting as Home will show it (the option in focus, else the one chosen), the right glass
 //! holds its choices as Settings rows; Back and Continue at the bottom. The favorite apps step
-//! needs the width for its grid: its preview is a tray with the Home row above the grid.
+//! needs the width for its grid: its preview is a tray with the Home row above the grid. Home
+//! Assistant's step shows its sign-in QR code there until it is signed in.
 use super::movie_view::{BUTTON_H, Button, button, button_width, two_state};
 use super::tvos_settings_view::{self, CellContent, LEFT, LEFT_W, PANEL_RADIUS, RIGHT, WIDTH};
 use super::*;
@@ -78,14 +79,11 @@ fn draw(
     }
     let reduced = state.preferences.reduced_motion;
     let language = state.preferences.language;
+    let (number, total) = state.setup_position(setup.step);
     if setup.step != Step::Welcome {
-        let total = Step::ALL.len() - 1;
         let label = language.format(
             "setupStep",
-            &[
-                ("n", &setup.step.index().to_string()),
-                ("total", &total.to_string()),
-            ],
+            &[("n", &number.to_string()), ("total", &total.to_string())],
         );
         out.text(
             label,
@@ -94,7 +92,7 @@ fn draw(
             c(0xffffff, 0.6),
             true,
         );
-        progress_dots(out, state, setup.step.index(), total);
+        progress_dots(out, state, number, total);
     }
     // The glass stays put from step to step; it only fades between the panels and the
     // favorites tray.
@@ -106,16 +104,19 @@ fn draw(
         frame(out, Rect::new(LEFT, PANEL_TOP, LEFT_W, PANEL_H));
         frame(out, Rect::new(RIGHT, PANEL_TOP, WIDTH, PANEL_H));
     }
-    let switched = setup.step == Step::Favorites || (setup.step == Step::Weather && !setup.forward);
+    let switched = setup.step == Step::Favorites
+        || (!setup.forward && state.setup_neighbour(setup.step, true) == Some(Step::Favorites));
     if switched && !reduced && t < 1. {
         out.fade(frames, t, 1.);
     }
     let start = out.draw.len();
     match setup.step {
         Step::Welcome => welcome(out, state, assets),
+        Step::Sounds => sounds(out, state, assets),
         Step::Greeting => greeting(out, state, assets),
         Step::Clock => clock(out, state, assets, now),
         Step::Weather => weather(out, state, assets),
+        Step::HomeAssistant => home_assistant(out, state, assets),
         Step::Favorites => favorites(out, state, assets, setup),
     }
     let preview_start = out.draw.len();
@@ -310,6 +311,44 @@ fn wrap(assets: &Assets, value: &str, style: TextStyle, width: f32, lines: usize
         }
     }
     out
+}
+
+fn sounds(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    title(
+        out,
+        assets,
+        language.t("setupSoundsTitle"),
+        language.t("setupSoundsHint"),
+    );
+    for (index, (name, desc, on)) in [
+        (language.t("stateOn"), language.t("setupSoundsOnDesc"), true),
+        (
+            language.t("stateOff"),
+            language.t("setupSoundsOffDesc"),
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupChoice(index),
+            ROW_TOP + index as f32 * 116.,
+            104.,
+            CellContent {
+                name,
+                value: None,
+                desc: Some(desc),
+                chevron: false,
+                checked: state.preferences.ui_sounds == on,
+                partial: false,
+            },
+        );
+    }
 }
 
 fn greeting(out: &mut Scene, state: &State, assets: &Assets) {
@@ -552,6 +591,109 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
     );
 }
 
+/// Home Assistant: the servers found on the network and the address field, as in Settings ›
+/// Smart Home › Connect, with token sign-in and a new QR code at the foot; once signed in, the
+/// connection and the Smart Home tab.
+fn home_assistant(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    title(
+        out,
+        assets,
+        language.t("setupHaTitle"),
+        language.t("setupHaHint"),
+    );
+    if state.setup_ha_connected() {
+        super::smart_home_settings_view::summary(out, state, assets, ROW_TOP);
+        let shown = state.preferences.smart_home.show_tab;
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupHaTab,
+            ROW_TOP + 132. + 24.,
+            ROW_H,
+            CellContent {
+                name: language.t("setupHaShowTab"),
+                value: Some(language.t(if shown { "stateOn" } else { "stateOff" })),
+                desc: None,
+                chevron: false,
+                checked: false,
+                partial: false,
+            },
+        );
+        return;
+    }
+    let mut y = ROW_TOP;
+    if state.ha_servers.is_empty() {
+        out.text(
+            language.t("setupHaLooking"),
+            Rect::new(ROW_X + 4., y + 16., ROW_W - 8., 44.),
+            text(28., 500, 0.),
+            c(0xffffff, 0.7),
+            false,
+        );
+        y += ROW_STEP;
+    }
+    for (index, server) in state.ha_servers.iter().take(2).enumerate() {
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupHaServer(index),
+            y,
+            ROW_H,
+            CellContent {
+                name: &server.name,
+                value: (!server.version.is_empty()).then_some(server.version.as_str()),
+                desc: None,
+                chevron: false,
+                checked: state.ha_address_draft == server.url,
+                partial: false,
+            },
+        );
+        y += ROW_STEP;
+    }
+    let typing = state.text_input_active() && state.keyboard_field == TextField::HomeAddress;
+    let address = if typing {
+        format!("{}|", state.ha_address_draft)
+    } else {
+        state.ha_address_draft.clone()
+    };
+    row(
+        out,
+        state,
+        assets,
+        Target::SetupHaAddress,
+        y,
+        ROW_H,
+        CellContent {
+            name: language.t("setupHaAddress"),
+            value: (!address.is_empty()).then_some(address.as_str()),
+            desc: None,
+            chevron: true,
+            checked: false,
+            partial: false,
+        },
+    );
+    let token = language.t(if state.ha_token_qr {
+        "setupHaSignIn"
+    } else {
+        "setupHaToken"
+    });
+    pills(
+        out,
+        state,
+        assets,
+        RIGHT + WIDTH / 2.,
+        PANEL_TOP + PANEL_H - 32. - PILL_H,
+        &[
+            (Target::SetupHaToken, token, false),
+            (Target::SetupHaRetry, language.t("setupHaNewQr"), false),
+        ],
+        text(28., 600, 0.),
+    );
+}
+
 fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
     let language = state.preferences.language;
     title(
@@ -619,14 +761,18 @@ fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
 fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: OffsetDateTime) {
     let language = state.preferences.language;
     let name = match step {
-        Step::Welcome => "language",
-        Step::Greeting => "greeting",
-        Step::Clock => "clock",
-        Step::Weather => "weather",
+        Step::Welcome => language.t("language"),
+        Step::Sounds => language.t("setupSoundsTitle"),
+        Step::Greeting => language.t("greeting"),
+        Step::Clock => language.t("clock"),
+        Step::Weather => language.t("weather"),
+        Step::HomeAssistant => "Home Assistant",
         Step::Favorites => return home_row(out, state, assets),
     };
     match step {
         Step::Welcome => language_preview(out, state, assets, now),
+        Step::Sounds => sounds_preview(out, state, assets),
+        Step::HomeAssistant => ha_preview(out, state, assets),
         Step::Greeting => greeting_preview(out, state, assets, now),
         Step::Clock => clock_preview(out, state, assets, now),
         _ => {
@@ -648,11 +794,17 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
     }
     let detail = if state.setup_preview_pending() {
         language.t("setupPressOk")
+    } else if step == Step::Sounds {
+        // Sounds are heard all over Splendid, not seen on Home.
+        language.t("setupSoundsNow")
+    } else if step == Step::HomeAssistant && !state.setup_ha_connected() {
+        // How the sign-in goes, as Settings › Smart Home says it.
+        state.ha_auth_status.as_str()
     } else {
         language.t("setupOnHome")
     };
     out.text(
-        language.t(name),
+        name,
         Rect::new(LEFT + 24., CAPTION_Y, LEFT_W - 48., 44.),
         text(31., 600, 0.),
         WHITE,
@@ -693,17 +845,32 @@ fn language_preview(out: &mut Scene, state: &State, assets: &Assets, now: Offset
         );
     }
     // Home's tabs, the first one chosen.
-    let tab = text(25., 600, 0.);
     let labels = ["home", "apps", "settings"].map(|key| language.t(key));
-    let widths = labels.map(|label| label_width(assets, label, tab).ceil() + 56.);
+    home_tabs(out, state, assets, &labels, 0, STAGE.y + 290.);
+}
+
+/// Home's tabs in a pill, centred in the preview, the `chosen` one in the accent.
+fn home_tabs(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    labels: &[&str],
+    chosen: usize,
+    y: f32,
+) {
+    let tab = text(25., 600, 0.);
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|label| label_width(assets, label, tab).ceil() + 56.)
+        .collect();
     let pad = 8.;
     let total = widths.iter().sum::<f32>() + 2. * pad;
-    let pill = Rect::new(LEFT + (LEFT_W - total) / 2., STAGE.y + 290., total, 72.);
+    let pill = Rect::new(LEFT + (LEFT_W - total) / 2., y, total, 72.);
     out.shape(pill, 36., c(0xffffff, 0.10));
     let mut x = pill.x + pad;
     for (n, (label, w)) in labels.iter().zip(widths).enumerate() {
         let r = Rect::new(x, pill.y + pad, w, pill.h - 2. * pad);
-        let ink = if n == 0 {
+        let ink = if n == chosen {
             accent_fill(out, r, r.h / 2., state);
             accent_ink(state)
         } else {
@@ -711,6 +878,76 @@ fn language_preview(out: &mut Scene, state: &State, assets: &Assets, now: Offset
         };
         out.text(*label, line_box(r, tab), tab, ink, true);
         x += w;
+    }
+}
+
+/// Home Assistant before sign-in: the QR code to scan with a phone, which is how this step is
+/// done, in the preview's place. Signed in: Home's tabs, with Smart Home in the accent while the
+/// tab is shown.
+fn ha_preview(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    if state.setup_ha_connected() {
+        let tabs_y = STAGE.y + (STAGE.h - 72.) / 2.;
+        let (home, apps, settings) = (
+            language.t("home"),
+            language.t("apps"),
+            language.t("settings"),
+        );
+        if state.preferences.smart_home.show_tab {
+            home_tabs(
+                out,
+                state,
+                assets,
+                &[home, apps, "Smart Home", settings],
+                2,
+                tabs_y,
+            );
+        } else {
+            home_tabs(out, state, assets, &[home, apps, settings], 0, tabs_y);
+        }
+        return;
+    }
+    let size = 264.;
+    let qr = Rect::new(LEFT + (LEFT_W - size) / 2., STAGE.y + 8., size, size);
+    let modules = if state.ha_token_qr {
+        &state.ha_fallback_qr
+    } else {
+        &state.ha_qr
+    };
+    if modules.is_empty() {
+        out.shape(qr, 18., c(0xffffff, 0.07));
+        let waiting = if state.ha_address_draft.is_empty() && !state.ha_token_qr {
+            "setupHaChoose"
+        } else {
+            "setupHaPreparing"
+        };
+        out.text(
+            language.t(waiting),
+            Rect::new(qr.x, qr.y + size / 2. - 20., size, 40.),
+            text(25., 600, 0.),
+            c(0xffffff, 0.78),
+            true,
+        );
+        return;
+    }
+    crate::phone_link::draw_qr(out, modules, qr);
+    let style = text(25., 500, 0.);
+    let how = language.t(if state.ha_token_qr {
+        "setupHaScanToken"
+    } else {
+        "setupHaScan"
+    });
+    for (n, line) in wrap(assets, how, style, STAGE.w - 32., 2)
+        .iter()
+        .enumerate()
+    {
+        out.text(
+            line.as_str(),
+            Rect::new(STAGE.x, STAGE.y + 296. + n as f32 * 34., STAGE.w, 34.),
+            style,
+            c(0xffffff, 0.85),
+            true,
+        );
     }
 }
 
@@ -776,6 +1013,35 @@ fn greeting_preview(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             false,
         );
         y += sub_h;
+    }
+}
+
+/// The click in focus: a speaker over the move click's shape, in the accent while on (moving
+/// onto On plays it); a flat, faint line under a dimmed speaker while off. Still, like the
+/// other previews: nothing moves while it shows.
+fn sounds_preview(out: &mut Scene, state: &State, assets: &Assets) {
+    let on = state.setup_shown_sounds();
+    let icon = 112.;
+    out.icon(
+        assets,
+        "volume",
+        Rect::new(LEFT + (LEFT_W - icon) / 2., STAGE.y + 48., icon, icon),
+        c(0xffffff, if on { 1. } else { 0.4 }),
+    );
+    let shape = crate::ui_sound::click_shape();
+    let (bar, gap, tallest) = (10., 8., 112.);
+    let width = shape.len() as f32 * (bar + gap) - gap;
+    let middle = STAGE.y + 270.;
+    let mut x = LEFT + (LEFT_W - width) / 2.;
+    for level in shape {
+        let h = if on { (level * tallest).max(bar) } else { bar };
+        let r = Rect::new(x, middle - h / 2., bar, h);
+        if on {
+            accent_fill(out, r, bar / 2., state);
+        } else {
+            out.shape(r, bar / 2., c(0xffffff, 0.22));
+        }
+        x += bar + gap;
     }
 }
 

@@ -232,8 +232,9 @@ pub enum Target {
     PlayerClose,
     PlayerPanelClose,
     /// Setup: the step's main button (Continue, Get started, Done), Back, Skip, a choice
-    /// (language, greeting, clock), the name and place fields, Search, a place found, a
-    /// temperature unit, an app card (index in the TV's app list).
+    /// (language, sounds, greeting, clock), the name and place fields, Search, a place found, a
+    /// temperature unit, a Home Assistant server found, its address field, token sign-in, a new
+    /// QR code and the Smart Home tab, an app card (index in the TV's app list).
     SetupNext,
     SetupBack,
     SetupSkip,
@@ -243,6 +244,11 @@ pub enum Target {
     SetupSearch,
     SetupPlace(usize),
     SetupUnit(usize),
+    SetupHaServer(usize),
+    SetupHaAddress,
+    SetupHaToken,
+    SetupHaRetry,
+    SetupHaTab,
     SetupApp(usize),
 }
 
@@ -1153,9 +1159,13 @@ impl State {
                 self.ha_auth_status = "Connected".into();
                 self.ha_qr.clear();
                 self.ha_fallback_qr.clear();
-                self.subpage = None;
-                self.focus = Target::SmartShowTab;
                 self.ha_online = true;
+                if self.setup.is_some() {
+                    self.setup_ha_signed_in();
+                } else {
+                    self.subpage = None;
+                    self.focus = Target::SmartShowTab;
+                }
             }
             crate::smart_home::Update::Discovered(server) => {
                 if !self.ha_servers.iter().any(|item| item.url == server.url) {

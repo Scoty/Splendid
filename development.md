@@ -128,13 +128,21 @@ System text events update app/location queries; Done/Back stops editing and rest
 ### First-run setup
 
 Splendid opens a short setup over Home when it starts without a settings file (a fresh install):
-language, the greeting (Classic or Rude, and an optional name), the 12- or 24-hour clock, the
-weather place and unit, and the favorite apps. Each choice is saved as it is made. Done or
+language, navigation sounds (on or off), the greeting (Classic or Rude, and an optional name),
+the 12- or 24-hour clock, the weather place and unit, Home Assistant, and the favorite apps. Each choice is saved as it is made. Done or
 **Skip setup** clears `setup_pending` in `preferences.json`, so it never opens again by itself; a
 file saved before the setup existed has no such key and reads as done, so an update never asks.
 Each step is laid out like Settings: on the left a glass panel previews only that step's setting
 as Home shows it (the greeting, the clock, the weather block, the language), following the option
 in focus with "Press OK to choose" until it is chosen; the choices are Settings rows on the right.
+The sounds step pictures the click under a speaker; moving onto On plays it, Off stays silent. Only
+that step opens the sound device while sounds are off, for the sample; it closes again when the
+step is left with Off chosen (Settings › Appearance › Navigation sounds is the same switch).
+The Home Assistant step signs in as Settings › Smart Home › Connect does: the servers found on the
+network or a typed address on the right, the phone sign-in QR code (or the token page's) in the
+preview's place on the left. Its listener runs only while the step shows. Signed in, the step
+shows the connection and the Smart Home tab switch, previewed in Home's tabs. Continue leaves it
+unconnected; with the Home Assistant add-on off the step is left out.
 The favorite apps step shows Home's row, at two thirds of its size, in a tray above the grid. The
 previews are still between changes (a 0.18 s fade on a new value), so the setup does not animate
 while idle, and nothing is fetched for a place that is only in focus.
