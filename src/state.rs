@@ -45,6 +45,8 @@ pub const REMOTE_BUTTONS_ROW: usize = 18;
 pub const PRIVACY_ROW: usize = 19;
 /// Settings › System › Game.
 pub const GAME_ROW: usize = 20;
+/// Settings › System › Ambient light.
+pub const AMBIENT_ROW: usize = 21;
 /// Rows of Settings › System › Splendid as Home.
 pub const HOME_ROWS: usize = 5;
 pub const APPEARANCE_SECTION: usize = 6;
@@ -141,6 +143,8 @@ pub enum Target {
     PrivacyRow(usize),
     /// Settings › System › Game row (index in `game_view`'s list).
     GameRow(usize),
+    /// Settings › System › Ambient light row (index in `ambient::rows`).
+    AmbientRow(usize),
     /// Settings › Appearance › Screensaver row (`screensaver::ROWS`).
     SaverRow(usize),
     /// The apps-in-memory panel (Back on Home): close one, or all of them.
@@ -307,6 +311,8 @@ pub enum SettingsLevel {
     Privacy,
     /// Settings › System › Game.
     Game,
+    /// Settings › System › Ambient light.
+    Ambient,
     /// Settings › Appearance › Screensaver.
     Screensaver,
     /// Settings › System › Playback (player, skip segments, ratings).
@@ -462,6 +468,8 @@ pub enum Effect {
     Root(Option<crate::platform::RootSet>),
     /// Read the TV controls, applying a change first when one is given.
     Tv(Option<crate::tv_controls::Change>),
+    /// Read PicCap and Hue Sync, after applying a change when one is given.
+    Ambient(Option<crate::tv_controls::Change>),
     /// Safety-net command run as root (enable, disable, lg-home, resume, rollback, stock).
     Safety(&'static str),
     /// Switch a built-in add-on on or off.
@@ -716,6 +724,10 @@ pub struct State {
     pub safety: Option<crate::safety_link::SafetyStatus>,
     /// TV controls as last read (`None` until Settings › System › TV controls opened).
     pub tv: Option<crate::tv_controls::TvState>,
+    /// Settings › System › Ambient light: PicCap and Hue Sync as last read.
+    pub ambient_light: Option<crate::tv_controls::TvState>,
+    /// The ambient-light change on its way (Hue Sync can take ten seconds to start).
+    pub ambient_light_busy: Option<crate::tv_controls::Change>,
     /// Second OK on a destructive System row within this time confirms it.
     pub confirm: Option<(Target, Instant)>,
     /// Apps in memory as last read; `None` while reading.
@@ -917,6 +929,8 @@ impl State {
             telemetry_cpu: std::collections::VecDeque::new(),
             safety: None,
             tv: None,
+            ambient_light: None,
+            ambient_light_busy: None,
             running: None,
             remote: None,
             saver_minutes: None,
@@ -2162,6 +2176,7 @@ impl State {
                 SettingsLevel::RemotePick(_) => Target::RemotePick(0),
                 SettingsLevel::Privacy => Target::PrivacyRow(0),
                 SettingsLevel::Game => Target::GameRow(0),
+                SettingsLevel::Ambient => Target::AmbientRow(0),
                 SettingsLevel::Screensaver => Target::SaverRow(0),
                 SettingsLevel::Playback => Target::PlaybackRow(0),
                 SettingsLevel::Watching => Target::WatchingRow(0),
@@ -2303,6 +2318,7 @@ impl State {
                                 | SettingsLevel::RemotePick(_)
                                 | SettingsLevel::Privacy
                                 | SettingsLevel::Game
+                                | SettingsLevel::Ambient
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -2341,6 +2357,7 @@ impl State {
                                 | SettingsLevel::RemotePick(_)
                                 | SettingsLevel::Privacy
                                 | SettingsLevel::Game
+                                | SettingsLevel::Ambient
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -3057,6 +3074,7 @@ impl State {
                     Target::RemoteRow(i) => Some((i, crate::remote_buttons::rows().len())),
                     Target::PrivacyRow(i) => Some((i, crate::privacy::ROWS)),
                     Target::GameRow(i) => Some((i, crate::game::ROWS)),
+                    Target::AmbientRow(i) => Some((i, crate::ambient::rows(self).len())),
                     Target::SaverRow(i) => Some((i, crate::screensaver::ROWS)),
                     Target::RemotePick(i) => Some((
                         i,
@@ -3104,6 +3122,7 @@ impl State {
                         Target::RemotePick(_) => Target::RemotePick(n),
                         Target::PrivacyRow(_) => Target::PrivacyRow(n),
                         Target::GameRow(_) => Target::GameRow(n),
+                        Target::AmbientRow(_) => Target::AmbientRow(n),
                         Target::SaverRow(_) => Target::SaverRow(n),
                         Target::PlaybackRow(_) => Target::PlaybackRow(n),
                         Target::WatchingRow(_) => Target::WatchingRow(n),
@@ -4217,6 +4236,7 @@ impl State {
             Target::TvStatusRow(_) => return vec![],
             Target::PrivacyRow(row) => return crate::privacy::activate(self, row),
             Target::GameRow(row) => return crate::game::activate(self, row),
+            Target::AmbientRow(row) => return crate::ambient::activate(self, row),
             Target::SaverRow(row) => return crate::screensaver::activate(self, row),
             Target::RemoteRow(row) => {
                 let Some(setting) = crate::remote_buttons::rows().get(row).copied() else {
@@ -5046,6 +5066,11 @@ impl State {
                         self.settings_push(SettingsLevel::Game, Target::GameRow(0));
                         return vec![];
                     }
+                    AMBIENT_ROW => {
+                        self.settings_push(SettingsLevel::Ambient, Target::AmbientRow(0));
+                        // Read each time the page opens; closed, nothing asks the apps.
+                        return vec![Effect::Ambient(None)];
+                    }
                     14 => {
                         self.settings_push(SettingsLevel::Playback, Target::PlaybackRow(0));
                         return vec![];
@@ -5484,6 +5509,9 @@ impl State {
                 }
                 SettingsLevel::Game => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(GAME_ROW))
+                }
+                SettingsLevel::Ambient => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(AMBIENT_ROW))
                 }
                 SettingsLevel::Screensaver => {
                     self.settings_pop(SettingsLevel::Section, Target::Screensaver)

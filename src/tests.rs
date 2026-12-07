@@ -982,7 +982,7 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
     // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy, Game,
-    // Playback, Continue watching, then the launcher actions.
+    // Ambient light, Playback, Continue watching, then the launcher actions.
     assert_eq!(state.focus, Target::Setting(11));
     for target in [
         12,
@@ -991,6 +991,7 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
         crate::state::REMOTE_BUTTONS_ROW,
         crate::state::PRIVACY_ROW,
         crate::state::GAME_ROW,
+        crate::state::AMBIENT_ROW,
         14,
         15,
         3,
@@ -4831,11 +4832,91 @@ fn the_launcher_never_reads_the_game_inputs_settings() {
     crate::tv_controls::read(&luna);
     let calls = luna.0.borrow();
     assert!(!calls.is_empty());
-    assert!(
-        calls
+    // Nor PicCap and Hue Sync, which start when asked: only their own page reads them.
+    assert!(calls.iter().all(|c| !c.contains("gameGenre")
+        && !c.contains("utp.extinputs")
+        && !c.contains("piccap")
+        && !c.contains("huesync")));
+    drop(calls);
+    crate::tv_controls::read_ambient(&luna);
+    assert!(luna.0.borrow().last().unwrap().contains("huesync"));
+}
+
+#[test]
+fn ambient_light_page_reads_when_opened_and_shows_hue_sync_once_it_answers() {
+    use crate::tv_controls::{Change, TvState};
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::Setting(crate::state::AMBIENT_ROW);
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
             .iter()
-            .all(|c| !c.contains("gameGenre") && !c.contains("utp.extinputs"))
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    let rows = |state: &State| {
+        controls(state)
+            .iter()
+            .filter(|c| matches!(c.target, Target::AmbientRow(_)))
+            .count()
+    };
+    assert!(shows(&state, "Ambient light") && shows(&state, "PicCap, Hue Sync"));
+    // Opening asks the TV; until it answers, only the two apps show.
+    assert_eq!(state.activate(), vec![Effect::Ambient(None)]);
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Ambient);
+    assert_eq!(rows(&state), 2);
+    assert!(shows(&state, "…"));
+
+    state.ambient_light = Some(crate::tv_controls::demo_ambient());
+    assert_eq!(rows(&state), 10);
+    assert!(shows(&state, "PHILIPS HUE") && shows(&state, "Connected · Living room"));
+    assert!(shows(&state, "Hue Sync following the picture"));
+    // OK on PicCap starts it; nothing else is sent until the TV answers.
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Ambient(Some(Change {
+            id: "ambient.piccap",
+            value: serde_json::json!(true),
+        }))]
     );
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::AmbientRow(1));
+    assert_eq!(state.activate(), vec![]);
+    state.ambient_light_busy = None;
+    // Hue Sync takes its time: the row says so meanwhile.
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Ambient(Some(Change {
+            id: "ambient.huesync",
+            value: serde_json::json!(false),
+        }))]
+    );
+    assert!(shows(&state, "Stopping…"));
+    state.ambient_light_busy = None;
+
+    // Neither app installed: the rows say how to get them, and OK reads again.
+    state.ambient_light = Some(TvState {
+        values: Default::default(),
+        root: true,
+    });
+    assert_eq!(rows(&state), 2);
+    assert!(shows(&state, "Not installed"));
+    assert!(shows(
+        &state,
+        "Install PicCap from the Homebrew Channel; it feeds a Hyperion server"
+    ));
+    state.focus = Target::AmbientRow(0);
+    assert_eq!(state.activate(), vec![Effect::Ambient(None)]);
+    // Without root nothing can be read.
+    state.ambient_light = Some(TvState::default());
+    assert!(shows(&state, "Needs root"));
+
+    state.ambient_light = Some(crate::tv_controls::demo_ambient());
+    state.back();
+    assert_eq!(state.focus, Target::Setting(crate::state::AMBIENT_ROW));
+    assert!(shows(&state, "Hue Sync on"));
 }
 
 #[test]

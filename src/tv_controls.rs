@@ -79,8 +79,23 @@ impl TvState {
 
 /// Every TV-side setting of the schema, in one call per settings category. The Game page's act
 /// on the HDMI input on screen, which is never an input while Splendid is: not read here.
+/// Ambient light has its own read ([`read_ambient`]): asking those apps starts them.
 pub fn read(luna: &impl Luna) -> TvState {
-    let reading = settings::tv::read(luna, SETTINGS.iter().filter(|s| s.page != Page::Game));
+    let reading = settings::tv::read(
+        luna,
+        SETTINGS
+            .iter()
+            .filter(|s| !matches!(s.page, Page::Game | Page::Ambient)),
+    );
+    TvState {
+        values: reading.values,
+        root: reading.root,
+    }
+}
+
+/// PicCap and Hue Sync, each only when installed (Settings › System › Ambient light).
+pub fn read_ambient(luna: &impl Luna) -> TvState {
+    let reading = settings::tv::read(luna, settings::on_page(Page::Ambient));
     TvState {
         values: reading.values,
         root: reading.root,
@@ -93,6 +108,28 @@ pub fn apply(luna: &impl Luna, change: &Change) -> Result<(), String> {
         return Err(format!("{} is not a TV setting", setting.name));
     }
     settings::tv::write(luna, setting, &change.value)
+}
+
+/// Desktop preview values for ambient light: PicCap installed and off, Hue Sync paired.
+pub fn demo_ambient() -> TvState {
+    let values = [
+        ("ambient.piccap", Value::from(false)),
+        ("ambient.huesync", Value::from(true)),
+        (
+            "ambient.huesync_bridge",
+            Value::from("Connected · Living room"),
+        ),
+        ("ambient.huesync_mode", Value::from(0)),
+        ("ambient.huesync_intensity", Value::from(2)),
+        ("ambient.huesync_brightness", Value::from(75)),
+        ("ambient.huesync_background_video", Value::from(true)),
+        ("ambient.huesync_background_games", Value::from(false)),
+        ("ambient.huesync_auto_start", Value::from(true)),
+        ("ambient.huesync_notice", Value::from(false)),
+    ]
+    .into_iter()
+    .collect();
+    TvState { values, root: true }
 }
 
 /// Desktop preview values (no TV).

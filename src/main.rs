@@ -1,5 +1,6 @@
 mod addons;
 mod aerial_video;
+mod ambient;
 mod app_artwork;
 mod branding;
 mod continue_watching;
@@ -275,6 +276,7 @@ fn effects(
             }
             Effect::Root(change) => platform.send(Request::Root(change)),
             Effect::Tv(change) => platform.send(Request::Tv(change)),
+            Effect::Ambient(change) => platform.send(Request::Ambient(change)),
             Effect::Running(close) => platform.send(Request::Running(close)),
             Effect::Uninstall(id) => platform.send(Request::Uninstall(id)),
             Effect::IdleOff => platform.send(Request::IdleOff),
@@ -2926,6 +2928,15 @@ fn run() -> Result<(), String> {
                         state.notify(format!("The TV refused: {error}"));
                     }
                     state.tv = Some(tv);
+                    state.dirty = true;
+                }
+                Response::Ambient(tv, error) => {
+                    if let Some(error) = error {
+                        eprintln!("Splendid ambient light: {error}");
+                        state.notify(error);
+                    }
+                    state.ambient_light = Some(tv);
+                    state.ambient_light_busy = None;
                     state.dirty = true;
                 }
                 Response::Safety(word, result) => {
