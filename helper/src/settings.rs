@@ -49,6 +49,9 @@ impl<S: System> tv::Luna for RootLuna<'_, S> {
                 .collect())
         }
     }
+    fn nap(&self, ms: u64) {
+        self.0.nap(ms);
+    }
 }
 
 fn preferences(system: &impl System) -> Value {

@@ -16,6 +16,10 @@ pub trait Luna {
     /// A shell command as root (the Homebrew Channel's elevated exec, or directly when the
     /// caller already is root). Its standard output.
     fn root_shell(&self, command: &str) -> Result<String, String>;
+    /// Waits, between a change and checking that it took.
+    fn nap(&self, ms: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
 }
 
 /// The two names of LG's settings service (webOS 2 has only the first).
@@ -244,6 +248,7 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
         .any(|id| *id == "tv.block_updates" || *id == "tv.panel_hours");
     let privacy = special.contains(&"privacy.status");
     let game = special.contains(&"game.now");
+    let ambient = special.iter().any(|id| id.starts_with("ambient."));
     if system || privacy || game {
         // One root shell for all of them: through the Homebrew Channel each costs a process.
         let mut command = String::from("[ \"$(id -u)\" = 0 ] || exit 1; echo root; ");
@@ -283,6 +288,21 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
             }
             if game && let Some(status) = game_status(&text) {
                 out.values.insert("game.now", Value::from(status));
+            }
+        }
+    }
+    // A shell of its own: a stuck app costs its own time, not the other values.
+    if ambient
+        && let Ok(text) = luna.root_shell(&format!(
+            "[ \"$(id -u)\" = 0 ] || exit 1; echo root; {}",
+            super::ambient::command()
+        ))
+        && text.lines().any(|l| l.trim() == "root")
+    {
+        out.root = true;
+        for (id, value) in super::ambient::values(&text) {
+            if special.contains(&id) {
+                out.values.insert(id, value);
             }
         }
     }
@@ -465,6 +485,9 @@ pub fn write(luna: &impl Luna, setting: &Setting, value: &Value) -> Result<(), S
                 format!("[ \"$(id -u)\" = 0 ] && rm -f {BLOCK_UPDATES}")
             })
             .map(|_| ()),
+        (Store::Special, id) if id.starts_with("ambient.") => {
+            super::ambient::write(luna, setting, value)
+        }
         (Store::Action { by: Actor::Tv }, id) => act(luna, id),
         _ => Err(format!("{} is not changed on the TV side", setting.name)),
     }

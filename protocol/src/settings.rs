@@ -7,6 +7,7 @@
 //! a TV and the server can run different builds. **Add a setting here first, then wherever it
 //! acts.** The launcher's tests check that every `Pref` entry names a real preference with the
 //! same default, and that the choices match the launcher's own types.
+pub mod ambient;
 pub mod privacy;
 pub mod tv;
 
@@ -32,6 +33,7 @@ pub enum Page {
     RemoteButtons,
     Privacy,
     Game,
+    Ambient,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -109,6 +111,12 @@ pub const PAGES: &[PageInfo] = &[
         title: "Game",
         path: "Settings › System › Game",
         summary: "Frame rate and VRR on screen, LG's Game Optimizer, Moonlight",
+    },
+    PageInfo {
+        page: Page::Ambient,
+        title: "Ambient light",
+        path: "Settings › System › Ambient light",
+        summary: "Lights that follow the picture: PicCap and Philips Hue Sync",
     },
 ];
 
@@ -539,6 +547,16 @@ pub fn valid_app_id(id: &str) -> bool {
 }
 
 use Page::*;
+
+/// Hue Sync's `sync_mode` (the service keeps it as "0" / "1").
+pub const HUE_MODES: &[Choice] = &[n(0, "Video"), n(1, "Game")];
+/// Hue Sync's `intensity`.
+pub const HUE_INTENSITY: &[Choice] = &[
+    n(0, "Subtle"),
+    n(1, "Moderate"),
+    n(2, "High"),
+    n(3, "Extreme"),
+];
 
 /// Every setting, in the order each page lists them.
 pub const SETTINGS: &[Setting] = &[
@@ -1373,6 +1391,95 @@ pub const SETTINGS: &[Setting] = &[
     )
     .group("MOONLIGHT")
     .desc("Game Optimizer picture mode while Moonlight plays; your mode comes back after")
+    .root(),
+    s("ambient.piccap", Ambient, "PicCap", TOGGLE, Store::Special)
+        .group("SCREEN CAPTURE")
+        .desc("Lights behind the TV follow the picture through Hyperion (the PicCap app)")
+        .root(),
+    s(
+        "ambient.huesync",
+        Ambient,
+        "Hue Sync",
+        TOGGLE,
+        Store::Special,
+    )
+    .group("PHILIPS HUE")
+    .desc("Hue lights follow the picture (LG's Hue Sync app; pair the bridge there first)")
+    .root(),
+    s(
+        "ambient.huesync_bridge",
+        Ambient,
+        "Bridge",
+        Kind::Info,
+        Store::Special,
+    )
+    .desc("The entertainment area is chosen in the Hue Sync app")
+    .root(),
+    s(
+        "ambient.huesync_mode",
+        Ambient,
+        "Mode",
+        choice(HUE_MODES),
+        Store::Special,
+    )
+    .desc("Game reacts faster; Video moves more smoothly")
+    .root(),
+    s(
+        "ambient.huesync_intensity",
+        Ambient,
+        "Intensity",
+        choice(HUE_INTENSITY),
+        Store::Special,
+    )
+    .desc("How strongly the lights follow changes in the picture")
+    .root(),
+    s(
+        "ambient.huesync_brightness",
+        Ambient,
+        "Brightness",
+        Kind::Number {
+            min: 0,
+            max: 100,
+            step: 1,
+            unit: "%",
+            presets: &[25, 50, 75, 100],
+        },
+        Store::Special,
+    )
+    .root(),
+    s(
+        "ambient.huesync_background_video",
+        Ambient,
+        "Background lights with video",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("Lights of the area the picture doesn't reach glow softly too")
+    .root(),
+    s(
+        "ambient.huesync_background_games",
+        Ambient,
+        "Background lights with games",
+        TOGGLE,
+        Store::Special,
+    )
+    .root(),
+    s(
+        "ambient.huesync_auto_start",
+        Ambient,
+        "Start with the TV",
+        TOGGLE,
+        Store::Special,
+    )
+    .root(),
+    s(
+        "ambient.huesync_notice",
+        Ambient,
+        "Notice when it starts",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("Hue Sync's own message when it starts with the TV")
     .root(),
 ];
 
