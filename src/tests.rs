@@ -5948,3 +5948,27 @@ fn continue_watching_page_offers_the_jellyfin_sign_in() {
         (0..crate::continue_watching::SETTINGS_ROWS).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn continue_watching_gets_its_app_cards_once_the_app_list_comes() {
+    // As at start: what was played is read before the TV has listed its apps.
+    let mut state = State::new(Preferences::default());
+    let now = crate::continue_watching::now();
+    state
+        .continue_sources
+        .played
+        .insert("netflix".into(), now - 3600);
+    state
+        .continue_sources
+        .played
+        .insert("youtube.leanback.v4".into(), now - 60);
+    crate::continue_watching::rebuild(&mut state);
+    assert!(state.continue_items.is_empty());
+    state.set_inventory(demo_inventory(), None);
+    let titles: Vec<_> = state
+        .continue_items
+        .iter()
+        .map(|i| i.title.as_str())
+        .collect();
+    assert_eq!(titles, ["YouTube", "Netflix"]);
+}

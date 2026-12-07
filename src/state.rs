@@ -2281,6 +2281,9 @@ impl State {
         self.loading = false;
         self.error = None;
         self.dirty = true;
+        // Continue watching's app cards are for installed apps: at start the row is first built
+        // before the app list has come, and left like that it showed no app at all.
+        crate::continue_watching::rebuild(self);
         self.reconcile_focus();
         if first_load && self.page == Page::Home && self.focus == Target::Nav(0) {
             self.focus = self.first_content();
