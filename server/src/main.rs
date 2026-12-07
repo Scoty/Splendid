@@ -5,8 +5,10 @@
 //! mode): only clients on the local network, only the configured host names (no DNS rebinding),
 //! same-origin state changes, tokens compared in constant time, wrong tokens slowed down, device
 //! tokens stored hashed, and no generic shell or luna passthrough: only typed commands.
+mod bridge;
 mod config;
 mod hub;
+mod mqtt;
 mod store;
 
 use axum::{
@@ -794,6 +796,9 @@ async fn main() {
         hosts,
         server_key,
     });
+    if let Some(mqtt) = app.config.mqtt.clone() {
+        tokio::spawn(bridge::run(app.clone(), mqtt));
+    }
     let pinger = app.clone();
     tokio::spawn(async move {
         loop {
