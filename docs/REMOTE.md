@@ -80,7 +80,8 @@ Each TV's page has three tabs: **Control** (below), **Metrics** and **Settings**
 - **Settings**: every setting of Splendid's own Settings on the TV, and the TV controls
   (picture mode, OLED light, energy saving, sound output, sleep timer, screen shift, logo
   luminance, LG's ads and promotions, Quick Start+, blocking TV updates, screen off, restart,
-  power off), page by page as on the TV. A change is sent at once and shows on the TV at once,
+  power off) and what the remote's buttons open (any app on the TV, by name), page by page as on
+  the TV. A change is sent at once and shows on the TV at once,
   without restarting Splendid. The pages and their settings come from the TV itself, so a TV
   with a newer Splendid shows its new settings here too. Settings that need root say so on a TV
   without it. Restarting or turning off the TV asks first.
@@ -171,9 +172,11 @@ seconds per app per UTC hour for the last 35 days, with the apps' names. The pag
 when `hello.commands` lists them.
 
 Settings follow one schema, `protocol/src/settings.rs`: each setting's id, page, kind (toggle,
-choice, number, text, action, info) and where its value lives (a Splendid preference, an LG
-setting, a value worked out as root, or an action). `get-settings` answers
-`{schema, values, root, launcher}`; `set-settings {changes: {id: value}}` (at most 64) answers
+choice, number, text, app, action, info) and where its value lives (a Splendid preference, an LG
+setting, a value worked out as root, or an action). An `app` setting takes one of its options or
+an installed app's id. `get-settings` answers `{schema, values, root, launcher, apps, pageNotes}`:
+`apps` is the TV's apps (`[{id, title}]`, by name) for `app` settings, `pageNotes` what the TV
+says above a page (why its remote buttons are left alone, say); `set-settings {changes: {id: value}}` (at most 64) answers
 `{results: {id: "ok" | why not}}`. A change set is checked whole against the schema: one unknown
 id or bad value refuses it. Splendid's own settings go to the running launcher through
 `/var/run/splendid/settings.json` (only root can write there; answered in

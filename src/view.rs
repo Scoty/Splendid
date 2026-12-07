@@ -3133,6 +3133,7 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                 None => "Needs root",
             };
             let playback = crate::playback::summary(&state.preferences.playback);
+            let buttons = crate::remote_buttons::row_value(state);
             let status = crate::tv_status::summary(
                 state.addon_on(crate::addons::Addon::Telemetry),
                 state.telemetry.as_ref(),
@@ -3153,6 +3154,13 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                     "TV status",
                     "cpu",
                     Some(status.as_str()),
+                    true,
+                ),
+                (
+                    crate::state::REMOTE_BUTTONS_ROW,
+                    "Remote buttons",
+                    "remote",
+                    Some(buttons.as_str()),
                     true,
                 ),
                 (

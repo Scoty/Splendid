@@ -130,6 +130,8 @@ pub struct Supervisor<'a, S: System> {
     preload_refused: bool,
     /// Ready apps: the last apps used, kept loaded in the background (`inbox/warmup`).
     warmup: crate::warmup::Warmup,
+    /// Remote buttons the person changed, kept in place when LG writes its own back.
+    remote_keys: crate::remote_keys::Keeper,
     /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
     /// it was started from there, as the boot hook and `enable` do.
     helper: Option<(u64, u64)>,
@@ -186,6 +188,11 @@ impl<'a, S: System> Supervisor<'a, S> {
             preload_off: false,
             preload_refused: false,
             warmup: crate::warmup::Warmup::default(),
+            remote_keys: {
+                let mut keeper = crate::remote_keys::Keeper::default();
+                keeper.woke(now);
+                keeper
+            },
             helper: system::file_id(system, installed_helper())
                 .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
             replace_failed: false,
@@ -256,6 +263,8 @@ impl<'a, S: System> Supervisor<'a, S> {
             // The preload manager forgets Home's switch at each switch-on.
             self.preload_next = 0;
             self.warmup.woke();
+            // LG writes its remote buttons back at each switch-on.
+            self.remote_keys.woke(now);
         }
         self.last_tick = Some(now);
 
@@ -317,6 +326,8 @@ impl<'a, S: System> Supervisor<'a, S> {
                 self.watch.update(system, seen.as_deref());
             }
             self.keep_ready(now, &users, front);
+            let mounted = self.home().mounted();
+            self.remote_keys.step(system, now, mounted);
             if self.replaced() {
                 self.stop_children();
                 return Next::Replace;
@@ -921,6 +932,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             let _ = webos::preload_home(system, true);
         }
         self.warmup.give_back(system);
+        self.remote_keys.give_back(system);
         crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),

@@ -28,6 +28,7 @@ pub enum Page {
     Playback,
     Addons,
     TvControls,
+    RemoteButtons,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -87,6 +88,12 @@ pub const PAGES: &[PageInfo] = &[
         title: "TV controls",
         path: "Settings › System › TV controls",
         summary: "Picture, sound, power, OLED care and the TV's own system switches",
+    },
+    PageInfo {
+        page: Page::RemoteButtons,
+        title: "Remote buttons",
+        path: "Settings › System › Remote buttons",
+        summary: "What the Magic Remote's app buttons, Guide and ? open",
     },
 ];
 
@@ -167,6 +174,9 @@ pub enum Kind {
     },
     /// Free text of at most `max` characters, no control characters.
     Text { max: usize },
+    /// One of `options`, or an installed app (its id). The TV and the page offer a list: the
+    /// options, then the TV's apps (`apps` in the `get-settings` answer).
+    App { options: &'static [Choice] },
     /// Something to do rather than a value. `confirm` asks first, on the TV and the page.
     Action { confirm: Option<&'static str> },
     /// Shown, never set.
@@ -435,6 +445,39 @@ pub const SLEEP: &[Choice] = &[
     n(120, "120 min"),
 ];
 pub const LOGO: &[Choice] = &[c("off", "Off"), c("low", "Low"), c("high", "High")];
+/// What a remote button can open besides an app. `lg` leaves LG's own choice in place.
+pub const BUTTON_TARGETS: &[Choice] = &[
+    c("lg", "As LG has it"),
+    c("splendid", "Splendid"),
+    c("nothing", "Nothing"),
+    c("com.webos.app.quickinputpicker", "Input list"),
+    c("com.webos.app.livetv", "Live TV"),
+    c("com.webos.app.hdmi1", "HDMI 1"),
+    c("com.webos.app.hdmi2", "HDMI 2"),
+    c("com.webos.app.hdmi3", "HDMI 3"),
+    c("com.webos.app.hdmi4", "HDMI 4"),
+];
+/// The ? button always opens something: LG has no "nothing" for it.
+pub const HELP_TARGETS: &[Choice] = &[
+    c("lg", "As LG has it"),
+    c("splendid", "Splendid"),
+    c("com.webos.app.quickinputpicker", "Input list"),
+    c("com.webos.app.livetv", "Live TV"),
+    c("com.webos.app.hdmi1", "HDMI 1"),
+    c("com.webos.app.hdmi2", "HDMI 2"),
+    c("com.webos.app.hdmi3", "HDMI 3"),
+    c("com.webos.app.hdmi4", "HDMI 4"),
+];
+
+/// An app id as webOS writes them: letters, digits, dots, dashes and underscores.
+pub fn valid_app_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !id.contains("..")
+}
 
 use Page::*;
 
@@ -704,6 +747,110 @@ pub const SETTINGS: &[Setting] = &[
         pref("/watch_time", Raw::Flag(false)),
     )
     .desc("Time per app and input, kept 35 days on the TV for the server's Metrics. Off deletes it")
+    .root(),
+    // Remote buttons: kept in the launcher's preferences, carried out by the root helper.
+    s(
+        "remote.netflix",
+        RemoteButtons,
+        "Netflix",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/netflix", Raw::Text("lg")),
+    )
+    .group("APP BUTTONS")
+    .root(),
+    s(
+        "remote.amazon",
+        RemoteButtons,
+        "Prime Video",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/amazon", Raw::Text("lg")),
+    )
+    .root(),
+    s(
+        "remote.disneyplus",
+        RemoteButtons,
+        "Disney+",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/disneyplus", Raw::Text("lg")),
+    )
+    .root(),
+    s(
+        "remote.lgchannels",
+        RemoteButtons,
+        "LG Channels",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/lgchannels", Raw::Text("lg")),
+    )
+    .root(),
+    s(
+        "remote.rakutentv",
+        RemoteButtons,
+        "Rakuten TV",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/rakutentv", Raw::Text("lg")),
+    )
+    .root(),
+    s(
+        "remote.movies",
+        RemoteButtons,
+        "Movies",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/movies", Raw::Text("lg")),
+    )
+    .root(),
+    s(
+        "remote.guide",
+        RemoteButtons,
+        "Guide",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/guide", Raw::Text("lg")),
+    )
+    .group("OTHER BUTTONS")
+    .desc("On Live TV and HDMI inputs the input may take it first")
+    .root(),
+    s(
+        "remote.home_hub",
+        RemoteButtons,
+        "Home Hub",
+        Kind::App {
+            options: BUTTON_TARGETS,
+        },
+        pref("/remote_keys/home_hub", Raw::Text("lg")),
+    )
+    .root(),
+    s(
+        "remote.help",
+        RemoteButtons,
+        "? button",
+        Kind::App {
+            options: HELP_TARGETS,
+        },
+        pref("/remote_keys/help", Raw::Text("lg")),
+    )
+    .root(),
+    s(
+        "remote.help_hold",
+        RemoteButtons,
+        "? button, held",
+        Kind::App {
+            options: HELP_TARGETS,
+        },
+        pref("/remote_keys/help_hold", Raw::Text("lg")),
+    )
     .root(),
     // Playback
     s(
@@ -1035,6 +1182,23 @@ impl Setting {
                 }
                 Ok(Value::from(text.trim()))
             }
+            Kind::App { options } => {
+                if let Some(o) = options.iter().find(|o| o.value.matches(value)) {
+                    return Ok(o.value.to_value());
+                }
+                // `lg`, `splendid` and `nothing` are choices, never app ids.
+                match value.as_str().map(str::trim) {
+                    Some(id)
+                        if valid_app_id(id)
+                            && !["lg", "splendid", "nothing"]
+                                .iter()
+                                .any(|w| w.eq_ignore_ascii_case(id)) =>
+                    {
+                        Ok(Value::from(id))
+                    }
+                    _ => Err(refuse()),
+                }
+            }
             Kind::Action { .. } => match value {
                 Value::Null | Value::Bool(true) => Ok(Value::Null),
                 _ => Err(refuse()),
@@ -1065,7 +1229,8 @@ impl Setting {
                     .or_else(|| presets.iter().copied().min())?;
                 Some(Value::from(next))
             }
-            Kind::Text { .. } | Kind::Action { .. } | Kind::Info => None,
+            // Chosen from a list, never stepped through.
+            Kind::Text { .. } | Kind::App { .. } | Kind::Action { .. } | Kind::Info => None,
         }
     }
 
@@ -1081,7 +1246,8 @@ impl Setting {
                 Some(false) => "Off".into(),
                 None => "—".into(),
             },
-            Kind::Choice { options } => options
+            // An app shows as its id here; the TV and the page put its name in its place.
+            Kind::Choice { options } | Kind::App { options } => options
                 .iter()
                 .find(|o| o.value.matches(value))
                 .map(|o| o.label.to_owned())
@@ -1330,5 +1496,51 @@ mod tests {
             .unwrap();
         assert_eq!(light["type"], "number");
         assert_eq!(light["store"]["category"], "picture");
+    }
+
+    #[test]
+    fn a_button_opens_a_choice_or_an_installed_app() {
+        let netflix = find("remote.netflix").unwrap();
+        assert_eq!(
+            netflix.check(&json!("splendid")).unwrap(),
+            json!("splendid")
+        );
+        assert_eq!(netflix.check(&json!("LG")).unwrap(), json!("lg"));
+        assert_eq!(
+            netflix.check(&json!(" org.jellyfin.webos ")).unwrap(),
+            json!("org.jellyfin.webos")
+        );
+        for bad in [
+            json!("rm -rf /"),
+            json!("../x"),
+            json!(""),
+            json!(3),
+            json!("a..b"),
+        ] {
+            assert!(netflix.check(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(netflix.next(&json!("lg")), None, "chosen from a list");
+        assert_eq!(netflix.label(&json!("nothing")), "Nothing");
+        assert_eq!(
+            netflix.label(&json!("org.jellyfin.webos")),
+            "org.jellyfin.webos"
+        );
+        // LG has no "nothing" for the ? button.
+        assert!(
+            find("remote.help")
+                .unwrap()
+                .check(&json!("nothing"))
+                .is_err()
+        );
+        let schema = schema();
+        let row = schema["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "remote.guide")
+            .unwrap();
+        assert_eq!(row["type"], "app");
+        assert_eq!(row["options"][0]["value"], "lg");
+        assert!(on_page(Page::RemoteButtons).all(|s| s.root));
     }
 }

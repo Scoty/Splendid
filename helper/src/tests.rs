@@ -345,6 +345,9 @@ impl System for Fixture {
                 json!({"returnValue": true, "settings": {"screenSaverTimer": "10"}})
             }
             "getPanelUsageTime" => json!({"returnValue": true, "panelUsageTime": 28614}),
+            "getConfigs" => json!({"returnValue": true, "configs": {}}),
+            "setConfigs" => json!({"returnValue": true}),
+            "listApps" => json!({"returnValue": true, "apps": []}),
             other => panic!("Unexpected luna method {other}"),
         };
         Ok(ok(reply))
@@ -2906,5 +2909,292 @@ mod metrics {
         let asked: Vec<String> = f.calls()[before..].to_vec();
         assert_eq!(asked.len(), 2, "{asked:?}");
         assert_eq!(again.system.model.as_deref(), Some("OLED48C4"));
+    }
+}
+
+// ---------------------------------------------------------------- remote buttons
+
+mod remote_keys {
+    use super::*;
+    use crate::remote_keys::{JOURNAL, Keeper, STATUS};
+
+    const PREFS: &str = "/media/developer/uk.scoty.splendid/preferences.json";
+
+    fn choose(f: &Fixture, keys: Value) {
+        f.put_json(PREFS, json!({ "remote_keys": keys }));
+    }
+
+    fn lg_list() -> Value {
+        json!([
+            {"netflix": {"app_id": "netflix", "launch_param": null, "isActive": true}},
+            {"amazon": {"app_id": "amazon", "launch_param": {"src": "remote"}, "isActive": true}},
+            {"hulu": {"app_id": "hulu", "launch_param": null, "isActive": false}},
+        ])
+    }
+
+    /// A webOS 11 TV: native key filters, LG's Guide action, the ? button.
+    fn webos11(f: &Fixture, list: Value) {
+        f.reply(
+            "getConfigs",
+            Ok(json!({"returnValue": true, "configs": {
+                "com.webos.surfacemanager.keyFiltersCpp": [{"lib": "libappLaunch.so"}],
+                "com.webos.keyaction.tvGuide": {"action": "launch", "id": "com.webos.app.tvguide",
+                                                 "fgAppIdsForByPass": ["com.webos.app.livetv"]},
+            }})),
+        );
+        // Home Hub and the held ? are not on this TV: the answer says false, with what it has.
+        f.reply(
+            "getSystemSettings",
+            Ok(json!({"returnValue": false, "settings": {
+                "mapping_info": list,
+                "customShortPress": {"id": "com.webos.app.accessibility", "type": "app", "params": {}},
+            }})),
+        );
+    }
+
+    fn payloads(f: &Fixture, method: &str) -> Vec<Value> {
+        luna_calls(f, method)
+            .iter()
+            .map(|c| {
+                let (_, payload) = c.split_once(&format!("/{method} ")).unwrap();
+                serde_json::from_str(payload).unwrap()
+            })
+            .collect()
+    }
+
+    fn entry<'a>(list: &'a Value, name: &str) -> &'a Value {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find_map(|i| i.get(name))
+            .unwrap()
+    }
+
+    #[test]
+    fn nothing_chosen_costs_nothing() {
+        let f = Fixture::new();
+        let mut keeper = Keeper::default();
+        keeper.woke(f.uptime_ms());
+        choose(&f, json!({"netflix": "lg", "guide": "lg"}));
+        for _ in 0..3 {
+            keeper.step(&f, f.uptime_ms(), false);
+            f.advance(5_000);
+        }
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn buttons_open_the_chosen_apps_and_lg_gets_its_own_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(
+            &f,
+            json!({"netflix": "org.jellyfin.webos", "amazon": "nothing", "guide": "splendid",
+                   "help": "splendid", "help_hold": "nothing", "movies": "lg"}),
+        );
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), true);
+
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets.len(), 1, "one write for every LG setting");
+        let list = &sets[0]["settings"]["mapping_info"];
+        assert_eq!(
+            entry(list, "netflix"),
+            &json!({"app_id": "org.jellyfin.webos", "launch_param": null, "isActive": true})
+        );
+        // Nothing: LG's own entry, switched off.
+        assert_eq!(
+            entry(list, "amazon"),
+            &json!({"app_id": "amazon", "launch_param": {"src": "remote"}, "isActive": false})
+        );
+        assert_eq!(entry(list, "hulu"), entry(&lg_list(), "hulu"));
+        // Splendid is Home: the ? button opens Home's id.
+        assert_eq!(
+            sets[0]["settings"]["customShortPress"],
+            json!({"id": HOME, "type": "app", "params": {}})
+        );
+        let configs = payloads(&f, "setConfigs");
+        assert_eq!(
+            configs[0]["configs"]["com.webos.keyaction.tvGuide"],
+            json!({"action": "launch", "id": HOME, "fgAppIdsForByPass": ["com.webos.app.livetv"]})
+        );
+        // LG's values are kept, root's alone; the status lists what this TV has.
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(
+            journal["held"]["netflix"]["lg"],
+            json!({"app_id": "netflix", "launch_param": null, "isActive": true})
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(f.p(JOURNAL)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let status = crate::remote_keys::read_status(&f).unwrap();
+        assert_eq!(status.mechanism, "native");
+        assert_eq!(
+            status.buttons,
+            ["netflix", "amazon", "guide", "help"].map(String::from)
+        );
+        assert_eq!(
+            status.held,
+            ["netflix", "amazon", "guide", "help"].map(String::from)
+        );
+
+        // Nothing changes: no check until the next is due.
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms(), true);
+        assert_eq!(payloads(&f, "getConfigs").len(), 1);
+
+        // LG writes its own back at power-on; the checks after the wake put ours back.
+        keeper.woke(f.uptime_ms());
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), true);
+        let sets = payloads(&f, "setSystemSettings");
+        // After a wake: a nudge with launch_param flipped, then the list as wanted.
+        let nudge = &sets[sets.len() - 2]["settings"]["mapping_info"];
+        assert_eq!(entry(nudge, "netflix")["launch_param"], json!(""));
+        let list = &sets[sets.len() - 1]["settings"]["mapping_info"];
+        assert_eq!(entry(list, "netflix")["app_id"], "org.jellyfin.webos");
+
+        assert_eq!(payloads(&f, "setConfigs").len(), 2, "the Guide too");
+
+        // Back to LG's: its values go back and nothing is left.
+        choose(&f, json!({}));
+        let held_list = list.clone();
+        f.reply(
+            "getConfigs",
+            Ok(json!({"returnValue": true, "configs": {
+                "com.webos.surfacemanager.keyFiltersCpp": [{"lib": "libappLaunch.so"}],
+                "com.webos.keyaction.tvGuide": configs[0]["configs"]["com.webos.keyaction.tvGuide"],
+            }})),
+        );
+        f.reply(
+            "getSystemSettings",
+            Ok(json!({"returnValue": true, "settings": {
+                "mapping_info": held_list,
+                "customShortPress": {"id": HOME, "type": "app", "params": {}},
+            }})),
+        );
+        f.advance(5_000);
+        keeper.step(&f, f.uptime_ms(), true);
+        let sets = payloads(&f, "setSystemSettings");
+        let last = &sets[sets.len() - 1]["settings"];
+        assert_eq!(last["mapping_info"], lg_list());
+        assert_eq!(
+            last["customShortPress"],
+            json!({"id": "com.webos.app.accessibility", "type": "app", "params": {}})
+        );
+        let configs = payloads(&f, "setConfigs");
+        assert_eq!(
+            configs[configs.len() - 1]["configs"]["com.webos.keyaction.tvGuide"]["id"],
+            "com.webos.app.tvguide"
+        );
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn a_new_lg_value_is_the_one_given_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        // An LG update points the button somewhere new.
+        let mut updated = lg_list();
+        updated[0]["netflix"]["launch_param"] = json!({"v": 2});
+        webos11(&f, updated.clone());
+        f.advance(PERIODIC);
+        keeper.step(&f, f.uptime_ms(), false);
+        let journal = system::json(&f, JOURNAL).unwrap();
+        assert_eq!(journal["held"]["netflix"]["lg"], updated[0]["netflix"]);
+    }
+
+    const PERIODIC: u64 = 30 * 60_000;
+
+    #[test]
+    fn older_key_filters_are_left_alone() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        f.put("/usr/lib/qt5/qml/KeyFilters/appLaunch.js", b"// LG's");
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        f.reply(
+            "getConfigs",
+            Ok(json!({"returnValue": true, "configs": {}})),
+        );
+        keeper.step(&f, f.uptime_ms(), false);
+        assert!(luna_calls(&f, "setSystemSettings").is_empty());
+        assert!(luna_calls(&f, "getSystemSettings").is_empty());
+        assert_eq!(
+            crate::remote_keys::read_status(&f).unwrap().mechanism,
+            "filter"
+        );
+        assert!(
+            crate::remote_keys::page_note(&f)
+                .unwrap()
+                .contains("webOS 11")
+        );
+    }
+
+    #[test]
+    fn removing_splendid_gives_every_button_back() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        choose(&f, json!({"netflix": "youtube.leanback.v4"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        let ours = payloads(&f, "setSystemSettings")[0]["settings"]["mapping_info"].clone();
+        webos11(&f, ours);
+        keeper.give_back(&f);
+        let sets = payloads(&f, "setSystemSettings");
+        assert_eq!(sets[sets.len() - 1]["settings"]["mapping_info"], lg_list());
+        assert!(!system::exists(&f, JOURNAL));
+        assert!(!system::exists(&f, STATUS));
+    }
+
+    #[test]
+    fn at_most_twelve_writes_a_minute() {
+        let f = Fixture::new();
+        let _ = system::mkdir(&f, crate::RUN);
+        let _ = system::mkdir(&f, crate::STATE);
+        let mut keeper = Keeper::default();
+        // A choice that changes at every step (the server page, say): each is a write.
+        for i in 0..20 {
+            choose(
+                &f,
+                json!({"netflix": if i % 2 == 0 { "youtube.leanback.v4" } else { "org.jellyfin.webos" }}),
+            );
+            webos11(&f, lg_list());
+            keeper.step(&f, f.uptime_ms(), false);
+            f.advance(1_000);
+        }
+        assert_eq!(luna_calls(&f, "setSystemSettings").len(), 12);
+        // A minute after the first, writes go on.
+        f.advance(60_000);
+        choose(&f, json!({"netflix": "com.example.app"}));
+        webos11(&f, lg_list());
+        keeper.step(&f, f.uptime_ms(), false);
+        assert_eq!(luna_calls(&f, "setSystemSettings").len(), 13);
+    }
+
+    #[test]
+    fn choices_are_checked_before_use() {
+        let f = Fixture::new();
+        choose(
+            &f,
+            json!({"netflix": "rm -rf /", "help": "nothing", "guide": "com.example.app",
+                   "unknown": "x", "amazon": "lg"}),
+        );
+        let wanted = crate::remote_keys::wanted(&f);
+        assert_eq!(
+            wanted.into_iter().collect::<Vec<_>>(),
+            [("guide".to_owned(), "com.example.app".to_owned())]
+        );
     }
 }

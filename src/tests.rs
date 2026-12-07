@@ -981,10 +981,18 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, TV status, Playback, Continue watching, then the
-    // launcher actions.
+    // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Playback, Continue
+    // watching, then the launcher actions.
     assert_eq!(state.focus, Target::Setting(11));
-    for target in [12, 13, crate::state::TV_STATUS_ROW, 14, 15, 3] {
+    for target in [
+        12,
+        13,
+        crate::state::TV_STATUS_ROW,
+        crate::state::REMOTE_BUTTONS_ROW,
+        14,
+        15,
+        3,
+    ] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(target));
     }
@@ -4441,7 +4449,7 @@ fn system_rows_never_overlap_the_root_features() {
         }
     }
     // The last row is reachable with the remote.
-    for _ in 0..12 {
+    for _ in 0..16 {
         state.direction(Direction::Down, &controls(&state));
     }
     assert_eq!(state.focus, Target::Setting(10));
@@ -4496,4 +4504,137 @@ fn tv_status_page_lists_every_row_and_returns_to_its_row() {
         d,
         crate::renderer::Draw::Text(text, ..) if text.contains("Settings › System › Add-ons")
     )));
+}
+
+#[test]
+fn remote_buttons_page_picks_what_a_button_opens() {
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::Setting(crate::state::REMOTE_BUTTONS_ROW);
+    state.inventory.apps = vec![
+        crate::model::App::new("org.jellyfin.webos", "Jellyfin"),
+        crate::model::App::new("com.webos.app.hdmi2", "HDMI 2"),
+        crate::model::App::new(crate::platform::APP_ID, "Splendid"),
+        crate::model::App::new("com.example.alpha", "alpha"),
+    ];
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    // Nothing changed: LG's own, and the System row says so.
+    assert!(shows(&state, "As LG has them"));
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::RemoteButtons
+    );
+    let rows = crate::remote_buttons::rows();
+    assert_eq!(rows.len(), 10);
+    let drawn = controls(&state)
+        .iter()
+        .filter(|c| matches!(c.target, Target::RemoteRow(_)))
+        .count();
+    assert_eq!(drawn, rows.len());
+    assert!(shows(&state, "APP BUTTONS") && shows(&state, "OTHER BUTTONS"));
+
+    // OK on Netflix lists LG's own first (checked), the fixed choices, then the apps by name:
+    // no Splendid twice, no inputs twice.
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::RemotePick(0)
+    );
+    assert_eq!(state.focus, Target::RemotePick(0));
+    let choices = crate::remote_buttons::choices(&state, rows[0]);
+    let ids: Vec<_> = choices.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(&ids[..3], ["lg", "splendid", "nothing"]);
+    assert_eq!(
+        &ids[ids.len() - 2..],
+        ["com.example.alpha", "org.jellyfin.webos"]
+    );
+    assert_eq!(
+        ids.iter()
+            .filter(|id| id.starts_with("com.webos.app.hdmi2"))
+            .count(),
+        1
+    );
+    assert!(!ids.contains(&crate::platform::APP_ID));
+    // The remote reaches the last app; OK chooses it, saves, and goes back to the row.
+    for _ in 0..choices.len() + 2 {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.focus, Target::RemotePick(choices.len() - 1));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.remote_keys.netflix, "org.jellyfin.webos");
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::RemoteButtons
+    );
+    assert_eq!(state.focus, Target::RemoteRow(0));
+    assert!(shows(&state, "Jellyfin"));
+
+    // The list opens on the current choice; Back leaves it unchanged.
+    assert!(state.activate().is_empty());
+    assert_eq!(state.focus, Target::RemotePick(choices.len() - 1));
+    state.back();
+    assert_eq!(state.focus, Target::RemoteRow(0));
+    assert_eq!(state.preferences.remote_keys.netflix, "org.jellyfin.webos");
+
+    // The ? button has no "Nothing": LG always opens something for it.
+    let help = rows.iter().position(|s| s.id == "remote.help").unwrap();
+    assert!(
+        !crate::remote_buttons::choices(&state, rows[help])
+            .iter()
+            .any(|(id, _)| id == "nothing")
+    );
+
+    // What the helper found: an older TV is left alone, a button the TV lacks says so.
+    state.root = Some(Default::default());
+    state.remote_status = Some(crate::remote_buttons::HelperStatus {
+        mechanism: "filter".into(),
+        ..Default::default()
+    });
+    assert!(shows(
+        &state,
+        "Needs webOS 11: this TV's buttons work the older way"
+    ));
+    state.remote_status = Some(crate::remote_buttons::HelperStatus {
+        mechanism: "native".into(),
+        buttons: vec!["netflix".into()],
+        ..Default::default()
+    });
+    assert!(shows(&state, "Not on this TV's remote settings"));
+    state.back();
+    assert_eq!(
+        state.focus,
+        Target::Setting(crate::state::REMOTE_BUTTONS_ROW)
+    );
+    assert!(shows(&state, "1 changed"));
+}
+
+#[test]
+fn remote_buttons_status_is_read_only_while_the_page_is_open() {
+    let run = std::env::temp_dir().join(format!("splendid-remote-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(
+        run.join("remote-keys.json"),
+        r#"{"mechanism":"native","buttons":["netflix","guide"],"held":["guide"]}"#,
+    )
+    .unwrap();
+    let mut state = ready();
+    let mut at = None;
+    crate::remote_buttons::tick(&mut state, Some(&run), &mut at);
+    assert!(state.remote_status.is_none(), "closed: nothing read");
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::RemoteButtons;
+    crate::remote_buttons::tick(&mut state, Some(&run), &mut at);
+    let status = state.remote_status.clone().unwrap();
+    assert_eq!(status.mechanism, "native");
+    assert_eq!(status.held, ["guide"]);
+    let _ = std::fs::remove_dir_all(run);
 }

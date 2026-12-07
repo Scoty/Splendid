@@ -410,7 +410,7 @@ mod tests {
             }
             let found = found.unwrap_or_else(|| panic!("{}: no {pointer}", setting.id));
             assert!(default.matches(found), "{}: default {found}", setting.id);
-            if let Kind::Choice { options } = setting.kind {
+            if let Kind::Choice { options } | Kind::App { options } = setting.kind {
                 for option in options {
                     let mut state = state();
                     set(&mut state, setting, &option.value.to_value())
