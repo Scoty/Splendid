@@ -180,6 +180,24 @@ fn ours(slot: Slot, choice: &str, splendid: &str, lg: &Value) -> Option<Value> {
     })
 }
 
+/// Whether two of LG's values are the same, as LG reads them back. Asked for several keys at once
+/// (as here), the settings service leaves out an entry's null fields (`"launch_param": null`),
+/// which a one-key read keeps; so a value written with them reads back without them.
+fn same(a: &Value, b: &Value) -> bool {
+    fn kept(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .filter(|(_, v)| !v.is_null())
+                    .map(|(k, v)| (k.clone(), kept(v)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    kept(a) == kept(b)
+}
+
 /// `{name: entry}` objects of `mapping_info`, by name.
 fn mapping_entry<'a>(list: &'a [Value], name: &str) -> Option<(usize, &'a Value)> {
     list.iter()
@@ -340,7 +358,9 @@ impl Keeper {
                 Some(choice) => {
                     // LG wrote a value of its own since: that is what to give back now.
                     let lg = match &held {
-                        Some(h) if current != h.ours && current != h.lg => current.clone(),
+                        Some(h) if !same(&current, &h.ours) && !same(&current, &h.lg) => {
+                            current.clone()
+                        }
                         Some(h) => h.lg.clone(),
                         None => current.clone(),
                     };
@@ -361,7 +381,7 @@ impl Keeper {
                 }
                 None => match journal.held.get(*key) {
                     // Still ours: LG's goes back. Otherwise LG already put its own back.
-                    Some(h) if current == h.ours => {
+                    Some(h) if same(&current, &h.ours) => {
                         giving_back.push((key, *slot));
                         h.lg.clone()
                     }
@@ -372,7 +392,7 @@ impl Keeper {
                     None => continue,
                 },
             };
-            if target == current {
+            if same(&target, &current) {
                 continue;
             }
             match slot {
