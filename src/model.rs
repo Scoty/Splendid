@@ -317,7 +317,7 @@ impl RemoteKeys {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Saver {
-    /// `wallpaper` (Home clears away), a drawn style's id, or `random`.
+    /// `wallpaper` (Home clears away), a drawn style's id (Starfield unless chosen), or `random`.
     pub style: String,
     /// Brightness of the drawn styles, 20-100 %.
     pub brightness: u8,
@@ -328,7 +328,7 @@ pub struct Saver {
 impl Default for Saver {
     fn default() -> Self {
         Self {
-            style: "wallpaper".into(),
+            style: "starfield".into(),
             brightness: 100,
             run_minutes: 60,
         }
@@ -343,7 +343,7 @@ impl Saver {
                 .any(|c| c.value.matches(&serde_json::Value::from(id)))
         };
         if !known(&self.style) {
-            self.style = "wallpaper".into();
+            self.style = Self::default().style;
         }
         self.style = self.style.to_ascii_lowercase();
         self.brightness = (self.brightness.clamp(20, 100) / 5) * 5;

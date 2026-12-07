@@ -5553,6 +5553,7 @@ fn a_drawn_screensaver_starts_on_a_quiet_home_and_keeps_lgs_away_for_its_time() 
     }
     // The Wallpaper style draws nothing; LG's timer runs again once Home has cleared.
     let mut state = State::new(Preferences::default());
+    state.preferences.saver.style = "wallpaper".into();
     state.last_input = Instant::now() - Duration::from_secs(10 * 60);
     state.tick();
     assert!(state.ambient_on() && state.saver.is_none());
@@ -5617,6 +5618,9 @@ fn screensaver_page_sets_style_brightness_and_run_time_and_previews() {
             .iter()
             .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
     };
+    // Starfield out of the box.
+    assert!(shows(&state, "Starfield, 2 min"));
+    state.preferences.saver.style = "wallpaper".into();
     assert!(shows(&state, "Wallpaper, 2 min"));
     assert_eq!(state.activate(), vec![]);
     assert_eq!(state.settings_level, SettingsLevel::Screensaver);
@@ -5680,7 +5684,7 @@ fn saver_preferences_are_kept_sane() {
     }))
     .unwrap();
     p.sanitize();
-    assert_eq!(p.saver.style, "wallpaper");
+    assert_eq!(p.saver.style, "starfield");
     assert_eq!(p.saver.brightness, 20);
     assert_eq!(p.saver.run_minutes, 240);
     let mut p: Preferences =

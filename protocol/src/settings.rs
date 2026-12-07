@@ -852,7 +852,7 @@ pub const SETTINGS: &[Setting] = &[
         Appearance,
         "Style",
         choice(SAVER_STYLES),
-        pref("/saver/style", Raw::Text("wallpaper")),
+        pref("/saver/style", Raw::Text("starfield")),
     )
     .desc("Wallpaper clears Home away; the others are drawn on black"),
     s(
