@@ -4068,6 +4068,21 @@ fn lg_screen_saver_is_held_from_the_last_key_until_splendids_own_is_due() {
     // Splendid's screensaver off: LG's is the screensaver.
     state.preferences.screensaver_minutes = 0;
     assert!(!state.holds_tv_saver());
+    // Due before LG's own (3 minutes on the TV): it comes first anyway, so LG's is left alone.
+    state.rested = false;
+    state.ambient = None;
+    state.last_input = Instant::now();
+    state.saver_minutes = Some(3);
+    state.preferences.screensaver_minutes = 2;
+    assert!(!state.holds_tv_saver());
+    // At or after LG's time it is held, as before.
+    state.preferences.screensaver_minutes = 3;
+    assert!(state.holds_tv_saver());
+    state.preferences.screensaver_minutes = 2;
+    // A drawn one showing keeps LG's away for its run time, whichever comes first.
+    state.preferences.saver.style = "starfield".into();
+    state.start_saver();
+    assert!(state.saver_showing() && state.holds_tv_saver());
 }
 
 #[test]

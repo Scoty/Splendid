@@ -100,8 +100,9 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   The launcher now asks for it to be held (`inbox/hold-saver`) from the last key until its own
   screensaver is due, and the supervisor restarts the timer every 30 s while that launcher beats
   in front (`com.webos.service.nop/removeNopTimer`). Then LG's timer runs again, so its screen
-  saver follows Splendid's at the TV's usual time. With Splendid's screensaver off, LG's is never
-  held.
+  saver follows Splendid's at the TV's usual time. When Splendid's comes before the TV's time
+  anyway (2 minutes, its default, against LG's 3 at the shortest), LG's is not held until then.
+  With Splendid's screensaver off, LG's is never held.
 - **Home preloading.** Low on memory, webOS's preload manager launches Home in the background,
   which brought Home over a playing film and got the player closed. While Splendid holds Home's
   place, the supervisor sends `setPreloadPolicy` with `isEnabled: false` for Home every minute
