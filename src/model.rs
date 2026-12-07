@@ -458,6 +458,9 @@ pub struct Privacy {
     pub logs: String,
     /// LG's ad servers blocked through the hosts file (helper/src/adblock.rs).
     pub blocker: bool,
+    /// An app that sells the TV's connection or mines crypto is removed as it installs
+    /// (helper/src/unwanted.rs).
+    pub block_unwanted: bool,
 }
 
 impl Default for Privacy {
@@ -469,6 +472,7 @@ impl Default for Privacy {
             reports: lg(),
             logs: lg(),
             blocker: false,
+            block_unwanted: true,
         }
     }
 }

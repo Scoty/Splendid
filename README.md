@@ -111,6 +111,13 @@ Splendid's copy is mounted over it and taken off again when switched off or remo
 updates and the servers that set the TV's clock are never blocked. Apps that use their own DNS
 are not covered.
 
+It also looks for unwanted apps: store apps that carry an SDK which sells the TV's internet
+connection to other companies' customers (Bright Data, Massive, Honeygain) or mines crypto. LG
+bans these SDKs, but copies already installed keep running in the background. The setup shows
+what it found and removes an app only when you press OK twice; "Block unwanted apps" (on by
+default, also on the server page) removes such an app as soon as it installs. LG's own apps are
+never looked at. Needs root.
+
 **Game** (also from GlassHouse)
 
 The server page's Game tab shows what the HDMI input on screen sends (frame rate, VRR and its

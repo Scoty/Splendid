@@ -106,7 +106,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::Privacy,
         title: "Privacy",
         path: "Settings › System › Privacy",
-        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; ad blocker",
+        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; ad blocker; unwanted apps",
     },
     PageInfo {
         page: Page::Game,
@@ -1378,6 +1378,28 @@ pub const SETTINGS: &[Setting] = &[
     )
     .group("ON THIS TV")
     .desc("Read from the TV each time this page opens")
+    .root(),
+    // Unwanted apps: the root helper finds them and, with blocking on, removes one as it installs
+    // (helper/src/unwanted.rs, rules in `unwanted`). Apps already on the TV are removed only when
+    // the person asks, in the setup's check or from "Found on this TV".
+    s(
+        "privacy.block_unwanted",
+        Privacy,
+        "Block unwanted apps",
+        TOGGLE,
+        pref("/privacy/block_unwanted", Raw::Flag(true)),
+    )
+    .group("UNWANTED APPS")
+    .desc("Removes an app that sells this TV's internet connection or mines crypto as it installs")
+    .root(),
+    s(
+        "privacy.unwanted",
+        Privacy,
+        "Found on this TV",
+        Kind::Info,
+        Store::Special,
+    )
+    .desc("Apps with Bright Data's, Honeygain's or Massive's SDK, or a crypto miner")
     .root(),
     // Game: what the input on screen sends, and LG's Game Optimizer for it. LG keeps these for
     // each game input and genre and uses them in Game Optimizer picture mode; they act on the

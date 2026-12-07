@@ -4395,8 +4395,9 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     assert_eq!(state.focus, Target::SetupHaAddress);
     state.focus = Target::SetupNext;
     state.activate();
-    // Favorites: Home's six are chosen; a seventh is added at the end.
-    assert_eq!(step(&state), Some(6));
+    // Favorites (no unwanted apps check without the root helper): Home's six are chosen; a
+    // seventh is added at the end.
+    assert_eq!(step(&state), Some(crate::setup::Step::Favorites.index()));
     assert_eq!(state.focus, Target::SetupApp(0));
     let before = state.setup_chosen();
     assert_eq!(before.len(), 6);
@@ -4523,6 +4524,8 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     // Every step draws its preview without a control of its own.
     for step in 0..crate::setup::Step::ALL.len() {
         let mut state = ready();
+        // The root helper's check is a step too.
+        state.unwanted = Some(Default::default());
         state.open_setup(false);
         for _ in 0..step {
             state.focus = Target::SetupNext;
@@ -4985,11 +4988,15 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     assert_eq!(state.preferences.privacy.viewing, "lg");
     assert!(!shows(&state, "The TV took the change but kept it on"));
 
-    // The remote reaches "On now"; OK there reads it again.
+    // The remote reaches the last row, Found on this TV: without the root helper, OK does
+    // nothing there. OK on "On now" reads it again.
     for _ in 0..crate::privacy::ROWS + 2 {
         state.direction(Direction::Down, &controls(&state));
     }
     assert_eq!(state.focus, Target::PrivacyRow(crate::privacy::ROWS - 1));
+    assert!(state.activate().is_empty());
+    assert!(state.setup.is_none());
+    state.focus = Target::PrivacyRow(5);
     assert_eq!(state.activate(), vec![Effect::Tv(None)]);
 
     // The ad blocker is off until asked for; its note follows the helper's status.
@@ -6014,4 +6021,196 @@ fn continue_watching_follows_the_first_favorite_once_the_app_list_comes() {
     state.set_inventory(demo_inventory(), None);
     assert_eq!(state.focus, Target::App("youtube.leanback.v4".into()));
     assert_eq!(state.continue_items.len(), 2);
+}
+
+fn unwanted_found(id: &str, title: &str, family: &str) -> splendid_protocol::unwanted::Found {
+    splendid_protocol::unwanted::Found {
+        id: id.into(),
+        title: title.into(),
+        version: "1.0".into(),
+        families: vec![family.into()],
+        services: vec![format!("{id}.brd_sdk")],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn setup_checks_for_unwanted_apps_while_the_root_helper_runs() {
+    let mut state = ready();
+    state.open_setup(false);
+    // Without the helper there is nothing to check with: the step is left out.
+    assert!(!state.setup_steps().contains(&crate::setup::Step::Unwanted));
+    state.safety = Some(Default::default());
+    let steps = state.setup_steps();
+    let at = steps
+        .iter()
+        .position(|s| *s == crate::setup::Step::Unwanted)
+        .unwrap();
+    assert_eq!(steps[at + 1], crate::setup::Step::Favorites);
+    // Reaching it asks for nothing yet: the tick asks the helper for a fresh look.
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Unwanted {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Nothing heard yet: "Checking…", focus on Continue.
+    assert_eq!(state.focus, Target::SetupNext);
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    assert!(shows(&state, "Checking your apps…"));
+    // Nothing found: said plainly, and Block unwanted apps is there, on.
+    state.unwanted = Some(splendid_protocol::unwanted::Board {
+        checked: 41,
+        block: true,
+        ..Default::default()
+    });
+    assert!(shows(&state, "No unwanted apps"));
+    assert!(shows(&state, "41 apps checked"));
+    assert!(
+        controls(&state)
+            .iter()
+            .any(|c| c.target == Target::SetupBlock)
+    );
+    state.focus = Target::SetupBlock;
+    assert!(state.preferences.privacy.block_unwanted);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.privacy.block_unwanted);
+}
+
+#[test]
+fn an_unwanted_app_is_removed_only_on_a_second_ok() {
+    let mut state = ready();
+    state.safety = Some(Default::default());
+    state.unwanted = Some(splendid_protocol::unwanted::Board {
+        checked: 40,
+        apps: vec![
+            unwanted_found("com.example.stickjump", "Stick Jump", "bright-data"),
+            unwanted_found("portal", "Free Games", "bright-data"),
+        ],
+        ..Default::default()
+    });
+    state.open_setup(false);
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Unwanted {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Two found: Remove all first, then each app.
+    assert_eq!(state.focus, Target::SetupUnwanted(0));
+    assert_eq!(state.unwanted_rows().len(), 3);
+    let drawn = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    assert!(drawn(&state, "2 unwanted apps found"));
+    assert!(drawn(&state, "Remove all 2"));
+    // The preview of an app says what it does.
+    state.focus = Target::SetupUnwanted(1);
+    assert!(drawn(&state, "Stick Jump"));
+    assert!(drawn(&state, "Press OK to remove it"));
+    // The first OK only asks.
+    assert!(state.activate().is_empty());
+    assert!(drawn(&state, "OK again to remove"));
+    // Moving away takes the question back.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::SetupUnwanted(2));
+    assert!(state.unwanted_confirm.is_none());
+    // The second OK on the same app removes it, and only it.
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Unwanted(splendid_protocol::unwanted::Request {
+            remove: vec!["portal".into()],
+            scan: false,
+        })]
+    );
+    assert!(drawn(&state, "Removing…"));
+    // Pressing again while it goes asks nothing more; the rows stay put.
+    assert!(state.activate().is_empty());
+    assert_eq!(state.unwanted_rows().len(), 3);
+    assert!(drawn(&state, "Remove all 1"));
+    // Remove all: two presses, every app still waiting.
+    state.focus = Target::SetupUnwanted(0);
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Unwanted(splendid_protocol::unwanted::Request {
+            remove: vec!["com.example.stickjump".into()],
+            scan: false,
+        })]
+    );
+}
+
+#[test]
+fn the_unwanted_check_follows_the_helpers_board_and_keeps_focus() {
+    let dir = std::env::temp_dir().join(format!("splendid-unwanted-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("inbox")).unwrap();
+    std::fs::write(dir.join("supervisor.pid"), "1\n").unwrap();
+    let write = |board: &splendid_protocol::unwanted::Board| {
+        std::fs::write(
+            dir.join("unwanted.json"),
+            serde_json::to_vec(board).unwrap(),
+        )
+        .unwrap();
+    };
+    let mut board = splendid_protocol::unwanted::Board {
+        checked: 40,
+        apps: vec![
+            unwanted_found("a.one", "One", "bright-data"),
+            unwanted_found("b.two", "Two", "honeygain"),
+            unwanted_found("c.three", "Three", "miner"),
+        ],
+        ..Default::default()
+    };
+    write(&board);
+    let mut state = ready();
+    state.safety = Some(Default::default());
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Privacy;
+    let mut at = None;
+    // Shown: a fresh look is asked for, and the board read.
+    assert!(!crate::unwanted::tick(&mut state, Some(&dir), &mut at));
+    let request: splendid_protocol::unwanted::Request =
+        serde_json::from_slice(&std::fs::read(dir.join("inbox/unwanted")).unwrap()).unwrap();
+    assert!(request.scan);
+    assert_eq!(state.unwanted.as_ref().unwrap().apps.len(), 3);
+    assert_eq!(crate::unwanted::found_value(&state), "3 apps");
+    // OK on Found on this TV opens the check alone; focus on Two, OK twice.
+    state.focus = Target::PrivacyRow(crate::privacy::ROWS - 1);
+    assert!(state.activate().is_empty());
+    let setup = state.setup.as_ref().unwrap();
+    assert_eq!(setup.step, crate::setup::Step::Unwanted);
+    assert_eq!(state.setup_steps(), [crate::setup::Step::Unwanted]);
+    state.focus = Target::SetupUnwanted(2);
+    state.activate();
+    assert_eq!(state.activate().len(), 1);
+    // The helper removes Two: focus stays on it, now shown as removed, and Home's apps are read.
+    board.apps.remove(1);
+    board.removed.push(splendid_protocol::unwanted::Removed {
+        id: "b.two".into(),
+        title: "Two".into(),
+        families: vec!["honeygain".into()],
+        at: 1,
+        blocked: false,
+    });
+    write(&board);
+    at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    assert!(crate::unwanted::tick(&mut state, Some(&dir), &mut at));
+    let rows = state.unwanted_rows();
+    let Target::SetupUnwanted(index) = state.focus else {
+        panic!("focus left the rows: {:?}", state.focus);
+    };
+    assert!(matches!(&rows[index], crate::unwanted::Row::Removed(r) if r.id == "b.two"));
+    // Done (or Back) returns to the Privacy row, without the setup's notice.
+    state.focus = Target::SetupNext;
+    state.activate();
+    assert!(state.setup.is_none());
+    assert_eq!(state.focus, Target::PrivacyRow(crate::privacy::ROWS - 1));
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Privacy);
+    let _ = std::fs::remove_dir_all(&dir);
 }

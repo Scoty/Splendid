@@ -22,7 +22,10 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         .iter()
         .map(|s| {
             let value = crate::privacy::value(state, s);
-            if matches!(s.kind, splendid_protocol::settings::Kind::Info) {
+            if s.id == crate::privacy::UNWANTED {
+                // Short, beside its name; what was found goes under it, and OK opens the check.
+                (Some(value), crate::privacy::note(state, s))
+            } else if matches!(s.kind, splendid_protocol::settings::Kind::Info) {
                 (None, Some(value))
             } else {
                 (Some(value), crate::privacy::note(state, s))
@@ -40,7 +43,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
                 name: setting.name,
                 value: value.as_deref(),
                 desc: note.as_deref(),
-                chevron: false,
+                chevron: setting.id == crate::privacy::UNWANTED,
                 checked: false,
                 partial: false,
             },

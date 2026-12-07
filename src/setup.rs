@@ -1,8 +1,11 @@
 //! Setup: a few questions over Home (language, navigation sounds, greeting, clock, weather
-//! place, Home Assistant, favorite apps).
+//! place, Home Assistant, a check for unwanted apps, favorite apps).
 //! It opens on the first start, when there is no settings file yet, and again from Settings ›
 //! General › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
 //! setup left halfway keeps what was picked; finishing or skipping it marks it done.
+//!
+//! The unwanted apps check (`src/unwanted.rs`) is a step while the root helper runs, and opens
+//! alone from Settings › System › Privacy › Found on this TV.
 use crate::i18n::Language;
 use crate::model::App;
 use crate::smart_home::Command;
@@ -43,17 +46,21 @@ pub enum Step {
     Clock,
     Weather,
     HomeAssistant,
+    /// Apps that sell the TV's internet connection or mine crypto: reported, removed on two
+    /// presses of OK, and Block unwanted apps.
+    Unwanted,
     Favorites,
 }
 
 impl Step {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Welcome,
         Self::Sounds,
         Self::Greeting,
         Self::Clock,
         Self::Weather,
         Self::HomeAssistant,
+        Self::Unwanted,
         Self::Favorites,
     ];
     pub fn index(self) -> usize {
@@ -80,6 +87,10 @@ pub struct Setup {
     /// within a step.
     pub preview_key: (Step, u64),
     pub preview_changed: Option<Instant>,
+    /// Opened for this one step (from Settings): no other step, Done closes it.
+    pub only: Option<Step>,
+    /// Where focus returns when it closes, when not the Run setup again row.
+    pub back_to: Option<Target>,
 }
 
 impl Setup {
@@ -97,6 +108,8 @@ impl Setup {
             grid_focus: 0,
             preview_key: (Step::Welcome, 0),
             preview_changed: None,
+            only: None,
+            back_to: None,
         }
     }
 
@@ -155,6 +168,26 @@ impl State {
         self.dirty = true;
     }
 
+    /// Opens one step alone over Settings (the unwanted apps check from the Privacy page);
+    /// Back or Done returns to `back_to`.
+    pub fn open_setup_step(&mut self, step: Step, back_to: Target) -> Vec<Effect> {
+        self.open_setup(true);
+        let Some(setup) = self.setup.as_mut() else {
+            return vec![];
+        };
+        setup.only = Some(step);
+        setup.back_to = Some(back_to);
+        setup.step = step;
+        setup.preview_key = (step, 0);
+        let mut effects = vec![];
+        if step == Step::Unwanted {
+            effects.extend(self.unwanted_opened());
+        }
+        let entry = self.setup_entry();
+        self.focus = entry;
+        effects
+    }
+
     /// Leaves the setup, finished or skipped: it is done either way and is not asked again.
     fn close_setup(&mut self) -> Vec<Effect> {
         let Some(setup) = self.setup.take() else {
@@ -164,28 +197,40 @@ impl State {
         if setup.step == Step::HomeAssistant {
             effects.push(Effect::HomeAssistant(Command::EndPairing));
         }
-        self.preferences.setup_pending = false;
         self.weather.cancel_search();
         self.focus_tweens.clear();
-        self.focus = if setup.from_settings {
+        self.unwanted_confirm = None;
+        self.focus = if let Some(target) = setup.back_to.clone() {
+            target
+        } else if setup.from_settings {
             Target::Setting(crate::state::RUN_SETUP_ROW)
         } else {
             self.first_content()
         };
         self.focus_started = Instant::now();
-        let language = self.preferences.language;
-        self.notify(language.t("setupSaved"));
+        // One step opened alone is not the setup: it is neither finished nor announced.
+        if setup.only.is_none() {
+            self.preferences.setup_pending = false;
+            let language = self.preferences.language;
+            self.notify(language.t("setupSaved"));
+        }
         self.setup_closing = Some((Box::new(setup), Instant::now()));
         self.dirty = true;
         effects
     }
 
-    /// The steps this setup goes through: Home Assistant only while its add-on is on.
+    /// The steps this setup goes through: Home Assistant only while its add-on is on, the
+    /// unwanted apps check only while the root helper runs.
     pub fn setup_steps(&self) -> Vec<Step> {
+        if let Some(only) = self.setup.as_ref().and_then(|s| s.only) {
+            return vec![only];
+        }
         Step::ALL
             .into_iter()
-            .filter(|step| {
-                *step != Step::HomeAssistant || self.addon_on(crate::addons::Addon::SmartHome)
+            .filter(|step| match step {
+                Step::HomeAssistant => self.addon_on(crate::addons::Addon::SmartHome),
+                Step::Unwanted => self.safety.is_some() || self.unwanted.is_some(),
+                _ => true,
             })
             .collect()
     }
@@ -238,6 +283,8 @@ impl State {
             Step::HomeAssistant if self.setup_ha_connected() => Target::SetupNext,
             Step::HomeAssistant if !self.ha_servers.is_empty() => Target::SetupHaServer(0),
             Step::HomeAssistant => Target::SetupHaAddress,
+            Step::Unwanted if self.unwanted_rows().is_empty() => Target::SetupNext,
+            Step::Unwanted => Target::SetupUnwanted(0),
             Step::Favorites if self.setup_apps().is_empty() => Target::SetupNext,
             Step::Favorites => Target::SetupApp(setup.grid_focus.min(self.setup_apps().len() - 1)),
         }
@@ -356,7 +403,7 @@ impl State {
                 matches!(self.focus, Target::SetupPlace(_))
                     || self.setup_shown_unit() != self.preferences.temperature_unit
             }
-            Step::HomeAssistant | Step::Favorites => false,
+            Step::HomeAssistant | Step::Unwanted | Step::Favorites => false,
         }
     }
 
@@ -383,14 +430,27 @@ impl State {
                 self.ha_token_qr.hash(&mut h);
                 self.ha_qr.is_empty().hash(&mut h);
             }
+            Step::Unwanted => {
+                // The row in focus and what it says.
+                format!("{:?}", self.focus).hash(&mut h);
+                self.preferences.privacy.block_unwanted.hash(&mut h);
+                if let Target::SetupUnwanted(index) = self.focus
+                    && let Some(row) = self.unwanted_rows().get(index)
+                {
+                    format!("{row:?}").hash(&mut h);
+                    self.unwanted_confirming(row).hash(&mut h);
+                }
+            }
             Step::Favorites => self.setup_chosen().hash(&mut h),
         }
         Some((step, h.finish()))
     }
 
-    fn setup_focus(&mut self, target: Target) {
+    pub(crate) fn setup_focus(&mut self, target: Target) {
         if self.focus != target {
             self.focus_started = Instant::now();
+            // Moving away from a row that asked "remove?" takes the question back.
+            self.unwanted_confirm = None;
         }
         self.pointer = false;
         self.change_focus(target.clone());
@@ -425,6 +485,9 @@ impl State {
         self.focus_tweens.clear();
         if step == Step::HomeAssistant && !self.setup_ha_connected() {
             effects.extend(self.setup_ha_begin());
+        }
+        if step == Step::Unwanted {
+            effects.extend(self.unwanted_opened());
         }
         let entry = self.setup_entry();
         self.setup_focus(entry);
@@ -578,7 +641,7 @@ impl State {
                         };
                     }
                     Step::Clock => self.preferences.hour_24 = index == 1,
-                    Step::Weather | Step::HomeAssistant | Step::Favorites => {
+                    Step::Weather | Step::HomeAssistant | Step::Unwanted | Step::Favorites => {
                         return Some(vec![]);
                     }
                 }
@@ -646,6 +709,11 @@ impl State {
             }
             Target::SetupHaTab => {
                 self.preferences.smart_home.show_tab = !self.preferences.smart_home.show_tab;
+                vec![Effect::Save]
+            }
+            Target::SetupUnwanted(index) => self.unwanted_activate(index),
+            Target::SetupBlock => {
+                self.preferences.privacy.block_unwanted = !self.preferences.privacy.block_unwanted;
                 vec![Effect::Save]
             }
             Target::SetupApp(index) => {
