@@ -23,8 +23,10 @@ How each fact rests:
   names under `usr/palm/services/` are the dependable markers: plain text, readable without the
   app's code.
 - A store app's HTML and JS are encrypted on disk (INKA "NCG" in the Škufca teardown); its
-  service files and JSON manifests are not [P]. Splendid therefore matches names and manifests
-  only, never strings inside app code.
+  service files and JSON manifests are not [P]. On the C4 every store app's `index.html` and JS
+  begins `NCGFILE_HEADER`, while `appinfo.json`, `packageinfo.json` and the service folders are
+  plain (Bright's `index.js` plain but obfuscated) [TV]. Splendid therefore matches names and
+  manifests only, never strings inside app code.
 - LG's webOS TV Privacy Guideline bans "proxy, residential proxy, web crawling, web scraping,
   web indexing, traffic routing, data collection, or similar services", and "This policy applies
   to all apps on the webOS platform, including apps already published" [P]. The last offending
@@ -55,9 +57,16 @@ remnant that cannot run (developers who removed the SDK for LG's ban may have le
 | Web crypto miners (Coinhive and successors) | `coinhive.min.js`, `authedminer.js`, `deepMiner.js`, `deepMiner.min.js`, `cryptonight.wasm`, `cryptonight-worker.*.js`, `webxmr.js`, `xmr.min.js`, `xmr-monero.js`, `xminer.js`, anywhere in the app | strong (a miner runs in the app) | [P] NoCoin filter list                      |
 
 A suffix counts only as the last label of a service id whose rest is the owning app's id (or
-begins with it). A running service is found from `/proc`: a process whose arguments name the
-service id or its folder [I: the exact command line of a JS service on webOS 11.2 is to be
-confirmed].
+begins with it), and only for a service folder with a `services.json` or `package.json`. An app
+that dropped the SDK in an update keeps the old folder with nothing but the data the SDK wrote
+(`data/` with `consent`, `uuid`, `oldcid` and logs up to several MB), and its `packageinfo.json`
+no longer lists it: that is not a service, and the app is not flagged [TV].
+
+A running service is found from `/proc`. On webOS 11.2 `ls-hubd` starts a JS service from
+`/usr/bin/node` (or a copy inside its jail, `/var/palm/jail/<service id>/usr/bin/node`, under
+the service's own uid) and its command line is rewritten to the service id alone, followed by
+NULs; `comm` is cut to 15 characters [TV]. Splendid matches an argument equal to the id, or a
+path ending in it or containing `/<id>/`.
 
 ### Never matched
 
@@ -104,13 +113,27 @@ confirmed].
 | `com.brightdata.relicfisher`       | Relic Fisher (Bright Data) | `com.brightdata.relicfisher.brd_sdk`       | [P] Škufca               |
 | `com.nointernet.app`               | No Internet (GameLabTV)    | `com.nointernet.app.brd_sdk`               | [P] GlassHouse issue 960 |
 
-LG Gaming Portal (`com.twin.app.gamingportal`) was checked and has no SDK [TV].
+Also on the same C4 [TV], none running at the time:
+
+| App id                         | Title             | Service and SDK version                                                                                                                      |
+| ------------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `com.desoline.neonspin`        | Neon Spin 1.0.4   | `com.desoline.neonspin.brd_sdk` 1.597.806, with `qr_brd.png`, `brd_api.helper.min.js`, `brd_api.mock.js`, `brd_api_v1.597.806.js` in the app |
+| `com.playworks.app.cointown`   | Coin Town 1.0.0   | `com.playworks.app.cointown.brd_sdk` 1.463.135                                                                                               |
+| `com.playworks.app.doodlejump` | Doodle Jump 2.0.7 | `com.playworks.app.doodlejump.brd_sdk` 1.549.762                                                                                             |
+
+The two PlayWorks apps also name the SDK in `appinfo.json` (`"brightdataServiceVersion"`); not
+matched, as their service already says it. Gold Tower Defence (`com.busidol.tower.lgwebos`
+2.6.0) and Arrow Tap Puzzle (`com.inlogic.arrowtappuzzle` 1.0.2) carried the SDK once and keep
+only its data folder (see above): not flagged. LG Gaming Portal (`com.twin.app.gamingportal`)
+has no SDK. No `.massivesdk` or `.hg_sdk` service was found.
 
 ## Removing and blocking
 
 - Removal goes through LG's install service, `luna://com.webos.appInstallService/remove` with
   `{"id": "<app id>", "subscribe": true}` (`dev/remove` for developer-mode apps) [P: webOS OSE
-  reference]. Deleting folders by hand would leave the package record, the service's bus
+  reference]. On webOS 11.2 both are in LG's permission files (`remove` in the
+  `appinstalld.internal` group, `dev/remove` in `ares.webos.cli`), and `remove` run as root took
+  two `.brd_sdk` apps off a C4 together with their service folders [TV]. Deleting folders by hand would leave the package record, the service's bus
   registration and the app list entry behind [I]. A service already running may outlive its
   files, so Splendid ends any process still naming the service afterwards [I].
 - webOS has no interface that lets another app veto an install [I: none found]. "Block unwanted

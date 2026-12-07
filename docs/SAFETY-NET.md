@@ -163,7 +163,9 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   [research/unwanted-apps.md](research/unwanted-apps.md)). Only the store and developer app
   folders are read (`/media/cryptofs/apps/usr/palm`, `/media/developer/apps/usr/palm`), and only
   names and manifests: a service id ending in a proxy SDK's required suffix (`.brd_sdk`,
-  `.massivesdk`, `.hg_sdk`), its service's description or author, or a web miner's script. LG's
+  `.massivesdk`, `.hg_sdk`), its service's description or author, or a web miner's script. A
+  service folder without a manifest (only the data an SDK left after an update dropped it) does
+  not count. LG's
   system and partner apps, the Homebrew Channel and Splendid are never looked at or removed. The
   folders' modification times are compared every 5 s (not in the first three minutes after a
   boot), everything every 30 minutes; a package is read again only when its version changes.
