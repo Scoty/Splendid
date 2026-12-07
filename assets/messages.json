@@ -1364,6 +1364,230 @@
     "zh": "显示 Smart Home 标签",
     "pt": "Mostrar aba Smart Home"
   },
+  "setupUnwantedTitle": {
+    "en": "Unwanted apps",
+    "de": "Unerwünschte Apps",
+    "es": "Apps no deseadas",
+    "zh": "不良应用",
+    "pt": "Apps indesejados"
+  },
+  "setupUnwantedChecking": {
+    "en": "Checking your apps…",
+    "de": "Apps werden geprüft…",
+    "es": "Revisando tus apps…",
+    "zh": "正在检查应用…",
+    "pt": "Verificando seus apps…"
+  },
+  "setupUnwantedNone": {
+    "en": "No unwanted apps",
+    "de": "Keine unerwünschten Apps",
+    "es": "No hay apps no deseadas",
+    "zh": "没有发现不良应用",
+    "pt": "Nenhum app indesejado"
+  },
+  "setupUnwantedOne": {
+    "en": "1 unwanted app found",
+    "de": "1 unerwünschte App gefunden",
+    "es": "Se encontró 1 app no deseada",
+    "zh": "发现 1 个不良应用",
+    "pt": "1 app indesejado encontrado"
+  },
+  "setupUnwantedMany": {
+    "en": "{n} unwanted apps found",
+    "de": "{n} unerwünschte Apps gefunden",
+    "es": "Se encontraron {n} apps no deseadas",
+    "zh": "发现 {n} 个不良应用",
+    "pt": "{n} apps indesejados encontrados"
+  },
+  "setupUnwantedFailed": {
+    "en": "Couldn't check your apps",
+    "de": "Apps konnten nicht geprüft werden",
+    "es": "No se pudieron revisar tus apps",
+    "zh": "无法检查应用",
+    "pt": "Não foi possível verificar seus apps"
+  },
+  "setupUnwantedHintFound": {
+    "en": "They sell this TV's internet connection or mine crypto on it. Press OK twice to remove one.",
+    "de": "Sie verkaufen die Internetverbindung des Fernsehers oder schürfen Krypto. Zweimal OK entfernt eine.",
+    "es": "Venden la conexión del televisor o minan criptomonedas con él. Pulsa OK dos veces para quitar una.",
+    "zh": "它们出售这台电视的网络连接，或用它挖矿。按两次 OK 即可移除一个。",
+    "pt": "Vendem a conexão de internet desta TV ou mineram cripto nela. Pressione OK duas vezes para remover um."
+  },
+  "setupUnwantedHintNone": {
+    "en": "No app here sells this TV's internet connection or mines crypto on it. Blocking keeps it that way.",
+    "de": "Keine App verkauft die Verbindung des Fernsehers oder schürft Krypto. Blockieren hält es so.",
+    "es": "Ninguna app vende la conexión del televisor ni mina criptomonedas. El bloqueo lo mantiene así.",
+    "zh": "没有应用出售这台电视的网络连接或用它挖矿。开启拦截可保持如此。",
+    "pt": "Nenhum app aqui vende a conexão de internet desta TV ou minera cripto nela. O bloqueio mantém assim."
+  },
+  "setupUnwantedHintChecking": {
+    "en": "Looking for apps that sell this TV's internet connection or mine crypto on it.",
+    "de": "Suche nach Apps, die die Internetverbindung dieses Fernsehers verkaufen oder Krypto darauf schürfen.",
+    "es": "Buscando apps que venden la conexión a internet de este televisor o minan criptomonedas en él.",
+    "zh": "正在查找出售这台电视网络连接或用它挖矿的应用。",
+    "pt": "Procurando apps que vendem a conexão de internet desta TV ou mineram cripto nela."
+  },
+  "setupUnwantedHintFailed": {
+    "en": "Splendid's root helper didn't answer. Settings › System › Privacy checks again.",
+    "de": "Splendids Root-Helfer hat nicht geantwortet. Einstellungen › System › Privacy prüft erneut.",
+    "es": "El asistente root de Splendid no respondió. Ajustes › System › Privacy vuelve a revisar.",
+    "zh": "Splendid 的 root 助手没有响应。可在 设置 › System › Privacy 中重新检查。",
+    "pt": "O auxiliar root do Splendid não respondeu. Ajustes › System › Privacy verifica de novo."
+  },
+  "setupUnwantedRemove": {
+    "en": "Remove",
+    "de": "Entfernen",
+    "es": "Quitar",
+    "zh": "移除",
+    "pt": "Remover"
+  },
+  "setupUnwantedConfirm": {
+    "en": "OK again to remove",
+    "de": "Nochmal OK zum Entfernen",
+    "es": "OK otra vez para quitar",
+    "zh": "再按 OK 移除",
+    "pt": "OK de novo para remover"
+  },
+  "setupUnwantedRemoving": {
+    "en": "Removing…",
+    "de": "Wird entfernt…",
+    "es": "Quitando…",
+    "zh": "正在移除…",
+    "pt": "Removendo…"
+  },
+  "setupUnwantedRemoved": {
+    "en": "Removed",
+    "de": "Entfernt",
+    "es": "Quitada",
+    "zh": "已移除",
+    "pt": "Removido"
+  },
+  "setupUnwantedRetry": {
+    "en": "Try again",
+    "de": "Erneut versuchen",
+    "es": "Reintentar",
+    "zh": "重试",
+    "pt": "Tentar de novo"
+  },
+  "setupUnwantedRemoveAll": {
+    "en": "Remove all {n}",
+    "de": "Alle {n} entfernen",
+    "es": "Quitar las {n}",
+    "zh": "全部移除（{n} 个）",
+    "pt": "Remover todos os {n}"
+  },
+  "setupUnwantedRunning": {
+    "en": "running now",
+    "de": "läuft gerade",
+    "es": "en ejecución",
+    "zh": "正在运行",
+    "pt": "em execução"
+  },
+  "setupUnwantedRunningNow": {
+    "en": "Running now",
+    "de": "Läuft gerade",
+    "es": "En ejecución ahora",
+    "zh": "正在运行",
+    "pt": "Em execução agora"
+  },
+  "setupUnwantedMiner": {
+    "en": "Crypto miner",
+    "de": "Krypto-Miner",
+    "es": "Minero de criptomonedas",
+    "zh": "加密货币挖矿程序",
+    "pt": "Minerador de cripto"
+  },
+  "setupUnwantedBlock": {
+    "en": "Block unwanted apps",
+    "de": "Unerwünschte Apps blockieren",
+    "es": "Bloquear apps no deseadas",
+    "zh": "拦截不良应用",
+    "pt": "Bloquear apps indesejados"
+  },
+  "setupUnwantedBlockDesc": {
+    "en": "Removed as soon as they install",
+    "de": "Gleich nach der Installation entfernt",
+    "es": "Se quitan en cuanto se instalan",
+    "zh": "一经安装即移除",
+    "pt": "Removidos assim que são instalados"
+  },
+  "setupUnwantedProxy": {
+    "en": "Lets {company}'s customers use this TV's internet connection to reach websites while the TV is on.",
+    "de": "Lässt Kunden von {company} über die Internetverbindung dieses Fernsehers Websites aufrufen, solange er an ist.",
+    "es": "Permite que los clientes de {company} usen la conexión a internet de este televisor para acceder a sitios web mientras está encendido.",
+    "zh": "让 {company} 的客户在电视开机时通过这台电视的网络连接访问网站。",
+    "pt": "Permite que clientes da {company} usem a conexão de internet desta TV para acessar sites enquanto ela está ligada."
+  },
+  "setupUnwantedMining": {
+    "en": "Uses this TV's processor to mine crypto for someone else.",
+    "de": "Nutzt den Prozessor dieses Fernsehers, um für andere Krypto zu schürfen.",
+    "es": "Usa el procesador de este televisor para minar criptomonedas para otros.",
+    "zh": "利用这台电视的处理器为他人挖矿。",
+    "pt": "Usa o processador desta TV para minerar cripto para outra pessoa."
+  },
+  "setupUnwantedMemory": {
+    "en": "Running now · {mb} MB of memory",
+    "de": "Läuft gerade · {mb} MB Arbeitsspeicher",
+    "es": "En ejecución · {mb} MB de memoria",
+    "zh": "正在运行 · 占用 {mb} MB 内存",
+    "pt": "Em execução · {mb} MB de memória"
+  },
+  "setupUnwantedIdle": {
+    "en": "Not running now",
+    "de": "Läuft gerade nicht",
+    "es": "No está en ejecución",
+    "zh": "当前未运行",
+    "pt": "Não está em execução"
+  },
+  "setupUnwantedPressOk": {
+    "en": "Press OK to remove it",
+    "de": "OK drücken, um sie zu entfernen",
+    "es": "Pulsa OK para quitarla",
+    "zh": "按 OK 移除",
+    "pt": "Pressione OK para remover"
+  },
+  "setupUnwantedPressAgain": {
+    "en": "Press OK again to remove it",
+    "de": "Nochmal OK drücken, um sie zu entfernen",
+    "es": "Pulsa OK otra vez para quitarla",
+    "zh": "再按一次 OK 移除",
+    "pt": "Pressione OK de novo para remover"
+  },
+  "setupUnwantedAllDesc": {
+    "en": "Removes every app listed here. LG's own apps are never touched.",
+    "de": "Entfernt alle hier aufgeführten Apps. LGs eigene Apps bleiben unberührt.",
+    "es": "Quita todas las apps de esta lista. Las apps propias de LG nunca se tocan.",
+    "zh": "移除此处列出的所有应用。LG 自带应用不受影响。",
+    "pt": "Remove todos os apps listados aqui. Os apps da própria LG nunca são tocados."
+  },
+  "setupUnwantedBlockOn": {
+    "en": "An app that sells this TV's connection or mines crypto is removed as soon as it installs, and the TV says so.",
+    "de": "Eine App, die die Verbindung des Fernsehers verkauft oder Krypto schürft, wird gleich bei der Installation entfernt, und der Fernseher meldet es.",
+    "es": "Una app que vende la conexión del televisor o mina criptomonedas se quita en cuanto se instala, y el televisor lo avisa.",
+    "zh": "出售这台电视网络连接或挖矿的应用一安装就会被移除，电视会提示。",
+    "pt": "Um app que vende a conexão desta TV ou minera cripto é removido assim que é instalado, e a TV avisa."
+  },
+  "setupUnwantedBlockOff": {
+    "en": "Such apps can install. They are listed here and in Settings › System › Privacy.",
+    "de": "Solche Apps lassen sich installieren. Sie stehen hier und unter Einstellungen › System › Privacy.",
+    "es": "Estas apps se pueden instalar. Aparecen aquí y en Ajustes › System › Privacy.",
+    "zh": "此类应用可以安装，并会列在此处及 设置 › System › Privacy 中。",
+    "pt": "Esses apps podem ser instalados. Eles aparecem aqui e em Ajustes › System › Privacy."
+  },
+  "setupUnwantedChecked": {
+    "en": "{n} apps checked",
+    "de": "{n} Apps geprüft",
+    "es": "{n} apps revisadas",
+    "zh": "已检查 {n} 个应用",
+    "pt": "{n} apps verificados"
+  },
+  "setupUnwantedGone": {
+    "en": "Removed from this TV",
+    "de": "Von diesem Fernseher entfernt",
+    "es": "Quitada de este televisor",
+    "zh": "已从这台电视移除",
+    "pt": "Removido desta TV"
+  },
   "setupFavoritesTitle": {
     "en": "Choose your favorite apps",
     "de": "Wähle deine Lieblings-Apps",

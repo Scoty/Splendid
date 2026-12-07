@@ -284,6 +284,9 @@ pub enum Target {
     SetupHaRetry,
     SetupHaTab,
     SetupApp(usize),
+    /// Setup's unwanted apps check: a row (index in `unwanted_rows`), and Block unwanted apps.
+    SetupUnwanted(usize),
+    SetupBlock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -447,6 +450,8 @@ pub enum Effect {
     Running(Option<Vec<String>>),
     /// Remove an app from the TV.
     Uninstall(String),
+    /// Ask the root helper about unwanted apps: a fresh look, or removing some.
+    Unwanted(splendid_protocol::unwanted::Request),
     /// Idle on Home for the chosen hours: turn the TV off if Splendid or a screen saver is
     /// still in front.
     IdleOff,
@@ -759,6 +764,15 @@ pub struct State {
     pub remote_status: Option<crate::remote_buttons::HelperStatus>,
     /// What the root helper last did about privacy (while its page is open).
     pub privacy_status: Option<crate::privacy::HelperStatus>,
+    /// Unwanted apps as the root helper last found them (while the setup's check or the Privacy
+    /// page shows; `src/unwanted.rs`).
+    pub unwanted: Option<splendid_protocol::unwanted::Board>,
+    /// Apps the person asked to remove since the check opened, and when.
+    pub unwanted_asked: Vec<(String, Instant)>,
+    /// The row waiting for a second OK to remove (an app id, or `*` for all), and since when.
+    pub unwanted_confirm: Option<(String, Instant)>,
+    /// When the check asked the helper for a fresh look.
+    pub unwanted_asked_at: Option<Instant>,
     /// What the root helper last did for Moonlight (while the Game page is open).
     pub game_status: Option<crate::game::HelperStatus>,
     /// Today's screen time as the root helper counts it (while its page is open).
@@ -971,6 +985,10 @@ impl State {
             telemetry: None,
             remote_status: None,
             privacy_status: None,
+            unwanted: None,
+            unwanted_asked: vec![],
+            unwanted_confirm: None,
+            unwanted_asked_at: None,
             game_status: None,
             screen_time_status: None,
             saver: None,

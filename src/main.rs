@@ -54,6 +54,7 @@ mod tv_controls;
 mod tv_status;
 mod typography;
 mod ui_sound;
+mod unwanted;
 mod vector;
 mod video_catalog;
 mod view;
@@ -282,6 +283,11 @@ fn effects(
             Effect::Ambient(change) => platform.send(Request::Ambient(change)),
             Effect::Running(close) => platform.send(Request::Running(close)),
             Effect::Uninstall(id) => platform.send(Request::Uninstall(id)),
+            Effect::Unwanted(request) => {
+                // Without a running helper there is nothing to ask: the check says so itself.
+                let run = safety_link::run_dir(platform.webos);
+                unwanted::send(run.as_deref(), &request);
+            }
             Effect::IdleOff => platform.send(Request::IdleOff),
             Effect::Addon(addon, on) => {
                 state.preferences.addons.insert(addon.id().into(), on);
@@ -2037,6 +2043,7 @@ fn run() -> Result<(), String> {
     let mut telemetry_reader = safety_link::TelemetryReader::default();
     let mut remote_at: Option<Instant> = None;
     let mut privacy_at: Option<Instant> = None;
+    let mut unwanted_at: Option<Instant> = None;
     let mut game_at: Option<Instant> = None;
     let mut screen_time_at: Option<Instant> = None;
     let mut telemetry_at: Option<Instant> = None;
@@ -3217,6 +3224,10 @@ fn run() -> Result<(), String> {
         );
         remote_buttons::tick(&mut state, run_dir.as_deref(), &mut remote_at);
         privacy::tick(&mut state, run_dir.as_deref(), &mut privacy_at);
+        // An app removed from the check leaves Home's lists too, once the TV has let it go.
+        if unwanted::tick(&mut state, run_dir.as_deref(), &mut unwanted_at) {
+            removed_refresh = Some(Instant::now() + Duration::from_secs(1));
+        }
         game::tick(&mut state, run_dir.as_deref(), &mut game_at);
         screen_time::tick(&mut state, run_dir.as_deref(), &mut screen_time_at);
         if safety_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {

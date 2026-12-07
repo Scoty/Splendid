@@ -3,7 +3,8 @@
 //! setting as Home will show it (the option in focus, else the one chosen), the right glass
 //! holds its choices as Settings rows; Back and Continue at the bottom. The favorite apps step
 //! needs the width for its grid: its preview is a tray with the Home row above the grid. Home
-//! Assistant's step shows its sign-in QR code there until it is signed in.
+//! Assistant's step shows its sign-in QR code there until it is signed in. The unwanted apps
+//! check lists what the root helper found; its preview is the app in focus and what it does.
 use super::movie_view::{BUTTON_H, Button, button, button_width, two_state};
 use super::tvos_settings_view::{self, CellContent, LEFT, LEFT_W, PANEL_RADIUS, RIGHT, WIDTH};
 use super::*;
@@ -80,7 +81,8 @@ fn draw(
     let reduced = state.preferences.reduced_motion;
     let language = state.preferences.language;
     let (number, total) = state.setup_position(setup.step);
-    if setup.step != Step::Welcome {
+    // One step opened alone from Settings has no place in a sequence.
+    if setup.step != Step::Welcome && setup.only.is_none() {
         let label = language.format(
             "setupStep",
             &[("n", &number.to_string()), ("total", &total.to_string())],
@@ -117,6 +119,7 @@ fn draw(
         Step::Clock => clock(out, state, assets, now),
         Step::Weather => weather(out, state, assets),
         Step::HomeAssistant => home_assistant(out, state, assets),
+        Step::Unwanted => unwanted(out, state, assets),
         Step::Favorites => favorites(out, state, assets, setup),
     }
     let preview_start = out.draw.len();
@@ -694,6 +697,313 @@ fn home_assistant(out: &mut Scene, state: &State, assets: &Assets) {
     );
 }
 
+/// Rows of the unwanted apps check that fit above Block unwanted apps; more scroll.
+const UNWANTED_ROWS: usize = 3;
+const UNWANTED_ROW_H: f32 = 104.;
+const UNWANTED_STEP: f32 = 116.;
+
+/// The unwanted apps check: what the root helper found, each removed on two presses of OK, and
+/// Block unwanted apps at the bottom of the panel.
+fn unwanted(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let rows = state.unwanted_rows();
+    let found = state.unwanted.as_ref().map(|b| b.apps.len());
+    let (title_key, hint_key) = match found {
+        None if state.unwanted_unanswered() => ("setupUnwantedFailed", "setupUnwantedHintFailed"),
+        None => ("setupUnwantedChecking", "setupUnwantedHintChecking"),
+        Some(0) => ("setupUnwantedNone", "setupUnwantedHintNone"),
+        Some(1) => ("setupUnwantedOne", "setupUnwantedHintFound"),
+        Some(_) => ("setupUnwantedMany", "setupUnwantedHintFound"),
+    };
+    let count = found.unwrap_or(0).to_string();
+    let heading = language.format(title_key, &[("n", &count)]);
+    title(out, assets, &heading, language.t(hint_key));
+    // A window of rows that keeps the one in focus in view.
+    let focused = match state.focus {
+        Target::SetupUnwanted(index) => index,
+        _ => 0,
+    };
+    let first = focused
+        .saturating_sub(UNWANTED_ROWS - 1)
+        .min(rows.len().saturating_sub(UNWANTED_ROWS));
+    let mut y = ROW_TOP;
+    if rows.is_empty()
+        && let Some(board) = state.unwanted.as_ref()
+    {
+        let checked = language.format("setupUnwantedChecked", &[("n", &board.checked.to_string())]);
+        out.text(
+            checked,
+            Rect::new(ROW_X + 4., y + 16., ROW_W - 8., 44.),
+            text(28., 500, 0.),
+            c(0xffffff, 0.7),
+            false,
+        );
+    }
+    for (index, entry) in rows.iter().enumerate().skip(first).take(UNWANTED_ROWS) {
+        let confirming = state.unwanted_confirming(entry);
+        let (name, value, desc, checked) = match entry {
+            crate::unwanted::Row::All(n) => (
+                language.format("setupUnwantedRemoveAll", &[("n", &n.to_string())]),
+                Some(language.t(if *n == 0 {
+                    "setupUnwantedRemoving"
+                } else if confirming {
+                    "setupUnwantedConfirm"
+                } else {
+                    "setupUnwantedRemove"
+                })),
+                Some(language.t("setupUnwantedAllDesc").to_owned()),
+                false,
+            ),
+            crate::unwanted::Row::App(app) => {
+                let value = if state.unwanted_removing(app) {
+                    "setupUnwantedRemoving"
+                } else if confirming {
+                    "setupUnwantedConfirm"
+                } else if app.error.is_some() {
+                    "setupUnwantedRetry"
+                } else {
+                    "setupUnwantedRemove"
+                };
+                let mut desc = sdk_names(state, &app.families);
+                if app.running {
+                    desc = format!("{desc} · {}", language.t("setupUnwantedRunning"));
+                }
+                (
+                    app.title.clone(),
+                    Some(language.t(value)),
+                    Some(desc),
+                    false,
+                )
+            }
+            crate::unwanted::Row::Removed(removed) => (
+                removed.title.clone(),
+                Some(language.t("setupUnwantedRemoved")),
+                Some(sdk_names(state, &removed.families)),
+                true,
+            ),
+        };
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupUnwanted(index),
+            y,
+            UNWANTED_ROW_H,
+            CellContent {
+                name: &name,
+                value,
+                desc: desc.as_deref(),
+                chevron: false,
+                checked,
+                partial: false,
+            },
+        );
+        y += UNWANTED_STEP;
+    }
+    let block = state.preferences.privacy.block_unwanted;
+    row(
+        out,
+        state,
+        assets,
+        Target::SetupBlock,
+        PANEL_TOP + PANEL_H - 32. - UNWANTED_ROW_H,
+        UNWANTED_ROW_H,
+        CellContent {
+            name: language.t("setupUnwantedBlock"),
+            value: Some(language.t(if block { "stateOn" } else { "stateOff" })),
+            desc: Some(language.t("setupUnwantedBlockDesc")),
+            chevron: false,
+            checked: false,
+            partial: false,
+        },
+    );
+}
+
+/// "Bright Data", or "Crypto miner" in the person's language.
+fn sdk_names(state: &State, families: &[String]) -> String {
+    let language = state.preferences.language;
+    families
+        .iter()
+        .map(|key| match key.as_str() {
+            "miner" => language.t("setupUnwantedMiner").to_owned(),
+            key => splendid_protocol::unwanted::names(&[key.to_owned()]),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The check's preview: the app in focus and what it does, what Block does, or what was found.
+fn unwanted_preview(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let rows = state.unwanted_rows();
+    let row = match state.focus {
+        Target::SetupUnwanted(index) => rows.get(index),
+        _ => None,
+    };
+    let body = text(26., 500, 0.);
+    let lines = |out: &mut Scene, value: &str, y: f32, alpha: f32| {
+        for (n, line) in wrap(assets, value, body, STAGE.w - 32., 3)
+            .iter()
+            .enumerate()
+        {
+            out.text(
+                line.as_str(),
+                Rect::new(STAGE.x, y + n as f32 * 36., STAGE.w, 36.),
+                body,
+                c(0xffffff, alpha),
+                true,
+            );
+        }
+    };
+    let (name, detail): (String, String) = match row {
+        Some(crate::unwanted::Row::App(app)) => {
+            let card = Rect::new(LEFT + (LEFT_W - CARD_W) / 2., STAGE.y + 12., CARD_W, CARD_H);
+            match state.inventory.apps.iter().find(|a| a.id == app.id) {
+                Some(found) => {
+                    out.shadow(card, TILE_RADIUS, 26., 8., 0.2);
+                    app_surface(out, assets, found, card);
+                    out.border(card, TILE_RADIUS, 1., c(0xffffff, 0.063));
+                    app_logo(out, assets, found, card, language);
+                }
+                None => badge(out, state, assets, "alert", card.y + 8., false),
+            }
+            let mining = app.families.iter().any(|k| {
+                splendid_protocol::unwanted::family(k)
+                    .is_some_and(|f| f.uses == splendid_protocol::unwanted::Use::Mining)
+            });
+            let what = if mining {
+                language.t("setupUnwantedMining").to_owned()
+            } else {
+                let company = splendid_protocol::unwanted::names(
+                    &app.families
+                        .iter()
+                        .filter(|k| k.as_str() != "miner")
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+                language.format("setupUnwantedProxy", &[("company", &company)])
+            };
+            lines(out, &what, STAGE.y + CARD_H + 40., 0.9);
+            let status = if app.running && app.memory_kb > 0 {
+                language.format(
+                    "setupUnwantedMemory",
+                    &[("mb", &(app.memory_kb / 1024).max(1).to_string())],
+                )
+            } else if app.running {
+                language.t("setupUnwantedRunningNow").to_owned()
+            } else {
+                language.t("setupUnwantedIdle").to_owned()
+            };
+            out.text(
+                status,
+                Rect::new(STAGE.x, STAGE.y + CARD_H + 160., STAGE.w, 34.),
+                text(24., 600, 0.02),
+                c(0xffffff, 0.62),
+                true,
+            );
+            let detail = if state.unwanted_removing(app) {
+                language.t("setupUnwantedRemoving")
+            } else if state.unwanted_confirming(row.unwrap()) {
+                language.t("setupUnwantedPressAgain")
+            } else if let Some(error) = &app.error {
+                error.as_str()
+            } else {
+                language.t("setupUnwantedPressOk")
+            };
+            (app.title.clone(), detail.to_owned())
+        }
+        Some(crate::unwanted::Row::All(n)) => {
+            badge(out, state, assets, "trash", STAGE.y + 40., false);
+            lines(out, language.t("setupUnwantedAllDesc"), STAGE.y + 232., 0.9);
+            let detail = if state.unwanted_confirming(row.unwrap()) {
+                "setupUnwantedPressAgain"
+            } else {
+                "setupUnwantedPressOk"
+            };
+            (
+                language.format("setupUnwantedRemoveAll", &[("n", &n.to_string())]),
+                language.t(detail).to_owned(),
+            )
+        }
+        Some(crate::unwanted::Row::Removed(removed)) => {
+            badge(out, state, assets, "check", STAGE.y + 40., true);
+            (
+                removed.title.clone(),
+                language.t("setupUnwantedGone").to_owned(),
+            )
+        }
+        None if state.focus == Target::SetupBlock => {
+            let on = state.preferences.privacy.block_unwanted;
+            badge(out, state, assets, "shield", STAGE.y + 40., on);
+            let what = if on {
+                "setupUnwantedBlockOn"
+            } else {
+                "setupUnwantedBlockOff"
+            };
+            lines(out, language.t(what), STAGE.y + 232., 0.9);
+            (
+                language.t("setupUnwantedBlock").to_owned(),
+                language
+                    .t(if on { "stateOn" } else { "stateOff" })
+                    .to_owned(),
+            )
+        }
+        None => {
+            // What the check found, as a whole.
+            let found = state.unwanted.as_ref().map(|b| b.apps.len());
+            let clean = found == Some(0);
+            let icon = if clean { "shield" } else { "alert" };
+            badge(out, state, assets, icon, STAGE.y + 40., clean);
+            let detail = match state.unwanted.as_ref() {
+                Some(board) => {
+                    language.format("setupUnwantedChecked", &[("n", &board.checked.to_string())])
+                }
+                None if state.unwanted_unanswered() => {
+                    language.t("setupUnwantedHintFailed").to_owned()
+                }
+                None => language.t("setupUnwantedChecking").to_owned(),
+            };
+            let key = match found {
+                None => "setupUnwantedTitle",
+                Some(0) => "setupUnwantedNone",
+                Some(1) => "setupUnwantedOne",
+                Some(_) => "setupUnwantedMany",
+            };
+            let count = found.unwrap_or(0).to_string();
+            (language.format(key, &[("n", &count)]), detail)
+        }
+    };
+    out.text(
+        tvos_settings_view::ellipsis_for_smart(assets, &name, text(31., 600, 0.), LEFT_W - 48.),
+        Rect::new(LEFT + 24., CAPTION_Y, LEFT_W - 48., 44.),
+        text(31., 600, 0.),
+        WHITE,
+        true,
+    );
+    out.text(
+        tvos_settings_view::ellipsis_for_smart(assets, &detail, text(25., 500, 0.), LEFT_W - 48.),
+        Rect::new(LEFT + 24., CAPTION_Y + 52., LEFT_W - 48., 40.),
+        text(25., 500, 0.),
+        c(0xffffff, 0.68),
+        true,
+    );
+}
+
+/// A round badge in the preview with an icon: in the accent when `lit`, else quiet.
+fn badge(out: &mut Scene, state: &State, assets: &Assets, icon: &str, y: f32, lit: bool) {
+    let size = 160.;
+    let circle = Rect::new(LEFT + (LEFT_W - size) / 2., y, size, size);
+    if lit {
+        out.shadow(circle, size / 2., 24., 6., 0.25);
+        accent_fill(out, circle, size / 2., state);
+        out.icon(assets, icon, circle.inset(40.), accent_ink(state));
+    } else {
+        out.shape(circle, size / 2., c(0xffffff, 0.1));
+        out.border(circle, size / 2., 1., c(0xffffff, 0.12));
+        out.icon(assets, icon, circle.inset(40.), c(0xffffff, 0.9));
+    }
+}
+
 fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
     let language = state.preferences.language;
     title(
@@ -767,6 +1077,7 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
         Step::Clock => language.t("clock"),
         Step::Weather => language.t("weather"),
         Step::HomeAssistant => "Home Assistant",
+        Step::Unwanted => return unwanted_preview(out, state, assets),
         Step::Favorites => return home_row(out, state, assets),
     };
     match step {
@@ -1241,9 +1552,11 @@ fn buttons(out: &mut Scene, state: &State, assets: &Assets, step: Step) {
     } else {
         (language.t("back"), Target::SetupBack)
     };
+    let alone = state.setup.as_ref().is_some_and(|s| s.only.is_some());
     let primary = match step {
         Step::Welcome => language.t("setupStart"),
         Step::Favorites => language.t("done"),
+        _ if alone => language.t("done"),
         _ => language.t("setupContinue"),
     };
     let items = [
