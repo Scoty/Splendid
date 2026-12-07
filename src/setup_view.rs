@@ -423,7 +423,7 @@ fn clock(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
         language.t("setupClockHint"),
     );
     for (index, hour_24) in [false, true].into_iter().enumerate() {
-        let sample = language.clock(now, hour_24, false);
+        let sample = language.clock(now, hour_24, state.preferences.show_seconds);
         row(
             out,
             state,
@@ -1359,7 +1359,12 @@ fn sounds_preview(out: &mut Scene, state: &State, assets: &Assets) {
 /// The time in the format in focus, and the date under it.
 fn clock_preview(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     let language = state.preferences.language;
-    let time = language.clock(now, state.setup_shown_hour_24(), false);
+    // As Home shows it: with seconds while they are on.
+    let time = language.clock(
+        now,
+        state.setup_shown_hour_24(),
+        state.preferences.show_seconds,
+    );
     let style = heading_fixed(assets, 112., 700).tracking(-0.03);
     out.text(
         time,

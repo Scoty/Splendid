@@ -982,6 +982,8 @@ fn clock_choices_only_highlight_focus_while_preserving_saved_checkmarks() {
 #[test]
 fn clock_format_subpage_saves_and_restores_its_parent_row() {
     let mut state = ready();
+    state.preferences.hour_24 = false;
+    state.preferences.show_seconds = false;
     state.open(2);
     state.focus = Target::Setting(1);
     assert!(
@@ -1021,6 +1023,7 @@ fn clock_format_subpage_saves_and_restores_its_parent_row() {
 fn time_format_selects_seconds_without_changing_the_hour_format() {
     let mut state = ready();
     state.preferences.hour_24 = true;
+    state.preferences.show_seconds = false;
     state.open(2);
     state.focus = Target::Setting(1);
     state.direction(Direction::Right, &controls(&state));
@@ -4371,12 +4374,12 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::SetupNext);
     state.activate();
-    // Clock.
+    // Clock: 24-hour is the default, so focus starts there; 12-hour is saved.
     assert_eq!(step(&state), Some(3));
-    assert_eq!(state.focus, Target::SetupChoice(0));
-    state.focus = Target::SetupChoice(1);
-    state.activate();
-    assert!(state.preferences.hour_24);
+    assert_eq!(state.focus, Target::SetupChoice(1));
+    state.focus = Target::SetupChoice(0);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.hour_24);
     state.focus = Target::SetupNext;
     state.activate();
     // Weather: the search field first, then the unit.
@@ -4426,6 +4429,30 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     assert!(!state.preferences.setup_pending);
     assert_eq!(state.page, Page::Home);
     assert!(matches!(state.focus, Target::App(_)));
+}
+
+#[test]
+fn a_new_install_has_a_24_hour_clock_with_seconds_and_the_schema_agrees() {
+    let defaults = Preferences::default();
+    assert!(defaults.hour_24);
+    assert!(defaults.show_seconds);
+    // Every preference the settings schema knows has the launcher's own default, so the
+    // server and the web page show what a new install does.
+    let written = serde_json::to_value(&defaults).unwrap();
+    for setting in splendid_protocol::settings::SETTINGS {
+        let splendid_protocol::settings::Store::Pref { pointer, .. } = setting.store else {
+            continue;
+        };
+        let Some(own) = written.pointer(pointer) else {
+            continue;
+        };
+        assert_eq!(
+            splendid_protocol::settings::pref_value(&json!({}), setting),
+            *own,
+            "{}",
+            setting.id
+        );
+    }
 }
 
 #[test]
@@ -4514,8 +4541,9 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     // Clock and weather: the format and unit in focus.
     state.focus = Target::SetupNext;
     state.activate();
-    state.focus = Target::SetupChoice(1);
-    assert!(state.setup_shown_hour_24());
+    state.focus = Target::SetupChoice(0);
+    assert!(!state.setup_shown_hour_24());
+    assert!(state.setup_preview_pending());
     state.focus = Target::SetupNext;
     state.activate();
     state.focus = Target::SetupUnit(1);
