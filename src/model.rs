@@ -554,9 +554,6 @@ pub struct Preferences {
     pub plex: crate::plex::PlexLink,
     /// Last playback position, keyed by media item ID; never stores URLs or tokens.
     pub playback_progress: BTreeMap<String, u64>,
-    /// Continue watching: app id or source ("jellyfin", "plex") → when Splendid last launched
-    /// or played it (seconds since 1970). The root helper adds what it saw in front.
-    pub played: BTreeMap<String, u64>,
     /// Optional YouTube sign-in for Continue watching (never logged). The root helper's
     /// get-preferences hides its secrets, like the Jellyfin and Plex tokens, from the server page.
     pub youtube: crate::youtube_account::Account,
@@ -655,7 +652,6 @@ impl Default for Preferences {
             jellyfin: Default::default(),
             plex: Default::default(),
             playback_progress: BTreeMap::new(),
-            played: BTreeMap::new(),
             youtube: Default::default(),
             luma_player: true,
             widgets: Default::default(),
