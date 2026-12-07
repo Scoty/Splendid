@@ -32,6 +32,7 @@ use store::Store;
 
 const INDEX: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!("../web/app.js");
+const SETTINGS_SCRIPT: &str = include_str!("../web/settings.js");
 const STYLE: &str = include_str!("../web/app.css");
 
 struct App {
@@ -365,6 +366,11 @@ async fn command(
         Command::Logs { lines, .. } if *lines > 5_000 => {
             return error(StatusCode::BAD_REQUEST, "At most 5000 lines");
         }
+        Command::SetSettings { changes } => {
+            if let Some(problem) = settings_problem(changes) {
+                return error(StatusCode::BAD_REQUEST, &problem);
+            }
+        }
         _ => {}
     }
     let timeout = match body.command {
@@ -382,6 +388,34 @@ async fn command(
         Err(e) if e.contains("not connected") => error(StatusCode::SERVICE_UNAVAILABLE, &e),
         Err(e) => error(StatusCode::GATEWAY_TIMEOUT, &e),
     }
+}
+
+/// Why a settings change can't go to the TV. Ids this build doesn't know (a newer TV's) pass,
+/// and need the page's confirmation; a known id must have a value the schema takes.
+fn settings_problem(changes: &std::collections::BTreeMap<String, Value>) -> Option<String> {
+    use splendid_protocol::settings;
+    if changes.is_empty() {
+        return Some("Nothing to change".into());
+    }
+    if changes.len() > settings::MAX_CHANGES {
+        return Some(format!("At most {} changes at once", settings::MAX_CHANGES));
+    }
+    for (id, value) in changes {
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c);
+        if id.is_empty() || id.len() > 64 || !id.chars().all(plain) {
+            return Some("Invalid setting id".into());
+        }
+        if value.to_string().len() > 1024 {
+            return Some("Setting value too large".into());
+        }
+        if let Some(setting) = settings::find(id)
+            && !setting.is_action()
+            && let Err(problem) = setting.check(value)
+        {
+            return Some(problem);
+        }
+    }
+    None
 }
 
 #[derive(Deserialize)]
@@ -627,6 +661,10 @@ fn router(app: Shared) -> Router {
         .route(
             "/app.js",
             get(|| async { page("text/javascript; charset=utf-8", SCRIPT) }),
+        )
+        .route(
+            "/settings.js",
+            get(|| async { page("text/javascript; charset=utf-8", SETTINGS_SCRIPT) }),
         )
         .route(
             "/app.css",

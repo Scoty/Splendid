@@ -37,6 +37,8 @@ struct Fixture {
     policy: RefCell<Vec<Value>>,
     /// Apps that come to the front even when started hidden.
     shows: RefCell<Vec<String>>,
+    /// A launcher that answers settings requests (`settings::REQUEST`) at the next nap.
+    answers: Cell<bool>,
 }
 
 impl Fixture {
@@ -61,6 +63,7 @@ impl Fixture {
             running: RefCell::new(vec![]),
             policy: RefCell::new(vec![]),
             shows: RefCell::new(vec![]),
+            answers: Cell::new(false),
         };
         for dir in [
             "/var/lib/webosbrew/init.d",
@@ -220,6 +223,24 @@ impl System for Fixture {
         0
     }
     fn pause(&self) {}
+    fn nap(&self, _ms: u64) {
+        if !self.answers.get() {
+            return;
+        }
+        let Ok(request) = system::json(self, crate::settings::REQUEST) else {
+            return;
+        };
+        let results: serde_json::Map<String, Value> = request["changes"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|id| (id.clone(), json!("ok")))
+            .collect();
+        self.put_json(
+            crate::settings::DONE,
+            json!({"seq": request["seq"], "results": results}),
+        );
+    }
     fn uptime_ms(&self) -> u64 {
         self.uptime.get()
     }
@@ -248,6 +269,13 @@ impl System for Fixture {
                 return Ok(ok(json!({})));
             }
             "/usr/bin/luna-send" => {}
+            "/bin/sh" => {
+                return Ok(Output {
+                    stdout: b"root\n{\"returnValue\":true,\"panelUsageTime\":28614}\n".to_vec(),
+                    stderr: vec![],
+                    success: true,
+                });
+            }
             other => panic!("Unexpected command {other}"),
         }
         let uri = &args[args.len() - 2];
@@ -308,7 +336,9 @@ impl System for Fixture {
             | "releaseBlockSystemApp"
             | "createToast"
             | "setPreloadPolicy"
-            | "removeNopTimer" => {
+            | "removeNopTimer"
+            | "setSystemSettings"
+            | "turnOffScreen" => {
                 json!({"returnValue": true})
             }
             "getSystemSettings" => {
@@ -1950,6 +1980,122 @@ fn preferences_reach_the_server_page_without_sign_in_secrets() {
     assert_eq!(saved["plex"]["server_token"], "plex-server");
     assert_eq!(saved["plex"]["account_token"], "");
     assert_eq!(saved["youtube"]["client_secret"], "new-secret");
+}
+
+fn settings_replies(f: &Fixture) {
+    // tv::read asks one category at a time, in name order, then the promotion keys.
+    for settings in [
+        json!({"quickStartMode": "on"}),
+        json!({"pictureMode": "cinema", "backlight": "85", "screenShift": "off"}),
+        json!({"soundOutput": "external_arc"}),
+        json!({"sleepTimer": "0"}),
+        json!({"homePromotion": "off"}),
+        json!({"screenSaverAd": "off"}),
+        json!({"contentRecommendation": "off"}),
+    ] {
+        f.reply(
+            "getSystemSettings",
+            Ok(json!({"returnValue": true, "settings": settings})),
+        );
+    }
+}
+
+#[test]
+fn settings_reach_the_page_from_preferences_and_the_tv() {
+    use splendid_protocol::Command;
+    let f = Fixture::new();
+    f.put_json(
+        "/media/developer/uk.scoty.splendid/preferences.json",
+        json!({"hour_24": true, "accent": {"id": "Ruby"}}),
+    );
+    settings_replies(&f);
+    let got = crate::agent::execute(&f, &Command::GetSettings, "", "").unwrap();
+    let values = &got["values"];
+    assert_eq!(values["general.hour_24"], true);
+    assert_eq!(values["appearance.accent"], "Ruby");
+    assert_eq!(
+        values["general.language"], "en",
+        "absent: the launcher's default"
+    );
+    assert_eq!(values["tv.picture_mode"], "cinema");
+    assert_eq!(values["tv.backlight"], 85);
+    assert_eq!(values["tv.quick_start"], true);
+    assert_eq!(values["tv.promotions"], false);
+    assert_eq!(values["tv.panel_hours"], "4769 h");
+    assert_eq!(got["root"], true);
+    assert_eq!(got["launcher"], false);
+    assert!(got["schema"]["settings"].as_array().unwrap().len() > 40);
+}
+
+#[test]
+fn settings_changes_go_to_the_tv_the_launcher_or_the_file() {
+    use splendid_protocol::Command;
+    let f = Fixture::new();
+    let path = "/media/developer/uk.scoty.splendid/preferences.json";
+    f.put_json(
+        path,
+        json!({"hour_24": true, "jellyfin": {"token": "kept"}}),
+    );
+    let set = |changes: Value| {
+        let changes = serde_json::from_value(changes).unwrap();
+        crate::agent::execute(&f, &Command::SetSettings { changes }, "", "")
+    };
+
+    // No launcher running: Splendid's preference goes into its file, LG's to the TV.
+    let got = set(json!({
+        "general.hour_24": false,
+        "tv.screen_shift": true,
+        "general.run_setup": null,
+    }))
+    .unwrap();
+    assert_eq!(got["results"]["general.hour_24"], "ok");
+    assert_eq!(got["results"]["tv.screen_shift"], "ok");
+    assert_eq!(
+        got["results"]["general.run_setup"],
+        "Splendid isn't running on the TV"
+    );
+    let saved: Value = serde_json::from_slice(&f.read(path)).unwrap();
+    assert_eq!(saved["hour_24"], false);
+    assert_eq!(
+        saved["jellyfin"]["token"], "kept",
+        "the rest of the file stays"
+    );
+    assert!(
+        f.calls
+            .borrow()
+            .iter()
+            .any(|c| c.contains("setSystemSettings") && c.contains(r#""screenShift":"on""#))
+    );
+
+    // A running launcher gets the change and answers; the request is gone afterwards.
+    let pid = f.launcher();
+    f.beat(pid, "0.1.0");
+    f.answers.set(true);
+    let got = set(json!({"appearance.accent": "Mint"})).unwrap();
+    assert_eq!(got["results"]["appearance.accent"], "ok");
+    assert!(!system::exists(&f, crate::settings::REQUEST));
+    assert!(!system::exists(&f, crate::settings::DONE));
+    let saved: Value = serde_json::from_slice(&f.read(path)).unwrap();
+    assert!(
+        saved.get("accent").is_none(),
+        "the launcher saves its own file"
+    );
+
+    // A launcher that never answers: the request is withdrawn.
+    f.answers.set(false);
+    let got = set(json!({"general.show_seconds": true})).unwrap();
+    assert!(
+        got["results"]["general.show_seconds"]
+            .as_str()
+            .unwrap()
+            .contains("did not answer")
+    );
+    assert!(!system::exists(&f, crate::settings::REQUEST));
+
+    // Bad input is refused before anything changes.
+    assert!(set(json!({"nope.x": 1})).is_err());
+    assert!(set(json!({"tv.backlight": 300})).is_err());
+    assert!(set(json!({"tv.panel_hours": "1"})).is_err());
 }
 
 #[test]

@@ -509,3 +509,210 @@ input[type='file']::file-selector-button {
   margin-right: 12px;
   cursor: pointer;
 }
+[hidden] {
+  display: none !important;
+}
+/* Device page tabs: the launcher's pill navigation. */
+.page-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin: -8px 0 24px;
+  border-radius: 99px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.page-tabs a {
+  padding: 7px 18px;
+  border-radius: 99px;
+  color: var(--muted);
+  font-size: 14px;
+  transition:
+    background 220ms var(--ease),
+    color 220ms var(--ease);
+}
+.page-tabs a:hover {
+  color: var(--text);
+}
+.page-tabs a[aria-current='page'] {
+  background: var(--accent);
+  color: #121519;
+  font-weight: 620;
+}
+.page-tabs a:focus-visible {
+  outline: 2px solid var(--a2);
+  outline-offset: 2px;
+}
+/* Settings: pages on the left, the page's rows on the right, as on the TV. */
+.settings {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .settings {
+    grid-template-columns: 1fr;
+  }
+}
+.settings-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+}
+.settings-page {
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 14px;
+  padding: 10px 14px;
+}
+.settings-page b {
+  display: block;
+  font-weight: 600;
+}
+.settings-page span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.settings-page[aria-current='page'] {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 3px 0 0 var(--a1);
+}
+.settings-pages .actions {
+  padding: 0 6px 6px;
+}
+.settings-list h3 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 620;
+}
+.settings-list h3:focus {
+  outline: none;
+}
+.settings-list > .sub {
+  margin: 2px 0 8px;
+}
+.note {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-size: 13px;
+}
+.group {
+  margin: 26px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  transition: opacity 200ms;
+}
+.group + .setting {
+  border-top: 0;
+}
+.setting.saving {
+  opacity: 0.55;
+}
+.what b {
+  display: block;
+  font-weight: 560;
+}
+.what span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.control {
+  flex: none;
+  max-width: 55%;
+}
+.control select,
+.control input[type='text'] {
+  width: 240px;
+  max-width: 100%;
+}
+.value {
+  font-variant-numeric: tabular-nums;
+}
+.value.muted {
+  color: var(--faint);
+  font-size: 13px;
+}
+.switch {
+  position: relative;
+  width: 52px;
+  height: 30px;
+  padding: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.switch .knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 260ms var(--ease);
+}
+.switch[aria-checked='true'] {
+  background: var(--accent);
+  border-color: transparent;
+}
+.switch[aria-checked='true'] .knob {
+  transform: translateX(22px);
+  background: #121519;
+}
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.3);
+}
+.seg button {
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 11px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.seg button[aria-checked='true'] {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text);
+}
+.range {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.range input {
+  width: 200px;
+  padding: 0;
+  accent-color: var(--a2);
+  background: transparent;
+  border: 0;
+}
+.range output {
+  min-width: 52px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.empty-card {
+  text-align: center;
+}

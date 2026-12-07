@@ -19,6 +19,7 @@ pub mod keys;
 pub mod packages;
 pub mod played;
 pub mod safety;
+pub mod settings;
 pub mod supervise;
 pub mod system;
 pub mod telemetry;

@@ -139,7 +139,7 @@ impl Follower {
     }
 }
 
-fn preferences_path(system: &impl System) -> Option<String> {
+pub(crate) fn preferences_path(system: &impl System) -> Option<String> {
     PREFERENCE_DIRS
         .iter()
         .map(|d| format!("{d}/preferences.json"))
@@ -420,25 +420,8 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
             let current = preferences_path(system).and_then(|p| system::json(system, &p).ok());
             let mut preferences = preferences.clone();
             restore_secrets(&mut preferences, current.as_ref());
-            let bytes = serde_json::to_vec_pretty(&preferences).map_err(|e| e.to_string())?;
-            if bytes.len() > 1024 * 1024 {
-                return Err("Preferences are larger than 1 MiB".into());
-            }
-            let path = preferences_path(system)
-                .unwrap_or_else(|| format!("{}/preferences.json", PREFERENCE_DIRS[0]));
-            // Keep the launcher's ownership: write in place through the atomic writer, then
-            // restart it so it reads the new file.
-            #[cfg(unix)]
-            let owner = {
-                use std::os::unix::fs::MetadataExt;
-                std::fs::symlink_metadata(system.path(Path::new(&path)))
-                    .ok()
-                    .filter(|m| m.is_file())
-                    .map(|m| (m.uid(), m.gid()))
-            };
-            #[cfg(not(unix))]
-            let owner = None;
-            system::write_owned(system, &path, &bytes, 0o600, owner)?;
+            let path = save_preferences(system, &preferences)?;
+            // Restart the launcher so it reads the new file.
             let _ = request_supervisor(system, "restart");
             Ok(json!({"path": path}))
         }
@@ -458,7 +441,32 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
             system::command(system, "/sbin/reboot", &[])?;
             Ok(json!({}))
         }
+        Command::GetSettings => crate::settings::get(system),
+        Command::SetSettings { changes } => crate::settings::set(system, changes),
     }
+}
+
+/// Writes preferences.json (at most 1 MiB) where the launcher keeps it, keeping the file's
+/// owner (the app user's, so the launcher can still replace it). Returns its path.
+pub(crate) fn save_preferences(system: &impl System, preferences: &Value) -> Result<String> {
+    let bytes = serde_json::to_vec_pretty(preferences).map_err(|e| e.to_string())?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("Preferences are larger than 1 MiB".into());
+    }
+    let path = preferences_path(system)
+        .unwrap_or_else(|| format!("{}/preferences.json", PREFERENCE_DIRS[0]));
+    #[cfg(unix)]
+    let owner = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(system.path(Path::new(&path)))
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| (m.uid(), m.gid()))
+    };
+    #[cfg(not(unix))]
+    let owner = None;
+    system::write_owned(system, &path, &bytes, 0o600, owner)?;
+    Ok(path)
 }
 
 /// A request is obeyed only when the pinned server key signed it for this TV and this connection,

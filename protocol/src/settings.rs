@@ -1,0 +1,1325 @@
+//! One settings schema for every place a Splendid setting shows: the launcher's Settings pages,
+//! the TV agent (`get-settings` / `set-settings`) and the server's Settings tabs.
+//!
+//! Each [`Setting`] says where its value lives ([`Store`]), what values it takes ([`Kind`]),
+//! and how it is named and grouped. The launcher draws its schema pages from this table, the
+//! agent reads and writes values by it, and the server page renders the schema the TV sends, so
+//! a TV and the server can run different builds. **Add a setting here first, then wherever it
+//! acts.** The launcher's tests check that every `Pref` entry names a real preference with the
+//! same default, and that the choices match the launcher's own types.
+pub mod tv;
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+/// Bumped when the shape of [`schema`] changes in a way an older page cannot read.
+pub const SCHEMA: u32 = 1;
+
+/// A settings page. The launcher shows each under the Settings section named in [`PageInfo`];
+/// the server shows each as a tab.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Page {
+    General,
+    Wallpaper,
+    Appearance,
+    Widgets,
+    HomeApps,
+    Playback,
+    Addons,
+    TvControls,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PageInfo {
+    pub page: Page,
+    pub title: &'static str,
+    /// Where it is in the launcher's Settings.
+    pub path: &'static str,
+    pub summary: &'static str,
+}
+
+pub const PAGES: &[PageInfo] = &[
+    PageInfo {
+        page: Page::General,
+        title: "General",
+        path: "Settings › General",
+        summary: "Language, clock, greeting and motion",
+    },
+    PageInfo {
+        page: Page::Wallpaper,
+        title: "Wallpaper",
+        path: "Settings › Wallpaper",
+        summary: "Photo or video behind Home",
+    },
+    PageInfo {
+        page: Page::Appearance,
+        title: "Appearance",
+        path: "Settings › Appearance",
+        summary: "Accent, fonts, sounds and the screensaver",
+    },
+    PageInfo {
+        page: Page::Widgets,
+        title: "Widgets",
+        path: "Settings › Widgets",
+        summary: "Weather on Home",
+    },
+    PageInfo {
+        page: Page::HomeApps,
+        title: "Home and apps",
+        path: "Settings › System › TV controls",
+        summary: "Ready apps, remote battery, OLED care on Home, idle power-off",
+    },
+    PageInfo {
+        page: Page::Playback,
+        title: "Playback",
+        path: "Settings › System › Playback",
+        summary: "Player and skipping intros, credits, recaps",
+    },
+    PageInfo {
+        page: Page::Addons,
+        title: "Add-ons",
+        path: "Settings › System › Add-ons",
+        summary: "Features you can switch off entirely",
+    },
+    PageInfo {
+        page: Page::TvControls,
+        title: "TV controls",
+        path: "Settings › System › TV controls",
+        summary: "Picture, sound, power, OLED care and the TV's own system switches",
+    },
+];
+
+pub fn page_info(page: Page) -> &'static PageInfo {
+    PAGES
+        .iter()
+        .find(|p| p.page == page)
+        .expect("every page is listed in PAGES")
+}
+
+/// A literal value in the schema: a choice's value or a preference's default.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Raw {
+    Flag(bool),
+    Number(i64),
+    Text(&'static str),
+}
+
+impl Raw {
+    pub fn to_value(self) -> Value {
+        match self {
+            Raw::Flag(b) => Value::Bool(b),
+            Raw::Number(n) => Value::from(n),
+            Raw::Text(s) => Value::from(s),
+        }
+    }
+
+    /// Equal to a JSON value. Numbers also match their decimal text, as LG's settings service
+    /// keeps numbers as strings ("30").
+    pub fn matches(self, value: &Value) -> bool {
+        match (self, value) {
+            (Raw::Flag(a), Value::Bool(b)) => a == *b,
+            (Raw::Number(a), Value::Number(b)) => b.as_i64() == Some(a),
+            (Raw::Number(a), Value::String(b)) => b.trim().parse::<i64>().ok() == Some(a),
+            (Raw::Text(a), Value::String(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Choice {
+    pub value: Raw,
+    pub label: &'static str,
+}
+
+const fn c(value: &'static str, label: &'static str) -> Choice {
+    Choice {
+        value: Raw::Text(value),
+        label,
+    }
+}
+
+const fn n(value: i64, label: &'static str) -> Choice {
+    Choice {
+        value: Raw::Number(value),
+        label,
+    }
+}
+
+/// What values a setting takes.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Kind {
+    /// `true` / `false`.
+    Toggle,
+    /// One of `options`. OK on the TV moves to the next one.
+    Choice { options: &'static [Choice] },
+    /// A whole number in `min..=max` (multiples of `step`). OK on the TV moves to the next of
+    /// `presets` above the current value; the server page offers the whole range.
+    Number {
+        min: i64,
+        max: i64,
+        step: i64,
+        unit: &'static str,
+        presets: &'static [i64],
+    },
+    /// Free text of at most `max` characters, no control characters.
+    Text { max: usize },
+    /// Something to do rather than a value. `confirm` asks first, on the TV and the page.
+    Action { confirm: Option<&'static str> },
+    /// Shown, never set.
+    Info,
+}
+
+/// How an LG setting's value is written in the TV's settings service.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Form {
+    /// `"on"` / `"off"`, shown as a toggle.
+    OnOff,
+    /// A string, as is.
+    Text,
+    /// A number kept as a string (`"30"`).
+    NumberText,
+    /// A JSON boolean.
+    Bool,
+}
+
+/// Who carries out an action.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Actor {
+    /// The TV, through luna (the agent as root, or the launcher).
+    Tv,
+    /// The running launcher.
+    Launcher,
+}
+
+/// Where a setting's value lives.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Store {
+    /// The launcher's preferences.json, at a JSON pointer, with the launcher's default.
+    Pref { pointer: &'static str, default: Raw },
+    /// One of LG's system settings (`com.webos.settingsservice`).
+    Tv {
+        category: &'static str,
+        key: &'static str,
+        form: Form,
+    },
+    /// Worked out by code in [`tv`]: several keys at once, a file, a counter.
+    Special,
+    /// Done, not stored.
+    Action { by: Actor },
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Setting {
+    /// Stable id: `<area>.<name>`. Never reuse one for another meaning.
+    pub id: &'static str,
+    pub page: Page,
+    /// Group heading shown above the first setting of a group (in capitals on the TV).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<&'static str>,
+    pub name: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<&'static str>,
+    #[serde(flatten)]
+    pub kind: Kind,
+    pub store: Store,
+    /// Needs root on the TV (the Homebrew Channel's).
+    pub root: bool,
+}
+
+const fn pref(pointer: &'static str, default: Raw) -> Store {
+    Store::Pref { pointer, default }
+}
+
+const fn lg(category: &'static str, key: &'static str, form: Form) -> Store {
+    Store::Tv {
+        category,
+        key,
+        form,
+    }
+}
+
+/// A setting with the usual parts; `.group()`, `.desc()` and `.root()` add the rest.
+const fn s(id: &'static str, page: Page, name: &'static str, kind: Kind, store: Store) -> Setting {
+    Setting {
+        id,
+        page,
+        group: None,
+        name,
+        description: None,
+        kind,
+        store,
+        root: false,
+    }
+}
+
+impl Setting {
+    const fn group(mut self, group: &'static str) -> Self {
+        self.group = Some(group);
+        self
+    }
+    const fn desc(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
+    }
+    const fn root(mut self) -> Self {
+        self.root = true;
+        self
+    }
+}
+
+const TOGGLE: Kind = Kind::Toggle;
+const fn choice(options: &'static [Choice]) -> Kind {
+    Kind::Choice { options }
+}
+const fn action(confirm: Option<&'static str>) -> Kind {
+    Kind::Action { confirm }
+}
+
+pub const LANGUAGES: &[Choice] = &[
+    c("en", "English"),
+    c("de", "Deutsch"),
+    c("zh", "简体中文"),
+    c("es", "Español"),
+    c("pt", "Português (Brasil)"),
+];
+pub const GREETINGS: &[Choice] = &[c("classic", "Classic"), c("rude", "Rude")];
+pub const WALLPAPERS: &[Choice] = &[
+    c("video", "Video"),
+    c("slate", "Slate"),
+    c("midnight", "Midnight"),
+    c("prism", "Prism"),
+    c("dunes", "Monument Valley"),
+    c("san-francisco", "San Francisco"),
+    c("summit", "Summit"),
+    c("forest", "Forest"),
+    c("yosemite", "Yosemite"),
+    c("northern-lights", "Northern lights"),
+];
+pub const ACCENTS: &[Choice] = &[
+    c("Blue", "Blue"),
+    c("Indigo", "Indigo"),
+    c("Purple", "Purple"),
+    c("Pink", "Pink"),
+    c("Orange", "Orange"),
+    c("Green", "Green"),
+    c("Teal", "Teal"),
+    c("White", "White"),
+    c("Aurora", "Aurora"),
+    c("Sunset", "Sunset"),
+    c("Mint", "Mint"),
+    c("Flamingo", "Flamingo"),
+    c("Citrus", "Citrus"),
+    c("Ruby", "Ruby"),
+    c("Gold", "Gold"),
+    c("Silver", "Silver"),
+];
+pub const HEADING_FONTS: &[Choice] = &[
+    c("archivo", "Archivo Expanded"),
+    c("inter", "Inter"),
+    c("unbounded", "Unbounded"),
+    c("montserrat", "Montserrat"),
+    c("manrope", "Manrope"),
+    c("onest", "Onest"),
+    c("rubik", "Rubik"),
+    c("exo2", "Exo 2"),
+    c("raleway", "Raleway"),
+    c("oswald", "Oswald"),
+    c("russoone", "Russo One"),
+    c("jost", "Jost"),
+    c("playfairdisplay", "Playfair Display"),
+    c("prata", "Prata"),
+    c("fraunces", "Fraunces"),
+    c("spacegrotesk", "Space Grotesk"),
+    c("syne", "Syne"),
+    c("bebasneue", "Bebas Neue"),
+    c("nunito", "Nunito"),
+];
+pub const TEXT_FONTS: &[Choice] = &[
+    c("inter", "Inter"),
+    c("montserrat", "Montserrat"),
+    c("manrope", "Manrope"),
+    c("onest", "Onest"),
+    c("rubik", "Rubik"),
+    c("jost", "Jost"),
+    c("golostext", "Golos Text"),
+    c("ibmplexsans", "IBM Plex Sans"),
+    c("notosans", "Noto Sans"),
+    c("sourcesans3", "Source Sans 3"),
+    c("roboto", "Roboto"),
+    c("ptsans", "PT Sans"),
+    c("opensans", "Open Sans"),
+    c("nunitosans", "Nunito Sans"),
+    c("nunito", "Nunito"),
+];
+pub const SCREENSAVER_MINUTES: &[Choice] = &[
+    n(0, "Off"),
+    n(5, "5 min"),
+    n(10, "10 min"),
+    n(15, "15 min"),
+    n(20, "20 min"),
+    n(30, "30 min"),
+];
+pub const UI_RESOLUTIONS: &[Choice] = &[
+    c("auto", "Auto"),
+    c("4k", "4K"),
+    c("1440p", "1440p"),
+    c("1080p", "1080p"),
+];
+pub const UNITS: &[Choice] = &[c("celsius", "°C"), c("fahrenheit", "°F")];
+pub const READY_APPS: &[Choice] = &[
+    n(3, "Last 3 apps"),
+    n(2, "Last 2 apps"),
+    n(1, "Last app"),
+    n(0, "Off"),
+];
+pub const READY_LIMITS: &[Choice] = &[
+    n(80, "Up to 80 %"),
+    n(90, "Up to 90 %"),
+    n(70, "Up to 70 %"),
+];
+pub const REMOTE_BATTERY: &[Choice] =
+    &[c("Low", "When low"), c("Always", "Always"), c("Off", "Off")];
+pub const IDLE_OFF_HOURS: &[Choice] = &[
+    n(0, "Never"),
+    n(1, "1 hour"),
+    n(2, "2 hours"),
+    n(4, "4 hours"),
+];
+pub const PLAYERS: &[Choice] = &[
+    c("auto", "Automatic"),
+    c("native", "Splendid Player"),
+    c("web", "Web player"),
+];
+pub const SKIP_ACTIONS: &[Choice] = &[c("off", "Off"), c("ask", "Ask"), c("auto", "Automatic")];
+pub const SKIP_SOURCES: &[Choice] = &[
+    c("both", "Server and chapters"),
+    c("server", "Server only"),
+    c("chapters", "Chapters only"),
+];
+pub const PICTURE_MODES: &[Choice] = &[
+    c("standard", "Standard"),
+    c("vivid", "Vivid"),
+    c("eco", "Eco"),
+    c("cinema", "Cinema"),
+    c("filmMaker", "Filmmaker"),
+    c("game", "Game"),
+    c("sports", "Sports"),
+];
+pub const ENERGY: &[Choice] = &[
+    c("auto", "Auto"),
+    c("off", "Off"),
+    c("min", "Minimum"),
+    c("med", "Medium"),
+    c("max", "Maximum"),
+];
+pub const SOUND_OUTPUTS: &[Choice] = &[
+    c("tv_speaker", "TV speaker"),
+    c("external_arc", "HDMI ARC"),
+    c("external_optical", "Optical"),
+    c("bt_soundbar", "Bluetooth"),
+    c("headphone", "Headphones"),
+];
+pub const SLEEP: &[Choice] = &[
+    n(0, "Off"),
+    n(10, "10 min"),
+    n(30, "30 min"),
+    n(60, "60 min"),
+    n(90, "90 min"),
+    n(120, "120 min"),
+];
+pub const LOGO: &[Choice] = &[c("off", "Off"), c("low", "Low"), c("high", "High")];
+
+use Page::*;
+
+/// Every setting, in the order each page lists them.
+pub const SETTINGS: &[Setting] = &[
+    // General
+    s(
+        "general.language",
+        General,
+        "Language",
+        choice(LANGUAGES),
+        pref("/language", Raw::Text("en")),
+    ),
+    s(
+        "general.hour_24",
+        General,
+        "24-hour clock",
+        TOGGLE,
+        pref("/hour_24", Raw::Flag(false)),
+    )
+    .group("CLOCK"),
+    s(
+        "general.show_seconds",
+        General,
+        "Seconds",
+        TOGGLE,
+        pref("/show_seconds", Raw::Flag(false)),
+    )
+    .desc("HH:MM:SS on the clock"),
+    s(
+        "general.greeting_style",
+        General,
+        "Greeting",
+        choice(GREETINGS),
+        pref("/greeting_style", Raw::Text("classic")),
+    )
+    .group("GREETING")
+    .desc("The line under the clock: classic, or rude about the weather"),
+    s(
+        "general.greeting_name",
+        General,
+        "Greeting name",
+        Kind::Text { max: 40 },
+        pref("/greeting_name", Raw::Text("")),
+    )
+    .desc("Added to the greeting (\"Good evening, Ana.\"); empty for none"),
+    s(
+        "general.show_home_names",
+        General,
+        "App names on Home",
+        TOGGLE,
+        pref("/show_home_names", Raw::Flag(false)),
+    )
+    .group("APP NAMES"),
+    s(
+        "general.show_app_names",
+        General,
+        "App names in Apps",
+        TOGGLE,
+        pref("/show_app_names", Raw::Flag(true)),
+    ),
+    s(
+        "general.reduced_motion",
+        General,
+        "Reduced motion",
+        TOGGLE,
+        pref("/reduced_motion", Raw::Flag(false)),
+    )
+    .group("MOTION")
+    .desc("Fades in place of slides and zooms"),
+    s(
+        "general.run_setup",
+        General,
+        "Run setup again",
+        action(None),
+        Store::Action {
+            by: Actor::Launcher,
+        },
+    )
+    .group("SETUP")
+    .desc("Opens the first-run setup on the TV"),
+    // Wallpaper
+    s(
+        "wallpaper.background",
+        Wallpaper,
+        "Wallpaper",
+        choice(WALLPAPERS),
+        pref("/background", Raw::Text("dunes")),
+    )
+    .desc("Video plays the chosen video collection"),
+    s(
+        "wallpaper.shuffle",
+        Wallpaper,
+        "Shuffle videos",
+        TOGGLE,
+        pref("/video_shuffle", Raw::Flag(true)),
+    )
+    .desc("A new order, from a random clip, at every start"),
+    // Appearance
+    s(
+        "appearance.accent",
+        Appearance,
+        "Accent",
+        choice(ACCENTS),
+        pref("/accent/id", Raw::Text("Citrus")),
+    )
+    .group("ACCENT"),
+    s(
+        "appearance.accent_focus",
+        Appearance,
+        "Accent on focus",
+        TOGGLE,
+        pref("/accent/use_focus", Raw::Flag(true)),
+    ),
+    s(
+        "appearance.accent_nav",
+        Appearance,
+        "Accent on navigation",
+        TOGGLE,
+        pref("/accent/use_nav", Raw::Flag(true)),
+    ),
+    s(
+        "appearance.accent_headline",
+        Appearance,
+        "Accent on the headline",
+        TOGGLE,
+        pref("/accent/use_headline", Raw::Flag(true)),
+    ),
+    s(
+        "appearance.heading_font",
+        Appearance,
+        "Heading font",
+        choice(HEADING_FONTS),
+        pref("/heading_font", Raw::Text("nunito")),
+    )
+    .group("TEXT"),
+    s(
+        "appearance.text_font",
+        Appearance,
+        "Text font",
+        choice(TEXT_FONTS),
+        pref("/text_font", Raw::Text("manrope")),
+    ),
+    s(
+        "appearance.heading_size",
+        Appearance,
+        "Heading size",
+        Kind::Number {
+            min: 85,
+            max: 170,
+            step: 5,
+            unit: "%",
+            presets: &[100, 115, 130, 150, 170, 85],
+        },
+        pref("/heading_size_pct", Raw::Number(130)),
+    ),
+    s(
+        "appearance.text_size",
+        Appearance,
+        "Text size",
+        Kind::Number {
+            min: 90,
+            max: 150,
+            step: 5,
+            unit: "%",
+            presets: &[90, 100, 115, 130, 150],
+        },
+        pref("/text_size_pct", Raw::Number(90)),
+    ),
+    s(
+        "appearance.ui_sounds",
+        Appearance,
+        "Navigation sounds",
+        TOGGLE,
+        pref("/ui_sounds", Raw::Flag(true)),
+    )
+    .group("HOME")
+    .desc("Soft clicks on focus moves and OK"),
+    s(
+        "appearance.screensaver",
+        Appearance,
+        "Screensaver",
+        choice(SCREENSAVER_MINUTES),
+        pref("/screensaver_minutes", Raw::Number(10)),
+    )
+    .desc("Minutes without the remote before Home clears to the wallpaper"),
+    s(
+        "appearance.ui_resolution",
+        Appearance,
+        "UI resolution",
+        choice(UI_RESOLUTIONS),
+        pref("/ui_resolution", Raw::Text("1440p")),
+    )
+    .desc("Sharper text costs memory and start-up time; takes effect at the next start"),
+    // Widgets
+    s(
+        "widgets.show_weather",
+        Widgets,
+        "Weather",
+        TOGGLE,
+        pref("/show_weather", Raw::Flag(true)),
+    )
+    .desc("Weather beside the clock on Home"),
+    s(
+        "widgets.temperature_unit",
+        Widgets,
+        "Temperature unit",
+        choice(UNITS),
+        pref("/temperature_unit", Raw::Text("celsius")),
+    ),
+    // Home and apps
+    s(
+        "home.ready_apps",
+        HomeApps,
+        "Keep apps ready",
+        choice(READY_APPS),
+        pref("/ready_apps", Raw::Number(3)),
+    )
+    .desc("Your last apps wait in the background and open at once, instead of LG's list")
+    .root(),
+    s(
+        "home.ready_limit",
+        HomeApps,
+        "Memory for ready apps",
+        choice(READY_LIMITS),
+        pref("/ready_limit", Raw::Number(80)),
+    )
+    .desc("They load only below this memory use and close when the app in front needs it")
+    .root(),
+    s(
+        "home.remote_battery",
+        HomeApps,
+        "Remote battery on Home",
+        choice(REMOTE_BATTERY),
+        pref("/remote_battery", Raw::Text("Low")),
+    )
+    .desc("Shown after the date"),
+    s(
+        "home.pixel_shift",
+        HomeApps,
+        "Pixel shift on Home",
+        TOGGLE,
+        pref("/pixel_shift", Raw::Flag(true)),
+    )
+    .desc("Moves Home by 2 px every 2 minutes to protect the panel"),
+    s(
+        "home.tv_saver_handoff",
+        HomeApps,
+        "TV screen saver over video",
+        TOGGLE,
+        pref("/tv_saver_handoff", Raw::Flag(true)),
+    )
+    .desc("Stops the video wallpaper and starts LG's saver at the TV's time"),
+    s(
+        "home.idle_off_hours",
+        HomeApps,
+        "Turn TV off when idle",
+        choice(IDLE_OFF_HOURS),
+        pref("/idle_off_hours", Raw::Number(0)),
+    )
+    .desc("After this long without the remote on Splendid"),
+    // Playback
+    s(
+        "playback.player",
+        Playback,
+        "Player",
+        choice(PLAYERS),
+        pref("/playback/player", Raw::Text("auto")),
+    )
+    .desc("Splendid Player for Dolby Vision and Atmos; else the web player"),
+    s(
+        "playback.intro",
+        Playback,
+        "Intros",
+        choice(SKIP_ACTIONS),
+        pref("/playback/intro", Raw::Text("ask")),
+    )
+    .group("SKIP")
+    .desc("Opening titles: ask with a Skip Intro button, skip on its own, or do nothing"),
+    s(
+        "playback.credits",
+        Playback,
+        "Credits",
+        choice(SKIP_ACTIONS),
+        pref("/playback/credits", Raw::Text("ask")),
+    )
+    .desc("End credits: Skip Credits goes to the next episode when there is one"),
+    s(
+        "playback.recap",
+        Playback,
+        "Recaps",
+        choice(SKIP_ACTIONS),
+        pref("/playback/recap", Raw::Text("off")),
+    )
+    .desc("\"Previously on\" recaps at the start of an episode"),
+    s(
+        "playback.preview",
+        Playback,
+        "Previews",
+        choice(SKIP_ACTIONS),
+        pref("/playback/preview", Raw::Text("off")),
+    )
+    .desc("Scenes from the next episode after the credits"),
+    s(
+        "playback.source",
+        Playback,
+        "Find segments in",
+        choice(SKIP_SOURCES),
+        pref("/playback/source", Raw::Text("both")),
+    )
+    .desc("Media Segments and Intro Skipper on the server, chapters named \"Intro\""),
+    s(
+        "playback.ratings",
+        Playback,
+        "Ratings",
+        TOGGLE,
+        pref("/playback/ratings", Raw::Flag(true)),
+    )
+    .group("TITLE PAGES")
+    .desc("IMDb, Rotten Tomatoes and more, from your server's MDBList plugin"),
+    // Add-ons (the launcher's `addons::Addon` list: same order, ids, names and defaults)
+    s(
+        "addons.video-wallpaper",
+        Addons,
+        "Video wallpapers",
+        TOGGLE,
+        pref("/addons/video-wallpaper", Raw::Flag(true)),
+    )
+    .group("HOME SCREEN")
+    .desc("Aerial videos behind Home"),
+    s(
+        "addons.smart-home",
+        Addons,
+        "Home Assistant",
+        TOGGLE,
+        pref("/addons/smart-home", Raw::Flag(true)),
+    )
+    .desc("Smart Home tab, tiles, cameras"),
+    s(
+        "addons.continue-watching",
+        Addons,
+        "Continue watching",
+        TOGGLE,
+        pref("/addons/continue-watching", Raw::Flag(true)),
+    )
+    .desc("Unfinished titles from your apps, on Home"),
+    s(
+        "addons.jellyfin",
+        Addons,
+        "Jellyfin",
+        TOGGLE,
+        pref("/addons/jellyfin", Raw::Flag(true)),
+    )
+    .group("MEDIA")
+    .desc("Rows, libraries and playback"),
+    s(
+        "addons.plex",
+        Addons,
+        "Plex",
+        TOGGLE,
+        pref("/addons/plex", Raw::Flag(true)),
+    )
+    .desc("Rows, libraries and playback"),
+    s(
+        "addons.weather",
+        Addons,
+        "Weather",
+        TOGGLE,
+        pref("/addons/weather", Raw::Flag(true)),
+    )
+    .group("WIDGETS")
+    .desc("Forecast widget and headline"),
+    s(
+        "addons.telemetry",
+        Addons,
+        "TV status",
+        TOGGLE,
+        pref("/addons/telemetry", Raw::Flag(true)),
+    )
+    .desc("CPU, memory, temperature, panel hours"),
+    s(
+        "addons.crypto",
+        Addons,
+        "Crypto prices",
+        TOGGLE,
+        pref("/addons/crypto", Raw::Flag(false)),
+    )
+    .desc("Price widget with charts"),
+    s(
+        "addons.hdmi",
+        Addons,
+        "HDMI input",
+        TOGGLE,
+        pref("/addons/hdmi", Raw::Flag(true)),
+    )
+    .desc("Live preview tile of an HDMI input"),
+    // TV controls
+    s(
+        "tv.picture_mode",
+        TvControls,
+        "Picture mode",
+        choice(PICTURE_MODES),
+        lg("picture", "pictureMode", Form::Text),
+    )
+    .group("PICTURE AND SOUND"),
+    s(
+        "tv.backlight",
+        TvControls,
+        "OLED light",
+        Kind::Number {
+            min: 0,
+            max: 100,
+            step: 1,
+            unit: "",
+            presets: &[20, 40, 60, 80, 90, 100],
+        },
+        lg("picture", "backlight", Form::NumberText),
+    ),
+    s(
+        "tv.energy_saving",
+        TvControls,
+        "Energy saving",
+        choice(ENERGY),
+        lg("picture", "energySaving", Form::Text),
+    ),
+    s(
+        "tv.sound_output",
+        TvControls,
+        "Sound output",
+        choice(SOUND_OUTPUTS),
+        lg("sound", "soundOutput", Form::Text),
+    ),
+    s(
+        "tv.sleep_timer",
+        TvControls,
+        "Sleep timer",
+        choice(SLEEP),
+        lg("time", "sleepTimer", Form::NumberText),
+    )
+    .group("POWER"),
+    s(
+        "tv.screen_off",
+        TvControls,
+        "Turn screen off",
+        action(None),
+        Store::Action { by: Actor::Tv },
+    )
+    .desc("Picture off, sound keeps playing · any key turns it on"),
+    s(
+        "tv.screen_saver",
+        TvControls,
+        "Start screen saver",
+        action(None),
+        Store::Action { by: Actor::Tv },
+    ),
+    s(
+        "tv.screen_shift",
+        TvControls,
+        "Screen shift",
+        TOGGLE,
+        lg("picture", "screenShift", Form::OnOff),
+    )
+    .group("OLED CARE")
+    .desc("Moves the picture slightly to protect the OLED panel"),
+    s(
+        "tv.logo_luminance",
+        TvControls,
+        "Logo luminance",
+        choice(LOGO),
+        lg("picture", "logoLuminanceAdjust", Form::Text),
+    )
+    .desc("Dims static logos to protect the OLED panel"),
+    s(
+        "tv.panel_hours",
+        TvControls,
+        "Panel hours",
+        Kind::Info,
+        Store::Special,
+    )
+    .desc("Power-on time of the panel")
+    .root(),
+    s(
+        "tv.promotions",
+        TvControls,
+        "LG ads and promotions",
+        TOGGLE,
+        Store::Special,
+    )
+    .group("SYSTEM")
+    .desc("Home promotions, screen saver ads and recommendations"),
+    s(
+        "tv.quick_start",
+        TvControls,
+        "Quick Start+",
+        TOGGLE,
+        lg("option", "quickStartMode", Form::OnOff),
+    )
+    .desc("Faster power-on; Splendid's Home stays ready"),
+    s(
+        "tv.block_updates",
+        TvControls,
+        "Block TV updates",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("Keeps root (and Splendid) working · Homebrew Channel")
+    .root(),
+    s(
+        "tv.restart",
+        TvControls,
+        "Restart TV",
+        action(Some("Restart the TV now?")),
+        Store::Action { by: Actor::Tv },
+    )
+    .root(),
+    s(
+        "tv.power_off",
+        TvControls,
+        "Turn TV off",
+        action(Some("Turn the TV off now?")),
+        Store::Action { by: Actor::Tv },
+    ),
+];
+
+pub fn find(id: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|s| s.id == id)
+}
+
+pub fn on_page(page: Page) -> impl Iterator<Item = &'static Setting> {
+    SETTINGS.iter().filter(move |s| s.page == page)
+}
+
+/// The whole schema as JSON, as the agent sends it to the server page.
+pub fn schema() -> Value {
+    serde_json::json!({
+        "schema": SCHEMA,
+        "pages": PAGES,
+        "settings": SETTINGS,
+    })
+}
+
+impl Setting {
+    /// Changing it asks first.
+    pub fn destructive(&self) -> bool {
+        matches!(self.kind, Kind::Action { confirm: Some(_) })
+    }
+
+    pub fn is_action(&self) -> bool {
+        matches!(self.kind, Kind::Action { .. })
+    }
+
+    /// The value to store for `value`, or why it is refused. Choices also accept the decimal
+    /// text of a number and any letter case of a text; numbers are rounded to a step.
+    pub fn check(&self, value: &Value) -> Result<Value, String> {
+        let refuse = || format!("{}: not a valid value", self.name);
+        match self.kind {
+            Kind::Toggle => value.as_bool().map(Value::Bool).ok_or_else(refuse),
+            Kind::Choice { options } => options
+                .iter()
+                .find(|o| o.value.matches(value))
+                .map(|o| o.value.to_value())
+                .ok_or_else(refuse),
+            Kind::Number { min, max, step, .. } => {
+                let n = value
+                    .as_i64()
+                    .or_else(|| {
+                        value
+                            .as_f64()
+                            .filter(|f| f.is_finite())
+                            .map(|f| f.round() as i64)
+                    })
+                    .or_else(|| value.as_str().and_then(|s| s.trim().parse().ok()))
+                    .ok_or_else(refuse)?;
+                if !(min..=max).contains(&n) {
+                    return Err(format!("{}: between {min} and {max}", self.name));
+                }
+                let step = step.max(1);
+                Ok(Value::from(
+                    (min + (n - min + step / 2) / step * step).min(max),
+                ))
+            }
+            Kind::Text { max } => {
+                let text = value.as_str().ok_or_else(refuse)?;
+                if text.chars().count() > max {
+                    return Err(format!("{}: at most {max} characters", self.name));
+                }
+                if text.chars().any(char::is_control) {
+                    return Err(refuse());
+                }
+                Ok(Value::from(text.trim()))
+            }
+            Kind::Action { .. } => match value {
+                Value::Null | Value::Bool(true) => Ok(Value::Null),
+                _ => Err(refuse()),
+            },
+            Kind::Info => Err(format!("{} can't be changed", self.name)),
+        }
+    }
+
+    /// The value OK sets on the TV: a toggle flips, a choice moves to the next option, a number
+    /// to the next preset above it (both wrap round). `None` for actions and information.
+    pub fn next(&self, current: &Value) -> Option<Value> {
+        match self.kind {
+            Kind::Toggle => Some(Value::Bool(current.as_bool() != Some(true))),
+            Kind::Choice { options } => {
+                let i = options
+                    .iter()
+                    .position(|o| o.value.matches(current))
+                    .map_or(0, |i| (i + 1) % options.len());
+                options.get(i).map(|o| o.value.to_value())
+            }
+            Kind::Number { presets, max, .. } => {
+                let now = number(current).unwrap_or(max);
+                let next = presets
+                    .iter()
+                    .copied()
+                    .filter(|p| *p > now)
+                    .min()
+                    .or_else(|| presets.iter().copied().min())?;
+                Some(Value::from(next))
+            }
+            Kind::Text { .. } | Kind::Action { .. } | Kind::Info => None,
+        }
+    }
+
+    /// How the value reads on the TV and the page: "On", an option's label, "80 %", "—" when
+    /// unknown. A value that is not among the options shows as it is.
+    pub fn label(&self, value: &Value) -> String {
+        if value.is_null() {
+            return "—".into();
+        }
+        match self.kind {
+            Kind::Toggle => match value.as_bool() {
+                Some(true) => "On".into(),
+                Some(false) => "Off".into(),
+                None => "—".into(),
+            },
+            Kind::Choice { options } => options
+                .iter()
+                .find(|o| o.value.matches(value))
+                .map(|o| o.label.to_owned())
+                .unwrap_or_else(|| plain(value)),
+            Kind::Number { unit, .. } => match number(value) {
+                Some(n) if unit.is_empty() => n.to_string(),
+                Some(n) if unit == "%" => format!("{n} %"),
+                Some(n) => format!("{n} {unit}"),
+                None => plain(value),
+            },
+            Kind::Text { .. } | Kind::Info => plain(value),
+            Kind::Action { .. } => String::new(),
+        }
+    }
+}
+
+fn number(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|f| f.round() as i64))
+        .or_else(|| value.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => "—".into(),
+        other => other.to_string(),
+    }
+}
+
+/// A preference's value in a preferences.json document, or its default when the file does not
+/// have it (a file from an older build).
+pub fn pref_value(preferences: &Value, setting: &Setting) -> Value {
+    match setting.store {
+        Store::Pref { pointer, default } => preferences
+            .pointer(pointer)
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or_else(|| default.to_value()),
+        _ => Value::Null,
+    }
+}
+
+/// Sets a preference in a preferences.json document, creating the objects on the way.
+pub fn set_pref(preferences: &mut Value, setting: &Setting, value: Value) -> Result<(), String> {
+    let Store::Pref { pointer, .. } = setting.store else {
+        return Err(format!("{} is not a Splendid preference", setting.name));
+    };
+    // The accent is named by its id; the launcher also keeps whether it is a solid colour (the
+    // first eight) or a gradient.
+    let kind = (setting.id == "appearance.accent").then(|| {
+        let solid = ACCENTS.iter().take(8).any(|c| c.value.matches(&value));
+        Value::from(if solid { "solid" } else { "gradient" })
+    });
+    if !preferences.is_object() {
+        *preferences = Value::Object(Map::new());
+    }
+    let mut node = preferences;
+    let mut parts = pointer.trim_start_matches('/').split('/').peekable();
+    while let Some(part) = parts.next() {
+        let object = node
+            .as_object_mut()
+            .ok_or_else(|| format!("{}: the preferences file has another shape", setting.name))?;
+        if parts.peek().is_none() {
+            object.insert(part.to_owned(), value);
+            if let Some(kind) = kind {
+                object.insert("kind".into(), kind);
+            }
+            return Ok(());
+        }
+        node = object
+            .entry(part.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+    }
+    Err(format!("{}: empty pointer", setting.name))
+}
+
+/// The most changes one `set-settings` may carry.
+pub const MAX_CHANGES: usize = 64;
+
+/// Checks a whole change set against the schema: known ids, valid values, not too many.
+/// Returns the values to store, in the schema's order.
+pub fn check_changes(
+    changes: &std::collections::BTreeMap<String, Value>,
+) -> Result<Vec<(&'static Setting, Value)>, String> {
+    if changes.is_empty() {
+        return Err("Nothing to change".into());
+    }
+    if changes.len() > MAX_CHANGES {
+        return Err(format!("At most {MAX_CHANGES} changes at once"));
+    }
+    let mut out = Vec::with_capacity(changes.len());
+    for (id, value) in changes {
+        let setting = find(id).ok_or_else(|| format!("Unknown setting {id}"))?;
+        out.push((setting, setting.check(value)?));
+    }
+    out.sort_by_key(|(s, _)| SETTINGS.iter().position(|x| x.id == s.id));
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashSet;
+
+    #[test]
+    fn ids_are_unique_and_every_page_is_listed() {
+        let mut seen = HashSet::new();
+        for s in SETTINGS {
+            assert!(seen.insert(s.id), "duplicate id {}", s.id);
+            assert!(s.id.contains('.'), "{} needs an area", s.id);
+            page_info(s.page);
+            if let Store::Pref { default, .. } = s.store
+                && !matches!(s.kind, Kind::Text { .. })
+            {
+                assert!(
+                    s.check(&default.to_value()).is_ok(),
+                    "{}: default is not a valid value",
+                    s.id
+                );
+            }
+            if let Kind::Choice { options } = s.kind {
+                assert!(!options.is_empty());
+            }
+            if matches!(s.store, Store::Action { .. }) {
+                assert!(s.is_action(), "{}", s.id);
+            }
+        }
+        for page in PAGES {
+            assert!(
+                on_page(page.page).next().is_some(),
+                "{:?} is empty",
+                page.page
+            );
+        }
+    }
+
+    #[test]
+    fn values_are_checked_and_normalised() {
+        let sleep = find("tv.sleep_timer").unwrap();
+        assert_eq!(sleep.check(&json!("30")).unwrap(), json!(30));
+        assert_eq!(sleep.check(&json!(30)).unwrap(), json!(30));
+        assert!(sleep.check(&json!(31)).is_err());
+        let mode = find("tv.picture_mode").unwrap();
+        assert_eq!(mode.check(&json!("FILMMAKER")).unwrap(), json!("filmMaker"));
+        let light = find("tv.backlight").unwrap();
+        assert_eq!(light.check(&json!(85.4)).unwrap(), json!(85));
+        assert!(light.check(&json!(101)).is_err());
+        let size = find("appearance.heading_size").unwrap();
+        assert_eq!(size.check(&json!(133)).unwrap(), json!(135));
+        let name = find("general.greeting_name").unwrap();
+        assert_eq!(name.check(&json!("  Ana ")).unwrap(), json!("Ana"));
+        assert!(name.check(&json!("a\nb")).is_err());
+        assert!(name.check(&json!("x".repeat(41))).is_err());
+        assert!(find("tv.panel_hours").unwrap().check(&json!(1)).is_err());
+        assert_eq!(
+            find("tv.screen_off").unwrap().check(&json!(null)).unwrap(),
+            json!(null)
+        );
+        assert!(find("tv.restart").unwrap().destructive());
+        assert!(!find("tv.screen_off").unwrap().destructive());
+    }
+
+    #[test]
+    fn ok_moves_to_the_next_value_and_wraps() {
+        let mode = find("tv.picture_mode").unwrap();
+        assert_eq!(mode.next(&json!("sports")), Some(json!("standard")));
+        assert_eq!(mode.next(&json!("expert1")), Some(json!("standard")));
+        let light = find("tv.backlight").unwrap();
+        assert_eq!(light.next(&json!("85")), Some(json!(90)));
+        assert_eq!(light.next(&json!("100")), Some(json!(20)));
+        assert_eq!(
+            find("tv.screen_shift").unwrap().next(&json!(true)),
+            Some(json!(false))
+        );
+        assert_eq!(find("tv.restart").unwrap().next(&Value::Null), None);
+    }
+
+    #[test]
+    fn labels_read_like_the_tv() {
+        assert_eq!(
+            find("tv.sleep_timer").unwrap().label(&json!("30")),
+            "30 min"
+        );
+        assert_eq!(
+            find("tv.picture_mode").unwrap().label(&json!("expert1")),
+            "expert1"
+        );
+        assert_eq!(
+            find("home.ready_limit").unwrap().label(&json!(80)),
+            "Up to 80 %"
+        );
+        assert_eq!(
+            find("appearance.text_size").unwrap().label(&json!(90)),
+            "90 %"
+        );
+        assert_eq!(find("tv.quick_start").unwrap().label(&Value::Null), "—");
+    }
+
+    #[test]
+    fn preferences_are_read_with_defaults_and_set_by_pointer() {
+        let accent = find("appearance.accent").unwrap();
+        let mut prefs = json!({"hour_24": true});
+        assert_eq!(pref_value(&prefs, accent), json!("Citrus"));
+        set_pref(&mut prefs, accent, json!("Ruby")).unwrap();
+        assert_eq!(prefs["accent"]["id"], "Ruby");
+        assert_eq!(prefs["accent"]["kind"], "gradient");
+        set_pref(&mut prefs, accent, json!("Teal")).unwrap();
+        assert_eq!(prefs["accent"]["kind"], "solid");
+        assert_eq!(
+            pref_value(&prefs, find("general.hour_24").unwrap()),
+            json!(true)
+        );
+        assert!(set_pref(&mut prefs, find("tv.backlight").unwrap(), json!(1)).is_err());
+    }
+
+    #[test]
+    fn change_sets_are_bounded_and_known() {
+        let mut changes = std::collections::BTreeMap::new();
+        changes.insert("tv.backlight".into(), json!("70"));
+        changes.insert("general.hour_24".into(), json!(true));
+        let checked = check_changes(&changes).unwrap();
+        assert_eq!(checked[0].0.id, "general.hour_24");
+        assert_eq!(checked[1].1, json!(70));
+        changes.insert("nope.x".into(), json!(1));
+        assert!(check_changes(&changes).is_err());
+        assert!(check_changes(&Default::default()).is_err());
+    }
+
+    #[test]
+    fn the_schema_serialises_for_the_page() {
+        let schema = schema();
+        assert_eq!(schema["schema"], SCHEMA);
+        let first = &schema["settings"][0];
+        assert_eq!(first["id"], "general.language");
+        assert_eq!(first["type"], "choice");
+        assert_eq!(first["store"]["kind"], "pref");
+        assert_eq!(first["options"][0]["value"], "en");
+        let light = schema["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "tv.backlight")
+            .unwrap();
+        assert_eq!(light["type"], "number");
+        assert_eq!(light["store"]["category"], "picture");
+    }
+}
