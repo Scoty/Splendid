@@ -216,6 +216,7 @@ pub fn tick(state: &mut State, run: Option<&Path>, at: &mut Option<Instant>) -> 
     let removed_now = state.unwanted_asked.iter().any(|(id, _)| {
         gone(&board, id) && state.unwanted.as_ref().is_some_and(|old| !gone(old, id))
     });
+    let first_answer = state.unwanted.is_none();
     // Focus stays on the same app (or Remove all) as rows come and go.
     let focused = match state.focus {
         Target::SetupUnwanted(index) => Some((index, state.unwanted_rows().get(index).map(key))),
@@ -230,6 +231,16 @@ pub fn tick(state: &mut State, run: Option<&Path>, at: &mut Option<Instant>) -> 
             None if rows.is_empty() => Target::SetupBlock,
             None => Target::SetupUnwanted(index.min(rows.len() - 1)),
         };
+    }
+    // The setup's first look finds apps while focus still waits where the step put it: the
+    // apps come first, so focus moves to them.
+    let waiting = matches!(state.focus, Target::SetupBlock | Target::SetupNext);
+    let on_step = state
+        .setup
+        .as_ref()
+        .is_some_and(|s| s.step == crate::setup::Step::Unwanted);
+    if first_answer && waiting && on_step && !state.unwanted_rows().is_empty() {
+        state.setup_focus(Target::SetupUnwanted(0));
     }
     removed_now
 }

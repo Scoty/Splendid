@@ -662,7 +662,7 @@ pub const SETTINGS: &[Setting] = &[
         General,
         "24-hour clock",
         TOGGLE,
-        pref("/hour_24", Raw::Flag(false)),
+        pref("/hour_24", Raw::Flag(true)),
     )
     .group("CLOCK"),
     s(
@@ -670,7 +670,7 @@ pub const SETTINGS: &[Setting] = &[
         General,
         "Seconds",
         TOGGLE,
-        pref("/show_seconds", Raw::Flag(false)),
+        pref("/show_seconds", Raw::Flag(true)),
     )
     .desc("HH:MM:SS on the clock"),
     s(

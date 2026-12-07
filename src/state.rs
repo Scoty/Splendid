@@ -287,6 +287,8 @@ pub enum Target {
     /// Setup's unwanted apps check: a row (index in `unwanted_rows`), and Block unwanted apps.
     SetupUnwanted(usize),
     SetupBlock,
+    /// Setup's privacy step: what LG collects and LG's ad servers (index in `setup::PRIVACY`).
+    SetupPrivacy(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

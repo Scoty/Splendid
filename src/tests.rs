@@ -982,6 +982,8 @@ fn clock_choices_only_highlight_focus_while_preserving_saved_checkmarks() {
 #[test]
 fn clock_format_subpage_saves_and_restores_its_parent_row() {
     let mut state = ready();
+    state.preferences.hour_24 = false;
+    state.preferences.show_seconds = false;
     state.open(2);
     state.focus = Target::Setting(1);
     assert!(
@@ -1021,6 +1023,7 @@ fn clock_format_subpage_saves_and_restores_its_parent_row() {
 fn time_format_selects_seconds_without_changing_the_hour_format() {
     let mut state = ready();
     state.preferences.hour_24 = true;
+    state.preferences.show_seconds = false;
     state.open(2);
     state.focus = Target::Setting(1);
     state.direction(Direction::Right, &controls(&state));
@@ -4371,12 +4374,12 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::SetupNext);
     state.activate();
-    // Clock.
+    // Clock: 24-hour is the default, so focus starts there; 12-hour is saved.
     assert_eq!(step(&state), Some(3));
-    assert_eq!(state.focus, Target::SetupChoice(0));
-    state.focus = Target::SetupChoice(1);
-    state.activate();
-    assert!(state.preferences.hour_24);
+    assert_eq!(state.focus, Target::SetupChoice(1));
+    state.focus = Target::SetupChoice(0);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.hour_24);
     state.focus = Target::SetupNext;
     state.activate();
     // Weather: the search field first, then the unit.
@@ -4426,6 +4429,211 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     assert!(!state.preferences.setup_pending);
     assert_eq!(state.page, Page::Home);
     assert!(matches!(state.focus, Target::App(_)));
+}
+
+#[test]
+fn a_new_install_has_a_24_hour_clock_with_seconds_and_the_schema_agrees() {
+    let defaults = Preferences::default();
+    assert!(defaults.hour_24);
+    assert!(defaults.show_seconds);
+    // Every preference the settings schema knows has the launcher's own default, so the
+    // server and the web page show what a new install does.
+    let written = serde_json::to_value(&defaults).unwrap();
+    for setting in splendid_protocol::settings::SETTINGS {
+        let splendid_protocol::settings::Store::Pref { pointer, .. } = setting.store else {
+            continue;
+        };
+        let Some(own) = written.pointer(pointer) else {
+            continue;
+        };
+        assert_eq!(
+            splendid_protocol::settings::pref_value(&json!({}), setting),
+            *own,
+            "{}",
+            setting.id
+        );
+    }
+}
+
+#[test]
+fn default_favorites_take_max_and_skyshowtime_and_leave_out_disney_and_live_tv() {
+    let apps: Vec<App> = [
+        ("com.webos.app.livetv", "Live TV"),
+        ("com.disney.disneyplus-prod", "Disney+"),
+        ("netflix", "Netflix"),
+        ("youtube.leanback.v4", "YouTube"),
+        ("com.wbd.stream", "HBO Max"),
+        ("amazon", "Prime Video"),
+        ("com.skyshowtime.tv", "SkyShowtime"),
+        ("plex", "Plex"),
+    ]
+    .into_iter()
+    .map(|(id, title)| App::new(id, title))
+    .collect();
+    let defaults = Preferences::default();
+    assert_eq!(
+        defaults.favorites(&apps),
+        [
+            "netflix",
+            "youtube.leanback.v4",
+            "com.wbd.stream",
+            "amazon",
+            "com.skyshowtime.tv",
+            "plex"
+        ]
+    );
+    // Without Max and SkyShowtime, other apps fill the row; Disney+ and Live TV still don't.
+    let fewer: Vec<App> = apps
+        .iter()
+        .filter(|app| !matches!(app.id.as_str(), "com.wbd.stream" | "com.skyshowtime.tv"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        defaults.favorites(&fewer),
+        ["netflix", "youtube.leanback.v4", "amazon", "plex"]
+    );
+    // Chosen favorites are kept as they are.
+    let chosen = Preferences {
+        favorites: Some(vec!["com.disney.disneyplus-prod".into()]),
+        ..Preferences::default()
+    };
+    assert_eq!(chosen.favorites(&apps), ["com.disney.disneyplus-prod"]);
+}
+
+#[test]
+fn the_privacy_step_lists_lg_data_and_ad_servers_after_unwanted_apps() {
+    let mut state = ready();
+    state.safety = Some(Default::default());
+    state.unwanted = Some(splendid_protocol::unwanted::Board {
+        checked: 12,
+        block: true,
+        ..Default::default()
+    });
+    state.open_setup(false);
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Unwanted {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    assert!(shows(&state, "Privacy"));
+    // Block unwanted apps first, then what LG collects and LG's ad servers.
+    assert_eq!(state.focus, Target::SetupBlock);
+    assert_eq!(
+        state.setup_privacy_list(),
+        [
+            Target::SetupBlock,
+            Target::SetupPrivacy(0),
+            Target::SetupPrivacy(1),
+            Target::SetupPrivacy(2),
+            Target::SetupPrivacy(3),
+            Target::SetupPrivacy(4),
+        ]
+    );
+    // Down walks the list, keeping the row in focus in view, then reaches the buttons.
+    for index in 0..crate::setup::PRIVACY.len() {
+        state.direction(Direction::Down, &controls(&state));
+        assert_eq!(state.focus, Target::SetupPrivacy(index));
+        assert!(
+            controls(&state)
+                .iter()
+                .any(|c| c.target == Target::SetupPrivacy(index))
+        );
+    }
+    assert!(shows(&state, "Block LG's ad servers"));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::SetupNext);
+    // Up from the buttons comes back to the row it left.
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::SetupPrivacy(4));
+    // OK changes the setting, as Settings › System › Privacy does.
+    for (index, setting) in crate::setup::PRIVACY.iter().enumerate() {
+        let setting = splendid_protocol::settings::find(setting).unwrap();
+        let before = crate::shared_settings::value(&state, setting);
+        state.focus = Target::SetupPrivacy(index);
+        state.activate();
+        assert_ne!(
+            crate::shared_settings::value(&state, setting),
+            before,
+            "{}",
+            setting.id
+        );
+    }
+    // Opened alone (from the unwanted apps notice), the step stays about the apps.
+    let mut alone = ready();
+    alone.safety = Some(Default::default());
+    alone.unwanted = state.unwanted.clone();
+    alone.open_setup_step(crate::setup::Step::Unwanted, Target::Setting(0));
+    assert!(!alone.setup_privacy_full());
+    assert!(
+        !controls(&alone)
+            .iter()
+            .any(|c| matches!(c.target, Target::SetupPrivacy(_)))
+    );
+}
+
+#[test]
+fn splendid_as_home_is_the_last_step_and_takes_over_on_ok() {
+    let mut state = ready();
+    state.preferences.setup_pending = true;
+    // Not offered without the root helper, nor where the takeover isn't supported.
+    assert!(!state.setup_steps().contains(&crate::setup::Step::Home));
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        release: Some("webOS TV release 9.2.0".into()),
+        ..Default::default()
+    });
+    assert!(!state.setup_steps().contains(&crate::setup::Step::Home));
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        release: Some("webOS TV release 11.2.0".into()),
+        ..Default::default()
+    });
+    assert_eq!(state.setup_steps().last(), Some(&crate::setup::Step::Home));
+    state.open_setup(false);
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Favorites {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Favorites is no longer the end: Continue, not Done.
+    state.focus = Target::SetupNext;
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.setup.as_ref().map(|s| s.step),
+        Some(crate::setup::Step::Home)
+    );
+    // Not Home yet: focus on LG's Home, the current choice, and the preview says so.
+    assert_eq!(state.focus, Target::SetupChoice(1));
+    assert!(!state.setup_shown_home());
+    state.focus = Target::SetupChoice(0);
+    assert!(state.setup_shown_home());
+    assert!(state.setup_preview_pending());
+    assert_eq!(state.activate(), vec![Effect::Safety("enable")]);
+    // The helper says it took over: nothing is pending, and Done ends the setup.
+    state.safety.as_mut().unwrap().enabled = true;
+    assert!(!state.setup_preview_pending());
+    assert!(state.activate().is_empty());
+    state.focus = Target::SetupNext;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.setup.is_none());
+    assert!(!state.preferences.setup_pending);
+}
+
+#[test]
+fn giving_home_back_to_lg_in_the_setup_asks_twice() {
+    let mut state = ready();
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        enabled: true,
+        release: Some("webOS TV release 10.1.0".into()),
+        ..Default::default()
+    });
+    state.open_setup_step(crate::setup::Step::Home, Target::Setting(0));
+    assert_eq!(state.focus, Target::SetupChoice(0));
+    state.focus = Target::SetupChoice(1);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.activate(), vec![Effect::Safety("disable")]);
 }
 
 #[test]
@@ -4514,8 +4722,9 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     // Clock and weather: the format and unit in focus.
     state.focus = Target::SetupNext;
     state.activate();
-    state.focus = Target::SetupChoice(1);
-    assert!(state.setup_shown_hour_24());
+    state.focus = Target::SetupChoice(0);
+    assert!(!state.setup_shown_hour_24());
+    assert!(state.setup_preview_pending());
     state.focus = Target::SetupNext;
     state.activate();
     state.focus = Target::SetupUnit(1);
@@ -4524,8 +4733,12 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     // Every step draws its preview without a control of its own.
     for step in 0..crate::setup::Step::ALL.len() {
         let mut state = ready();
-        // The root helper's check is a step too.
+        // The root helper's privacy step and Splendid as Home are steps too.
         state.unwanted = Some(Default::default());
+        state.safety = Some(crate::safety_link::SafetyStatus {
+            release: Some("webOS TV release 11.2.0".into()),
+            ..Default::default()
+        });
         state.open_setup(false);
         for _ in 0..step {
             state.focus = Target::SetupNext;
@@ -6052,8 +6265,8 @@ fn setup_checks_for_unwanted_apps_while_the_root_helper_runs() {
         state.focus = Target::SetupNext;
         state.activate();
     }
-    // Nothing heard yet: "Checking…", focus on Continue.
-    assert_eq!(state.focus, Target::SetupNext);
+    // Nothing heard yet: "Checking…" under Block unwanted apps, which has focus.
+    assert_eq!(state.focus, Target::SetupBlock);
     let shows = |state: &State, wanted: &str| {
         scene(state)
             .draw
@@ -6061,14 +6274,14 @@ fn setup_checks_for_unwanted_apps_while_the_root_helper_runs() {
             .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
     };
     assert!(shows(&state, "Checking your apps…"));
+    assert!(shows(&state, "Privacy"));
     // Nothing found: said plainly, and Block unwanted apps is there, on.
     state.unwanted = Some(splendid_protocol::unwanted::Board {
         checked: 41,
         block: true,
         ..Default::default()
     });
-    assert!(shows(&state, "No unwanted apps"));
-    assert!(shows(&state, "41 apps checked"));
+    assert!(shows(&state, "No unwanted apps · 41 apps checked"));
     assert!(
         controls(&state)
             .iter()
@@ -6143,6 +6356,57 @@ fn an_unwanted_app_is_removed_only_on_a_second_ok() {
             scan: false,
         })]
     );
+}
+
+#[test]
+fn apps_found_after_the_privacy_step_opens_take_focus() {
+    let dir = std::env::temp_dir().join(format!("splendid-found-late-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("inbox")).unwrap();
+    let mut state = ready();
+    state.safety = Some(Default::default());
+    state.open_setup(false);
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Unwanted {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Nothing heard yet: focus waits on Block unwanted apps.
+    let mut at = None;
+    assert!(!crate::unwanted::tick(&mut state, Some(&dir), &mut at));
+    assert_eq!(state.focus, Target::SetupBlock);
+    // The first answer finds an app: it comes first, and focus moves to it.
+    let board = splendid_protocol::unwanted::Board {
+        checked: 40,
+        apps: vec![unwanted_found("a.one", "One", "bright-data")],
+        ..Default::default()
+    };
+    std::fs::write(
+        dir.join("unwanted.json"),
+        serde_json::to_vec(&board).unwrap(),
+    )
+    .unwrap();
+    at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    crate::unwanted::tick(&mut state, Some(&dir), &mut at);
+    assert_eq!(state.focus, Target::SetupUnwanted(0));
+    // Later answers leave focus where the person put it.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::SetupBlock);
+    let more = splendid_protocol::unwanted::Board {
+        checked: 41,
+        apps: vec![
+            unwanted_found("a.one", "One", "bright-data"),
+            unwanted_found("b.two", "Two", "honeygain"),
+        ],
+        ..Default::default()
+    };
+    std::fs::write(
+        dir.join("unwanted.json"),
+        serde_json::to_vec(&more).unwrap(),
+    )
+    .unwrap();
+    at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    crate::unwanted::tick(&mut state, Some(&dir), &mut at);
+    assert_eq!(state.focus, Target::SetupBlock);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
