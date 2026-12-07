@@ -824,6 +824,45 @@ fn dev_builds_of_one_version_are_told_apart() {
     assert_eq!(safety::installed_version(&f, DIR).as_deref(), Some("0.1.0"));
 }
 
+/// Seen on the C4: every pull request's CI build is "0.1.0", so a second one was taken for the
+/// confirmed build and its helper was never copied to `bin/`.
+#[test]
+fn pull_request_builds_of_one_version_are_told_apart() {
+    let f = Fixture::new();
+    enabled(&f);
+    f.put(
+        &format!("{DIR}/build.json"),
+        br#"{"version":"0.1.0","tag":"v0.1.0","channel":"local","commit":"e99c3c9"}"#,
+    );
+    assert_eq!(
+        safety::installed_version(&f, DIR).as_deref(),
+        Some("0.1.0+ge99c3c9")
+    );
+    let mut s = supervisor(&f);
+    run_healthy(&f, &mut s, "0.1.0+ge99c3c9");
+    assert_eq!(
+        safety::confirmed_version(&f).as_deref(),
+        Some("0.1.0+ge99c3c9")
+    );
+    // The next pull request's build: confirmed, kept and its helper installed.
+    f.install("0.1.0", b"launcher-pr-36");
+    f.put(
+        &format!("{DIR}/build.json"),
+        br#"{"version":"0.1.0","tag":"v0.1.0","channel":"local","commit":"6c4d10e"}"#,
+    );
+    f.put(&format!("{DIR}/splendid-helper"), b"helper-pr-36");
+    run_healthy(&f, &mut s, "0.1.0+g6c4d10e");
+    assert_eq!(
+        safety::confirmed_version(&f).as_deref(),
+        Some("0.1.0+g6c4d10e")
+    );
+    assert_eq!(safety::verify_lkg(&f).unwrap(), "0.1.0+g6c4d10e");
+    assert_eq!(
+        f.read(&format!("{}/splendid-helper", safety::BIN)),
+        b"helper-pr-36"
+    );
+}
+
 #[test]
 fn a_confirmed_build_that_crash_loops_degrades_then_releases_home() {
     let f = Fixture::new();

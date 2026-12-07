@@ -5,6 +5,7 @@
 //! to reach the TV, so it works across NAT and from a Docker host), authenticated with the
 //! device token in `Authorization: Bearer`. Every frame is one JSON [`AgentMessage`] or
 //! [`ServerMessage`]. Requests carry an id; replies echo it.
+pub mod build;
 pub mod metrics;
 pub mod pairing;
 pub mod settings;

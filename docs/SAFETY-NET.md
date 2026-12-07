@@ -35,10 +35,12 @@ preferences is written. webOS 9 and older lack `releaseBlockSystemApp` and are r
 | `splendidctl`                            | root shell             | Every action by hand over SSH; `splendidctl emergency` restores LG Home in pure shell when every binary is broken.                                                                                                                                                                                                              |
 | Uninstall reaper                         | supervisor             | When the package is gone (60 s and `getAppInfo` agrees): remove the players Splendid installed, unmount, remove the hook and all state.                                                                                                                                                                                         |
 
-Builds are told apart by version, and a dev build (all of them carry the version being worked
-on) by `<version>+b<number>` from its `build.json`, in the heartbeat and in the helper alike. So
-every new dev build is put on trial, confirmed after 90 s and kept as the last known good build,
-and the confirmed build's helper becomes the recovery copy in `bin/`.
+Builds are told apart by version, a dev build (all of them carry the version being worked on)
+by `<version>+b<number>` and any other build that is not a release, such as a pull request's CI
+build, by `<version>+g<commit>`, all from its `build.json` (`splendid_protocol::build`), in the
+heartbeat and in the helper alike. So every new dev or test build is put on trial, confirmed
+after 90 s and kept as the last known good build, and the confirmed build's helper becomes the
+recovery copy in `bin/`. A build made outside CI has no commit and is its plain version.
 
 An update leaves nothing of the build before running. Installing the package replaces its files
 under the running launcher, whose executable then shows as deleted: the supervisor ends that
