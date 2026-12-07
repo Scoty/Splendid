@@ -11,6 +11,8 @@ mod pick;
 mod privacy;
 #[path = "remote_buttons_view.rs"]
 mod remote_buttons;
+#[path = "screen_time_view.rs"]
+mod screen_time;
 #[path = "screensaver_view.rs"]
 mod screensaver;
 #[path = "tv_status_view.rs"]
@@ -2672,6 +2674,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::Privacy => privacy::render(out, state, assets),
         SettingsLevel::Game => game::render(out, state, assets),
         SettingsLevel::Ambient => ambient::render(out, state, assets),
+        SettingsLevel::ScreenTime => screen_time::render(out, state, assets),
         SettingsLevel::Screensaver => screensaver::render(out, state, assets),
         SettingsLevel::Playback => playback_page(out, state, assets),
         SettingsLevel::Watching => watching_page(out, state, assets),

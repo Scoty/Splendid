@@ -47,6 +47,8 @@ pub const PRIVACY_ROW: usize = 19;
 pub const GAME_ROW: usize = 20;
 /// Settings › System › Ambient light.
 pub const AMBIENT_ROW: usize = 21;
+/// Settings › System › Screen time.
+pub const SCREEN_TIME_ROW: usize = 22;
 /// Rows of Settings › System › Splendid as Home.
 pub const HOME_ROWS: usize = 5;
 pub const APPEARANCE_SECTION: usize = 6;
@@ -145,6 +147,8 @@ pub enum Target {
     GameRow(usize),
     /// Settings › System › Ambient light row (index in `ambient::rows`).
     AmbientRow(usize),
+    /// Settings › System › Screen time row (index in `screen_time::rows`).
+    ScreenTimeRow(usize),
     /// Settings › Appearance › Screensaver row (`screensaver::ROWS`).
     SaverRow(usize),
     /// The apps-in-memory panel (Back on Home): close one, or all of them.
@@ -305,7 +309,7 @@ pub enum SettingsLevel {
     TvStatus,
     /// Settings › System › Remote buttons.
     RemoteButtons,
-    /// A setting's list of choices (its id): what a remote button opens.
+    /// A setting's list of choices (its id): what a remote button opens, a screen time limit.
     Pick(&'static str),
     /// Settings › System › Privacy.
     Privacy,
@@ -313,6 +317,8 @@ pub enum SettingsLevel {
     Game,
     /// Settings › System › Ambient light.
     Ambient,
+    /// Settings › System › Screen time.
+    ScreenTime,
     /// Settings › Appearance › Screensaver.
     Screensaver,
     /// Settings › System › Playback (player, skip segments, ratings).
@@ -719,6 +725,8 @@ pub struct State {
     pub privacy_status: Option<crate::privacy::HelperStatus>,
     /// What the root helper last did for Moonlight (while the Game page is open).
     pub game_status: Option<crate::game::HelperStatus>,
+    /// Today's screen time as the root helper counts it (while its page is open).
+    pub screen_time_status: Option<crate::screen_time::HelperStatus>,
     pub telemetry_cpu: std::collections::VecDeque<f64>,
     /// The safety net's state as published by the helper (`None` without root/helper).
     pub safety: Option<crate::safety_link::SafetyStatus>,
@@ -923,6 +931,7 @@ impl State {
             remote_status: None,
             privacy_status: None,
             game_status: None,
+            screen_time_status: None,
             saver: None,
             saver_last: None,
             on_screen: true,
@@ -2177,6 +2186,7 @@ impl State {
                 SettingsLevel::Privacy => Target::PrivacyRow(0),
                 SettingsLevel::Game => Target::GameRow(0),
                 SettingsLevel::Ambient => Target::AmbientRow(0),
+                SettingsLevel::ScreenTime => Target::ScreenTimeRow(0),
                 SettingsLevel::Screensaver => Target::SaverRow(0),
                 SettingsLevel::Playback => Target::PlaybackRow(0),
                 SettingsLevel::Watching => Target::WatchingRow(0),
@@ -2319,6 +2329,7 @@ impl State {
                                 | SettingsLevel::Privacy
                                 | SettingsLevel::Game
                                 | SettingsLevel::Ambient
+                                | SettingsLevel::ScreenTime
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -2358,6 +2369,7 @@ impl State {
                                 | SettingsLevel::Privacy
                                 | SettingsLevel::Game
                                 | SettingsLevel::Ambient
+                                | SettingsLevel::ScreenTime
                                 | SettingsLevel::Playback
                                 | SettingsLevel::Watching
                         )
@@ -2541,6 +2553,13 @@ impl State {
 
     /// The page and row a setting's list was opened from.
     fn pick_parent(&self, id: &str) -> (SettingsLevel, Target) {
+        if id.starts_with("screen_time.") {
+            let row = crate::screen_time::rows(self)
+                .iter()
+                .position(|s| s.id == id)
+                .unwrap_or(0);
+            return (SettingsLevel::ScreenTime, Target::ScreenTimeRow(row));
+        }
         let row = crate::remote_buttons::rows()
             .iter()
             .position(|s| s.id == id)
@@ -3095,6 +3114,7 @@ impl State {
                     Target::GameRow(i) => Some((i, crate::game::ROWS)),
                     Target::AmbientRow(i) => Some((i, crate::ambient::rows(self).len())),
                     Target::SaverRow(i) => Some((i, crate::screensaver::ROWS)),
+                    Target::ScreenTimeRow(i) => Some((i, crate::screen_time::rows(self).len())),
                     Target::Pick(i) => Some((
                         i,
                         match self.settings_level {
@@ -3138,6 +3158,7 @@ impl State {
                         Target::TvStatusRow(_) => Target::TvStatusRow(n),
                         Target::RemoteRow(_) => Target::RemoteRow(n),
                         Target::Pick(_) => Target::Pick(n),
+                        Target::ScreenTimeRow(_) => Target::ScreenTimeRow(n),
                         Target::PrivacyRow(_) => Target::PrivacyRow(n),
                         Target::GameRow(_) => Target::GameRow(n),
                         Target::AmbientRow(_) => Target::AmbientRow(n),
@@ -4256,6 +4277,7 @@ impl State {
             Target::GameRow(row) => return crate::game::activate(self, row),
             Target::AmbientRow(row) => return crate::ambient::activate(self, row),
             Target::SaverRow(row) => return crate::screensaver::activate(self, row),
+            Target::ScreenTimeRow(row) => return crate::screen_time::activate(self, row),
             Target::RemoteRow(row) => {
                 if let Some(setting) = crate::remote_buttons::rows().get(row).copied() {
                     self.open_pick(setting);
@@ -5080,6 +5102,10 @@ impl State {
                         // Read each time the page opens; closed, nothing asks the apps.
                         return vec![Effect::Ambient(None)];
                     }
+                    SCREEN_TIME_ROW => {
+                        self.settings_push(SettingsLevel::ScreenTime, Target::ScreenTimeRow(0));
+                        return vec![];
+                    }
                     14 => {
                         self.settings_push(SettingsLevel::Playback, Target::PlaybackRow(0));
                         return vec![];
@@ -5522,6 +5548,9 @@ impl State {
                 }
                 SettingsLevel::Ambient => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(AMBIENT_ROW))
+                }
+                SettingsLevel::ScreenTime => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(SCREEN_TIME_ROW))
                 }
                 SettingsLevel::Screensaver => {
                     self.settings_pop(SettingsLevel::Section, Target::Screensaver)

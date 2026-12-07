@@ -1,4 +1,4 @@
-//! A setting's list of choices, opened from its row (remote buttons): its options,
+//! A setting's list of choices, opened from its row (remote buttons, screen time): its options,
 //! then for an app the TV's apps by name. OK chooses and goes back to the row.
 use super::settings_art::Art;
 use super::*;
@@ -14,7 +14,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets, id: &str) 
         state,
         assets,
         Art::System,
-        setting.name,
+        crate::shared_settings::pick_title(setting),
         "Press OK to choose",
         MAX_HEIGHT,
     );

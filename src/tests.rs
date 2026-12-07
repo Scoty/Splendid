@@ -982,7 +982,7 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
     // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy, Game,
-    // Ambient light, Playback, Continue watching, then the launcher actions.
+    // Ambient light, Screen time, Playback, Continue watching, then the launcher actions.
     assert_eq!(state.focus, Target::Setting(11));
     for target in [
         12,
@@ -992,6 +992,7 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
         crate::state::PRIVACY_ROW,
         crate::state::GAME_ROW,
         crate::state::AMBIENT_ROW,
+        crate::state::SCREEN_TIME_ROW,
         14,
         15,
         3,
@@ -4917,6 +4918,184 @@ fn ambient_light_page_reads_when_opened_and_shows_hue_sync_once_it_answers() {
     state.back();
     assert_eq!(state.focus, Target::Setting(crate::state::AMBIENT_ROW));
     assert!(shows(&state, "Hue Sync on"));
+}
+
+#[test]
+fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::Setting(crate::state::SCREEN_TIME_ROW);
+    state.inventory.apps = vec![
+        crate::model::App::new("org.jellyfin.webos", "Jellyfin"),
+        crate::model::App::new("com.webos.app.hdmi2", "HDMI 2"),
+        crate::model::App::new(crate::platform::APP_ID, "Splendid"),
+    ];
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    let rows = |state: &State| {
+        controls(state)
+            .iter()
+            .filter(|c| matches!(c.target, Target::ScreenTimeRow(_)))
+            .count()
+    };
+    let row = |state: &State, id: &str| {
+        crate::screen_time::rows(state)
+            .iter()
+            .position(|s| s.id == id)
+            .unwrap()
+    };
+    assert!(shows(&state, "Screen time") && shows(&state, "Off"));
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::ScreenTime
+    );
+    assert_eq!(state.focus, Target::ScreenTimeRow(0));
+    // No bedtime, no apps: their follow-on rows stay away.
+    assert_eq!(rows(&state), 7);
+    assert!(shows(&state, "SCREEN TIME") && shows(&state, "APPS"));
+    assert!(!shows(&state, "Bedtime ends"));
+
+    // The switch brings Record watch time with it, and says so.
+    assert!(!state.preferences.watch_time);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.screen_time.on && state.preferences.watch_time);
+    assert!(
+        state
+            .notice
+            .as_ref()
+            .is_some_and(|(text, _)| text.starts_with("Record watch time is on too"))
+    );
+    // Off again leaves watch time as it is.
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.screen_time.on && state.preferences.watch_time);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+
+    // A day's limit is chosen from a list that opens on the current one.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::ScreenTimeRow(1));
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::Pick("screen_time.daily")
+    );
+    assert_eq!(state.focus, Target::Pick(0));
+    assert!(shows(&state, "No limit") && shows(&state, "8 hours"));
+    for _ in 0..4 {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.screen_time.daily, 120);
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::ScreenTime
+    );
+    assert_eq!(state.focus, Target::ScreenTimeRow(1));
+    assert!(shows(&state, "2 hours"));
+
+    // A bedtime brings its end with it.
+    state.focus = Target::ScreenTimeRow(row(&state, "screen_time.bedtime"));
+    assert!(state.activate().is_empty());
+    assert_eq!(state.focus, Target::Pick(0));
+    for _ in 0..6 {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.screen_time.bedtime, "21:30");
+    assert_eq!(rows(&state), 8);
+    assert!(shows(&state, "Bedtime ends") && shows(&state, "07:00"));
+
+    // An app: the inputs, then the TV's apps by name, without Splendid.
+    let app_row = row(&state, "screen_time.app_1");
+    state.focus = Target::ScreenTimeRow(app_row);
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.settings_level,
+        crate::state::SettingsLevel::Pick("screen_time.app_1")
+    );
+    assert!(shows(&state, "App 1") && shows(&state, "Live TV"));
+    let setting = splendid_protocol::settings::find("screen_time.app_1").unwrap();
+    let choices = crate::shared_settings::choices(&state, setting);
+    let labels: Vec<_> = choices.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "No app", "Live TV", "HDMI 1", "HDMI 2", "HDMI 3", "HDMI 4", "Jellyfin"
+        ]
+    );
+    for _ in 0..choices.len() {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.screen_time.app_1, "org.jellyfin.webos");
+    assert_eq!(state.focus, Target::ScreenTimeRow(app_row));
+    // Its time and what happens at its limit come in.
+    assert_eq!(rows(&state), 10);
+    assert!(shows(&state, "Jellyfin") && shows(&state, "App 1 each day"));
+    assert!(shows(&state, "Go to Home"));
+    // "Then" lists carry their page's sense.
+    state.focus = Target::ScreenTimeRow(row(&state, "screen_time.app_action"));
+    assert!(state.activate().is_empty());
+    assert!(shows(&state, "At an app's limit"));
+    state.back();
+    assert_eq!(
+        state.focus,
+        Target::ScreenTimeRow(row(&state, "screen_time.app_action"))
+    );
+
+    // Today's time, as the helper counts it.
+    state.root = Some(Default::default());
+    state.screen_time_status = Some(crate::screen_time::HelperStatus {
+        watched: Some(3900),
+        left: Some(1500),
+        apps: [("org.jellyfin.webos".to_owned(), 1200)].into(),
+        ..Default::default()
+    });
+    assert!(shows(&state, "Today: 1 h 05 min · 25 min left"));
+    assert!(shows(&state, "Today: 20 min"));
+    assert!(shows(&state, "25 min left today"));
+    state.screen_time_status = Some(crate::screen_time::HelperStatus {
+        paused: Some("Paused: Record watch time is off".into()),
+        ..Default::default()
+    });
+    assert!(shows(&state, "Paused: Record watch time is off"));
+
+    state.back();
+    assert_eq!(state.focus, Target::Setting(crate::state::SCREEN_TIME_ROW));
+    assert!(shows(&state, "2 h, bed 21:30, 1 app"));
+    // Too many to name: how many.
+    state.preferences.screen_time.daily = 90;
+    state.preferences.screen_time.app_2 = "com.webos.app.livetv".into();
+    assert!(shows(&state, "4 limits"));
+}
+
+#[test]
+fn screen_time_status_is_read_only_while_its_page_is_open() {
+    let run = std::env::temp_dir().join(format!("splendid-screen-time-{}", std::process::id()));
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(
+        run.join("screen-time.json"),
+        r#"{"watched":600,"apps":{"com.webos.app.livetv":60}}"#,
+    )
+    .unwrap();
+    let mut state = ready();
+    let mut at = None;
+    crate::screen_time::tick(&mut state, Some(&run), &mut at);
+    assert!(state.screen_time_status.is_none(), "closed: nothing read");
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_level = crate::state::SettingsLevel::Pick("screen_time.app_2");
+    crate::screen_time::tick(&mut state, Some(&run), &mut at);
+    let status = state.screen_time_status.clone().unwrap();
+    assert_eq!(status.watched, Some(600));
+    assert_eq!(status.apps["com.webos.app.livetv"], 60);
+    let _ = std::fs::remove_dir_all(run);
 }
 
 #[test]

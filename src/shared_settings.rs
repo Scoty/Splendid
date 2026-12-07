@@ -99,6 +99,16 @@ pub fn choices(state: &State, setting: &Setting) -> Vec<(Value, String)> {
     out
 }
 
+/// The title over a setting's list of choices: its name, or where the name alone ("Then")
+/// needs its page's sense.
+pub fn pick_title(setting: &Setting) -> &'static str {
+    match setting.id {
+        "screen_time.action" => "At the limit",
+        "screen_time.app_action" => "At an app's limit",
+        _ => setting.name,
+    }
+}
+
 /// What OK on a Splendid setting's row does: the next value.
 pub fn activate(state: &mut State, setting: &'static Setting) -> Vec<Effect> {
     let Some(next) = setting.next(&value(state, setting)) else {

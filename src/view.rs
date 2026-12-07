@@ -3143,6 +3143,7 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
             let privacy = crate::privacy::row_value(state);
             let game = crate::game::row_value(state);
             let ambient = crate::ambient::row_value(state);
+            let screen_time = crate::screen_time::row_value(state);
             let status = crate::tv_status::summary(
                 state.addon_on(crate::addons::Addon::Telemetry),
                 state.telemetry.as_ref(),
@@ -3191,6 +3192,13 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
                     "Ambient light",
                     "smart-light",
                     Some(ambient.as_str()),
+                    true,
+                ),
+                (
+                    crate::state::SCREEN_TIME_ROW,
+                    "Screen time",
+                    "clock",
+                    Some(screen_time.as_str()),
                     true,
                 ),
                 (
