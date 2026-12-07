@@ -26,8 +26,16 @@ pub const PER_APP: usize = 3;
 /// Apps not used for this long drop out of the row.
 pub const DAYS: u64 = 30;
 pub const SOURCE: &str = "continue";
-/// Rows on Settings › System › Continue watching.
-pub const SETTINGS_ROWS: usize = 4;
+/// Rows on Settings › System › Continue watching, top to bottom.
+pub mod row {
+    pub const ON: usize = 0;
+    /// Sign in to the Jellyfin server Litefin and Jellyfin use.
+    pub const JELLYFIN: usize = 1;
+    pub const TV_YOUTUBE: usize = 2;
+    pub const YOUTUBE_ACCOUNT: usize = 3;
+    pub const FORGET: usize = 4;
+}
+pub const SETTINGS_ROWS: usize = 5;
 
 pub static CONFIG: LazyLock<StackConfig> = LazyLock::new(|| StackConfig {
     name: "Continue watching".into(),

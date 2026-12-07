@@ -5839,3 +5839,112 @@ fn splendid_server_board_and_addresses() {
     assert_eq!(read.code.as_deref(), Some("123456"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn jellyfin_sign_in_from_continue_watching_adds_no_rows_and_comes_back() {
+    use crate::continue_watching::row;
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::JELLYFIN));
+    assert_eq!(state.activate(), vec![Effect::JellyfinDiscover]);
+    assert_eq!(state.settings_level, SettingsLevel::JellyfinLink);
+    // Back leaves the sign-in for Continue watching, not for Stacks.
+    assert_eq!(state.back(), vec![Effect::JellyfinCancel]);
+    assert_eq!(state.settings_level, SettingsLevel::Watching);
+    assert_eq!(state.focus, Target::WatchingRow(row::JELLYFIN));
+
+    state.activate();
+    state.jellyfin_linked(crate::jellyfin::JellyfinLink {
+        server: "http://192.0.2.10:8096".into(),
+        server_name: "Media".into(),
+        user_id: "u".into(),
+        user_name: "Tony".into(),
+        token: "t".into(),
+        device_id: "d".into(),
+    });
+    assert!(state.preferences.jellyfin.linked());
+    assert!(
+        state.preferences.stacks.is_empty(),
+        "no Jellyfin rows on Home"
+    );
+    assert_eq!(state.settings_level, SettingsLevel::Watching);
+    assert_eq!(state.focus, Target::WatchingRow(row::JELLYFIN));
+    assert!(!state.jellyfin_for_watching);
+}
+
+#[test]
+fn jellyfin_sign_in_from_stacks_still_adds_its_first_rows() {
+    let mut state = ready();
+    state.jellyfin_for_watching = false;
+    state.jellyfin_linked(crate::jellyfin::JellyfinLink {
+        server: "http://192.0.2.10:8096".into(),
+        user_id: "u".into(),
+        token: "t".into(),
+        ..Default::default()
+    });
+    let rows: Vec<_> = state
+        .preferences
+        .stacks
+        .iter()
+        .map(|s| (s.source.as_str(), s.collection.as_str()))
+        .collect();
+    assert_eq!(rows, [("jellyfin", "resume"), ("jellyfin", "latest")]);
+}
+
+#[test]
+fn signing_out_of_jellyfin_on_continue_watching_drops_its_titles() {
+    use crate::continue_watching::{Meta, row};
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.preferences.jellyfin = crate::jellyfin::JellyfinLink {
+        server: "http://192.0.2.10:8096".into(),
+        user_id: "u".into(),
+        token: "t".into(),
+        ..Default::default()
+    };
+    state.continue_sources.jellyfin = vec![(
+        crate::stacks::StackItem {
+            title: "A film".into(),
+            poster: None,
+            id: crate::jellyfin::card_id("film"),
+        },
+        Meta {
+            app: "Jellyfin".into(),
+            ..Default::default()
+        },
+    )];
+    crate::continue_watching::rebuild(&mut state);
+    assert_eq!(state.continue_items.len(), 1);
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::JELLYFIN));
+    // First OK asks to confirm; the second signs out.
+    assert!(state.activate().is_empty());
+    assert!(state.preferences.jellyfin.linked());
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.jellyfin.linked());
+    assert!(state.continue_items.is_empty());
+}
+
+#[test]
+fn continue_watching_page_offers_the_jellyfin_sign_in() {
+    use crate::continue_watching::row;
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::ON));
+    let targets: Vec<_> = controls(&state)
+        .into_iter()
+        .filter_map(|c| match c.target {
+            Target::WatchingRow(i) => Some(i),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        (0..crate::continue_watching::SETTINGS_ROWS).collect::<Vec<_>>()
+    );
+}

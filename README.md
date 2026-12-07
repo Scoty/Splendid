@@ -16,8 +16,9 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
 
 - Favorite apps and media rows ("stacks") from Jellyfin and Plex, each with a library page.
 - **Continue watching across apps**: unfinished Jellyfin, Plex and YouTube titles (up to three per
-  app) and cards for the other streaming apps, the app you used last first. Optionally sign in to
-  YouTube to add what you watched on your other devices.
+  app) and cards for the other streaming apps, the app you used last first. Litefin's titles come
+  from your Jellyfin server once Splendid is signed in there (Settings › System › Continue
+  watching). Optionally sign in to YouTube to add what you watched on your other devices.
 - Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
 - One accent colour or gradient across the launcher and both players; fonts and UI resolution.
 - A short setup on first start: language, navigation sounds, greeting, clock, weather place, Home

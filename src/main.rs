@@ -1108,7 +1108,10 @@ fn continue_tick(state: &mut State, preferences_path: &std::path::Path) {
                     state.youtube_qr.clear();
                     state.youtube_status = None;
                     if state.settings_level == state::SettingsLevel::YouTubeLink {
-                        state.settings_pop(state::SettingsLevel::Watching, Target::WatchingRow(2));
+                        state.settings_pop(
+                            state::SettingsLevel::Watching,
+                            Target::WatchingRow(continue_watching::row::YOUTUBE_ACCOUNT),
+                        );
                     }
                     state.notify("Signed in to YouTube".to_owned());
                     youtube_account_service().send(youtube_account::Command::History(
@@ -1250,24 +1253,8 @@ fn jellyfin_tick(state: &mut State, preferences_path: &std::path::Path, platform
                 }
             }
             jellyfin::Response::Linked(link) => {
-                state.preferences.jellyfin = link;
-                state.jellyfin_reset();
-                // Two rows to start with; more from Settings › Stacks.
-                for collection in ["resume", "latest"] {
-                    let mut stack = stacks::StackConfig {
-                        source: "jellyfin".into(),
-                        collection: collection.into(),
-                        ..Default::default()
-                    };
-                    stack.name = stacks::row_title(&stack);
-                    state.preferences.stacks.push(stack);
-                    state.sync_stack_items();
-                }
+                state.jellyfin_linked(link);
                 let _ = storage::save(preferences_path, &state.preferences);
-                if linking {
-                    let i = state.preferences.stacks.len() - 2;
-                    state.server_linked(i);
-                }
                 state.notify(format!(
                     "Jellyfin connected as {}",
                     state.preferences.jellyfin.user_name
