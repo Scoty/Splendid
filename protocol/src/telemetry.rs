@@ -428,8 +428,9 @@ pub fn net_bytes(text: &str) -> (u64, u64) {
 }
 
 /// Wi-Fi link quality and signal level (dBm) of `interface` in `/proc/net/wireless`. Old
-/// drivers print the level unsigned (above 127: subtract 256). Both zero means no link.
-pub fn wireless(text: &str, interface: &str) -> Option<(u32, i32)> {
+/// drivers print the level unsigned (above 127: subtract 256). Both zero means no link; a zero
+/// quality beside a real level means the driver doesn't fill it in (the C4's), so it is left out.
+pub fn wireless(text: &str, interface: &str) -> Option<(Option<u32>, i32)> {
     let line = text.lines().skip(2).find(|l| {
         l.split_once(':')
             .is_some_and(|(name, _)| name.trim() == interface)
@@ -445,7 +446,7 @@ pub fn wireless(text: &str, interface: &str) -> Option<(u32, i32)> {
     if quality == 0. && level == 0. {
         return None;
     }
-    Some((quality.max(0.) as u32, level as i32))
+    Some(((quality > 0.).then_some(quality as u32), level as i32))
 }
 
 /// What the sampler reads through: files, and the space on a filesystem.
@@ -564,7 +565,7 @@ impl Sampler {
             if let Some((quality, dbm)) =
                 read("/proc/net/wireless").and_then(|s| wireless(&s, &name))
             {
-                t.wifi_quality = Some(quality);
+                t.wifi_quality = quality;
                 t.wifi_dbm = Some(dbm);
             }
             t.net_rx_bytes = Some(rx);
@@ -699,9 +700,12 @@ mod tests {
     fn wifi_signal_is_signed_and_absent_without_a_link() {
         let head = "Inter-| sta-|   Quality        |   Discarded packets\n face | tus | link level noise |  nwid  crypt\n";
         let text = format!("{head} wlan0: 0000   58.  -52.  -256        0      0      0\n");
-        assert_eq!(wireless(&text, "wlan0"), Some((58, -52)));
+        assert_eq!(wireless(&text, "wlan0"), Some((Some(58), -52)));
         let text = format!("{head} wlan0: 0000   70.  206.  0  0  0  0\n");
-        assert_eq!(wireless(&text, "wlan0"), Some((70, -50)));
+        assert_eq!(wireless(&text, "wlan0"), Some((Some(70), -50)));
+        // The C4's driver: level only.
+        let text = format!("{head} wlan0: 0000   0.  196.  0  0  0  0\n");
+        assert_eq!(wireless(&text, "wlan0"), Some((None, -60)));
         let text = format!("{head} wlan0: 0000   0.  0.  0  0  0  0\n");
         assert_eq!(wireless(&text, "wlan0"), None);
         assert_eq!(wireless(&text, "eth0"), None);
