@@ -638,7 +638,7 @@ impl Default for Preferences {
             phrase_title_pct: 100,
             phrase_subtitle_pct: 130,
             ui_sounds: true,
-            screensaver_minutes: 10,
+            screensaver_minutes: 2,
             saver: Saver::default(),
             ui_resolution: UiResolution::Qhd,
             auto_ui_cap: UiResolution::Uhd,

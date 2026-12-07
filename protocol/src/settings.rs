@@ -405,8 +405,12 @@ pub const TEXT_FONTS: &[Choice] = &[
     c("nunitosans", "Nunito Sans"),
     c("nunito", "Nunito"),
 ];
+/// Splendid's comes before LG's own screen saver at 2 minutes and less: LG's shortest Start-after
+/// time, and the C4's out of the box, is 3 minutes.
 pub const SCREENSAVER_MINUTES: &[Choice] = &[
     n(0, "Off"),
+    n(1, "1 min"),
+    n(2, "2 min"),
     n(5, "5 min"),
     n(10, "10 min"),
     n(15, "15 min"),
@@ -839,7 +843,7 @@ pub const SETTINGS: &[Setting] = &[
         Appearance,
         "Start after",
         choice(SCREENSAVER_MINUTES),
-        pref("/screensaver_minutes", Raw::Number(10)),
+        pref("/screensaver_minutes", Raw::Number(2)),
     )
     .group("SCREENSAVER")
     .desc("Minutes without the remote before Splendid's screensaver starts on Home"),

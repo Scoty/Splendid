@@ -5602,7 +5602,7 @@ fn screensaver_page_sets_style_brightness_and_run_time_and_previews() {
             .iter()
             .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
     };
-    assert!(shows(&state, "Wallpaper, 10 min"));
+    assert!(shows(&state, "Wallpaper, 2 min"));
     assert_eq!(state.activate(), vec![]);
     assert_eq!(state.settings_level, SettingsLevel::Screensaver);
     let drawn = controls(&state)
@@ -5655,7 +5655,7 @@ fn screensaver_page_sets_style_brightness_and_run_time_and_previews() {
     state.back();
     assert_eq!(state.settings_level, SettingsLevel::Section);
     assert_eq!(state.focus, Target::Screensaver);
-    assert!(shows(&state, "Clock, 10 min"));
+    assert!(shows(&state, "Clock, 2 min"));
 }
 
 #[test]
