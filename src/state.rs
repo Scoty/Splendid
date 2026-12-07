@@ -587,6 +587,9 @@ pub struct State {
     pub jellyfin_qr_caption: (String, String),
     /// The phone address form is open.
     pub jellyfin_phone: bool,
+    /// The sign-in was started from Settings › Continue watching: it adds no rows to Home and
+    /// goes back there.
+    pub jellyfin_for_watching: bool,
     /// Libraries of the signed-in user: ("view:<id>", name).
     pub jellyfin_views: Vec<(String, String)>,
     pub plex_code: Option<String>,
@@ -840,6 +843,7 @@ impl State {
             jellyfin_qr: vec![],
             jellyfin_qr_caption: (String::new(), String::new()),
             jellyfin_phone: false,
+            jellyfin_for_watching: false,
             jellyfin_views: vec![],
             plex_code: None,
             plex_status: None,
@@ -1293,6 +1297,53 @@ impl State {
     pub fn server_linked(&mut self, i: usize) {
         self.settings_level = SettingsLevel::Section;
         self.settings_push(SettingsLevel::StackConfig(i), Target::StackOpt(0));
+    }
+
+    /// Signed in to Jellyfin. From Stacks, Home gets two rows to start with (more from Settings ›
+    /// Stacks) and their settings open; from Continue watching, only its titles are added.
+    pub fn jellyfin_linked(&mut self, link: crate::jellyfin::JellyfinLink) {
+        let linking = self.settings_level == SettingsLevel::JellyfinLink;
+        self.preferences.jellyfin = link;
+        self.jellyfin_reset();
+        if std::mem::take(&mut self.jellyfin_for_watching) {
+            if linking {
+                self.settings_pop(
+                    SettingsLevel::Watching,
+                    Target::WatchingRow(crate::continue_watching::row::JELLYFIN),
+                );
+            }
+            return;
+        }
+        for collection in ["resume", "latest"] {
+            let mut stack = crate::stacks::StackConfig {
+                source: "jellyfin".into(),
+                collection: collection.into(),
+                ..Default::default()
+            };
+            stack.name = crate::stacks::row_title(&stack);
+            self.preferences.stacks.push(stack);
+            self.sync_stack_items();
+        }
+        if linking {
+            let i = self.preferences.stacks.len() - 2;
+            self.server_linked(i);
+        }
+    }
+
+    /// Signs out of Jellyfin: its rows empty and Continue watching drops its titles.
+    pub fn jellyfin_sign_out(&mut self) {
+        self.preferences.jellyfin = Default::default();
+        self.jellyfin_views.clear();
+        for (j, s) in self.preferences.stacks.iter().enumerate() {
+            if s.source == "jellyfin"
+                && let Some(v) = self.stack_items.get_mut(j)
+            {
+                v.clear();
+            }
+        }
+        self.continue_sources.jellyfin.clear();
+        crate::continue_watching::rebuild(self);
+        self.notify("Signed out of Jellyfin");
     }
 
     pub fn jellyfin_reset(&mut self) {
@@ -2230,6 +2281,9 @@ impl State {
         self.loading = false;
         self.error = None;
         self.dirty = true;
+        // Continue watching's app cards are for installed apps: at start the row is first built
+        // before the app list has come, and left like that it showed no app at all.
+        crate::continue_watching::rebuild(self);
         self.reconcile_focus();
         if first_load && self.page == Page::Home && self.focus == Target::Nav(0) {
             self.focus = self.first_content();
@@ -4143,7 +4197,9 @@ impl State {
             self.overlay = Some(Overlay::SystemKeyboard);
             self.focus = self.setup_text_target(field).unwrap_or(match field {
                 TextField::HomeAddress => Target::SmartAddress,
-                TextField::YouTubeCode => Target::WatchingRow(1),
+                TextField::YouTubeCode => {
+                    Target::WatchingRow(crate::continue_watching::row::TV_YOUTUBE)
+                }
                 TextField::Location => Target::WeatherQuery,
                 TextField::Name => Target::GreetingName,
                 TextField::InputName => Target::InputRename,
@@ -4177,7 +4233,9 @@ impl State {
         }
         match self.keyboard_field {
             TextField::HomeAddress => Target::SmartAddress,
-            TextField::YouTubeCode => Target::WatchingRow(1),
+            TextField::YouTubeCode => {
+                Target::WatchingRow(crate::continue_watching::row::TV_YOUTUBE)
+            }
             TextField::Location => Target::WeatherSearch,
             TextField::Name => Target::GreetingName,
             TextField::InputName => Target::InputRename,
@@ -4388,16 +4446,42 @@ impl State {
             }
             Target::HomeRow(index) => return self.home_row_activate(index),
             Target::WatchingRow(index) => {
+                use crate::continue_watching::row;
                 let on = self.addon_on(crate::addons::Addon::ContinueWatching);
                 match index {
-                    0 => return vec![Effect::Addon(crate::addons::Addon::ContinueWatching, !on)],
-                    1 => {
+                    row::ON => {
+                        return vec![Effect::Addon(crate::addons::Addon::ContinueWatching, !on)];
+                    }
+                    row::JELLYFIN if !self.addon_on(crate::addons::Addon::Jellyfin) => {
+                        self.notify("Turn on the Jellyfin add-on first (Settings › Add-ons)");
+                        return vec![];
+                    }
+                    row::JELLYFIN if self.preferences.jellyfin.linked() => {
+                        if !self.confirmed(
+                            &Target::WatchingRow(row::JELLYFIN),
+                            "Press OK again to sign out of Jellyfin",
+                        ) {
+                            return vec![];
+                        }
+                        self.jellyfin_sign_out();
+                        return vec![Effect::Save];
+                    }
+                    row::JELLYFIN => {
+                        // The same sign-in as Stacks › Jellyfin, for Continue watching alone: no
+                        // rows are added to Home.
+                        self.jellyfin_reset();
+                        self.jellyfin_for_watching = true;
+                        self.jellyfin_status = Some("Searching for servers…".into());
+                        self.settings_push(SettingsLevel::JellyfinLink, Target::JellyfinServer(0));
+                        return vec![Effect::JellyfinDiscover];
+                    }
+                    row::TV_YOUTUBE => {
                         self.open_keyboard(TextField::YouTubeCode);
                         return vec![];
                     }
-                    2 if self.preferences.youtube.linked() => {
+                    row::YOUTUBE_ACCOUNT if self.preferences.youtube.linked() => {
                         if !self.confirmed(
-                            &Target::WatchingRow(2),
+                            &Target::WatchingRow(row::YOUTUBE_ACCOUNT),
                             "Press OK again to sign out of YouTube",
                         ) {
                             return vec![];
@@ -4408,7 +4492,7 @@ impl State {
                         self.notify("Signed out of YouTube".to_owned());
                         return vec![Effect::Save];
                     }
-                    2 => {
+                    row::YOUTUBE_ACCOUNT => {
                         self.youtube_code = None;
                         self.youtube_qr.clear();
                         self.youtube_error = false;
@@ -4416,9 +4500,9 @@ impl State {
                         self.settings_push(SettingsLevel::YouTubeLink, Target::YouTubeCancel);
                         return vec![Effect::YouTubeLink];
                     }
-                    3 => {
+                    row::FORGET => {
                         if !self.confirmed(
-                            &Target::WatchingRow(3),
+                            &Target::WatchingRow(row::FORGET),
                             "Press OK again to forget what was watched",
                         ) {
                             return vec![];
@@ -4522,6 +4606,7 @@ impl State {
                 }
                 if source.0 == "jellyfin" && !self.preferences.jellyfin.linked() {
                     self.jellyfin_reset();
+                    self.jellyfin_for_watching = false;
                     self.jellyfin_status = Some("Searching for servers…".into());
                     self.settings_push(SettingsLevel::JellyfinLink, Target::JellyfinServer(0));
                     return vec![Effect::JellyfinDiscover];
@@ -4608,18 +4693,7 @@ impl State {
                             }
                             self.notify("Signed out of Plex");
                         }
-                        5 if jellyfin => {
-                            self.preferences.jellyfin = Default::default();
-                            self.jellyfin_views.clear();
-                            for (j, s) in self.preferences.stacks.iter().enumerate() {
-                                if s.source == "jellyfin"
-                                    && let Some(v) = self.stack_items.get_mut(j)
-                                {
-                                    v.clear();
-                                }
-                            }
-                            self.notify("Signed out of Jellyfin");
-                        }
+                        5 if jellyfin => self.jellyfin_sign_out(),
                         6 => {
                             self.remove_stack(i);
                             self.settings_pop(
@@ -5743,7 +5817,10 @@ impl State {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(15))
                 }
                 SettingsLevel::YouTubeLink => {
-                    self.settings_pop(SettingsLevel::Watching, Target::WatchingRow(2));
+                    self.settings_pop(
+                        SettingsLevel::Watching,
+                        Target::WatchingRow(crate::continue_watching::row::YOUTUBE_ACCOUNT),
+                    );
                     self.youtube_code = None;
                     self.youtube_status = None;
                     self.youtube_qr.clear();
@@ -5761,7 +5838,14 @@ impl State {
                     return vec![Effect::PlexCancel];
                 }
                 SettingsLevel::JellyfinLink => {
-                    self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(0));
+                    if self.jellyfin_for_watching {
+                        self.settings_pop(
+                            SettingsLevel::Watching,
+                            Target::WatchingRow(crate::continue_watching::row::JELLYFIN),
+                        );
+                    } else {
+                        self.settings_pop(SettingsLevel::StackAdd, Target::StackSource(0));
+                    }
                     self.jellyfin_reset();
                     return vec![Effect::JellyfinCancel];
                 }

@@ -4377,3 +4377,73 @@ fn pairing_ends_when_denied_forgotten_taken_back_or_refused() {
         assert!(pair::base(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn youtube_log_lines_never_carry_lounge_tokens() {
+    use crate::youtube::without_queries;
+    assert_eq!(
+        without_queries(
+            "youtube: io: https://www.youtube.com/api/lounge/bc/bind?loungeIdToken=SECRET&SID=1 failed"
+        ),
+        "youtube: io: https://www.youtube.com/api/lounge/bc/bind?… failed"
+    );
+    assert_eq!(
+        without_queries("youtube: connect: HTTP 404"),
+        "youtube: connect: HTTP 404"
+    );
+}
+
+/// A DIAL server like LG's (C4, webOS 11.2): the YouTube app's state only for a request with an
+/// Origin header, 403 with no body otherwise.
+fn lg_dial_server() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut origin = false;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                origin |= line
+                    .to_ascii_lowercase()
+                    .starts_with("origin: https://www.youtube.com");
+            }
+            let screen = "a".repeat(64);
+            let body = format!(
+                "<?xml version=\"1.0\"?><service xmlns=\"urn:dial-multiscreen-org:schemas:dial\" \
+                 dialVer=\"2.2\"><name>YouTube</name><state>running</state><additionalData>\
+                 <brand>LG</brand><screenId>{screen}</screenId></additionalData></service>"
+            );
+            let reply = if origin {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            } else {
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            };
+            let mut stream = stream;
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    format!("http://{address}/apps/")
+}
+
+#[test]
+fn the_youtube_screen_is_read_from_a_dial_server_that_wants_an_origin() {
+    use crate::youtube::screen_from_app_url;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    assert_eq!(
+        screen_from_app_url(&agent, &lg_dial_server()).as_deref(),
+        Some("a".repeat(64).as_str())
+    );
+}

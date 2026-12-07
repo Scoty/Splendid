@@ -1775,6 +1775,7 @@ fn playback_page(out: &mut Scene, state: &State, assets: &Assets) {
 }
 
 fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
+    use crate::continue_watching::row;
     panels(out, MAX_HEIGHT);
     let start = out.draw.len();
     let on = state.addon_on(crate::addons::Addon::ContinueWatching);
@@ -1800,10 +1801,35 @@ fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
     } else {
         "Sign in"
     };
+    let jellyfin = &state.preferences.jellyfin;
+    let (server_value, server_desc) = if !state.addon_on(crate::addons::Addon::Jellyfin) {
+        (
+            "Add-on off".to_owned(),
+            "Turn on the Jellyfin add-on to show these titles".to_owned(),
+        )
+    } else if jellyfin.linked() {
+        let server = if jellyfin.server_name.is_empty() {
+            "Signed in".to_owned()
+        } else {
+            jellyfin.server_name.clone()
+        };
+        (
+            server,
+            format!(
+                "Signed in as {}. Their unfinished titles show on Home",
+                jellyfin.user_name
+            ),
+        )
+    } else {
+        (
+            "Sign in".to_owned(),
+            "Litefin's Continue watching is on this server. Sign in once with a code".to_owned(),
+        )
+    };
     let entries = vec![
         Entry {
             heading: None,
-            target: Target::WatchingRow(0),
+            target: Target::WatchingRow(row::ON),
             content: CellContent {
                 name: "On Home",
                 value: Some(if on { "On" } else { "Off" }),
@@ -1814,8 +1840,20 @@ fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
             },
         },
         Entry {
+            heading: Some("LITEFIN AND JELLYFIN"),
+            target: Target::WatchingRow(row::JELLYFIN),
+            content: CellContent {
+                name: "Your Jellyfin server",
+                value: Some(&server_value),
+                desc: Some(&server_desc),
+                chevron: !jellyfin.linked(),
+                checked: false,
+                partial: false,
+            },
+        },
+        Entry {
             heading: Some("YOUTUBE"),
-            target: Target::WatchingRow(1),
+            target: Target::WatchingRow(row::TV_YOUTUBE),
             content: CellContent {
                 name: "This TV's YouTube app",
                 value: Some(tv_youtube),
@@ -1827,7 +1865,7 @@ fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
         },
         Entry {
             heading: None,
-            target: Target::WatchingRow(2),
+            target: Target::WatchingRow(row::YOUTUBE_ACCOUNT),
             content: CellContent {
                 name: "Your YouTube account",
                 value: Some(account),
@@ -1839,7 +1877,7 @@ fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
         },
         Entry {
             heading: Some("HISTORY"),
-            target: Target::WatchingRow(3),
+            target: Target::WatchingRow(row::FORGET),
             content: CellContent {
                 name: "Forget what was watched",
                 value: None,
