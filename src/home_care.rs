@@ -203,8 +203,6 @@ impl State {
             && self.preferences.tv_saver_handoff
             && self.effective_background() == "video"
             && self.home_quiet()
-            // A drawn screensaver runs first, for its chosen time.
-            && !self.drawn_saver_due()
             && let Some(minutes) = self.saver_minutes
             && idle >= u64::from(minutes) * 60
         {

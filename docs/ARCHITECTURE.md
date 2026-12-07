@@ -68,9 +68,10 @@
   `screensaver_minutes` on a quiet Home the interface clears away and, unless the style is the
   wallpaper, a drawn saver fades in over everything at 30 frames a second. Each style is a pure
   function of the time since it started and a seed (no state between frames), so the Settings
-  preview draws the same one in miniature. While one shows, LG's screen saver stays held and the
-  video wallpaper's hand-over to it waits, for `saver.run_minutes`; the video itself stops under
-  it. Lines are `Draw::Segment` (a capsule at any angle, optionally glowing).
+  preview draws the same one in miniature. LG's own screen saver is never held back: it takes
+  over at the TV's Start-after time (`State::saver_minutes`), over a drawn saver too, so
+  Splendid's shows only while its own time is shorter. The video stops under a drawn saver.
+  Lines are `Draw::Segment` (a capsule at any angle, optionally glowing).
 - **Ambient light** (`src/ambient.rs`; schema page `ambient`, `protocol/src/settings/ambient.rs`):
   PicCap's and Hue Sync's services, asked as root only when their app folders exist (asking
   starts them), Hue Sync as its own app id (`luna-send -a com.lighting.huesync`). Read in a root

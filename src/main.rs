@@ -4496,7 +4496,6 @@ fn run() -> Result<(), String> {
             100
         };
         heartbeat.tick(frame);
-        heartbeat.hold_saver(visible && state.holds_tv_saver());
         queued_event = events.wait_event_timeout(timeout);
     }
     if text_active {

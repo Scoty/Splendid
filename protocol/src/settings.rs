@@ -429,14 +429,6 @@ pub const SAVER_STYLES: &[Choice] = &[
     c("rain", "Rain"),
     c("random", "Random"),
 ];
-/// How long a drawn screensaver keeps LG's away, in minutes.
-pub const SAVER_RUN: &[Choice] = &[
-    n(15, "15 min"),
-    n(30, "30 min"),
-    n(60, "1 hour"),
-    n(120, "2 hours"),
-    n(240, "4 hours"),
-];
 pub const UI_RESOLUTIONS: &[Choice] = &[
     c("auto", "Auto"),
     c("4k", "4K"),
@@ -869,14 +861,6 @@ pub const SETTINGS: &[Setting] = &[
         pref("/saver/brightness", Raw::Number(100)),
     )
     .desc("Of the drawn screensavers"),
-    s(
-        "appearance.saver_run",
-        Appearance,
-        "Runs for",
-        choice(SAVER_RUN),
-        pref("/saver/run_minutes", Raw::Number(60)),
-    )
-    .desc("Then LG's screen saver takes over, which also cares for the panel"),
     s(
         "appearance.saver_preview",
         Appearance,

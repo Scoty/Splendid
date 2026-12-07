@@ -124,10 +124,10 @@ one of six screensavers drawn on black by Splendid itself fades in: Starfield un
 Clock, Bokeh, Tesseract, Filament or Rain, a different one each time, or none (the interface just
 clears away to the wallpaper). Like GlassHouse's they never stand still, start somewhere new each
 time and turn their colours round the whole wheel every five minutes, to spare the OLED panel.
-Choose the style, its brightness and how long it runs before LG's own screen saver takes over
-(which also lets the TV look after the panel) under Settings › Appearance › Screensaver, with a
-live preview, or from the server page. Any key ends it. They show only while Splendid is on
-screen; LG's screen saver itself is left as it is.
+LG's own screen saver still takes over at the TV's own time, as it does over any app, which also
+lets the TV look after the panel. Choose the style and its brightness under Settings › Appearance
+› Screensaver, with a live preview, or from the server page. Any key ends it. They show only
+while Splendid is on screen; LG's screen saver itself is left as it is.
 
 **Ambient light** (also from GlassHouse)
 

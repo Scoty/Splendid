@@ -4042,50 +4042,6 @@ fn home_assistant_states_keep_the_attributes_the_panels_need() {
 }
 
 #[test]
-fn lg_screen_saver_is_held_from_the_last_key_until_splendids_own_is_due() {
-    use std::time::{Duration, Instant};
-    let mut state = crate::state::State::new(crate::model::Preferences::default());
-    state.preferences.screensaver_minutes = 10;
-    state.last_input = Instant::now();
-    assert!(state.holds_tv_saver());
-    // Splendid's screensaver is due: LG's timer runs again, whether or not Home was quiet.
-    // (A machine up for less than 10 minutes cannot go back that far.)
-    if let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(10 * 60)) {
-        state.last_input = earlier;
-        assert!(!state.holds_tv_saver());
-    }
-    // Its screensaver showing: not held either, even after a recent key on another path.
-    state.last_input = Instant::now();
-    state.ambient = Some((true, Instant::now()));
-    assert!(!state.holds_tv_saver());
-    state.ambient = Some((false, Instant::now()));
-    assert!(state.holds_tv_saver());
-    // The video wallpaper handed over to LG's saver: never held against it.
-    state.rested = true;
-    assert!(!state.holds_tv_saver());
-    state.input_seen();
-    assert!(state.holds_tv_saver());
-    // Splendid's screensaver off: LG's is the screensaver.
-    state.preferences.screensaver_minutes = 0;
-    assert!(!state.holds_tv_saver());
-    // Due before LG's own (3 minutes on the TV): it comes first anyway, so LG's is left alone.
-    state.rested = false;
-    state.ambient = None;
-    state.last_input = Instant::now();
-    state.saver_minutes = Some(3);
-    state.preferences.screensaver_minutes = 2;
-    assert!(!state.holds_tv_saver());
-    // At or after LG's time it is held, as before.
-    state.preferences.screensaver_minutes = 3;
-    assert!(state.holds_tv_saver());
-    state.preferences.screensaver_minutes = 2;
-    // A drawn one showing keeps LG's away for its run time, whichever comes first.
-    state.preferences.saver.style = "starfield".into();
-    state.start_saver();
-    assert!(state.saver_showing() && state.holds_tv_saver());
-}
-
-#[test]
 fn moving_a_server_row_before_its_cards_arrive_does_not_crash() {
     use crate::stacks::StackConfig;
     use crate::state::SettingsLevel;
@@ -5520,44 +5476,41 @@ fn service_menu_opens_only_once_allowed_and_confirmed() {
 }
 
 #[test]
-fn a_drawn_screensaver_starts_on_a_quiet_home_and_keeps_lgs_away_for_its_time() {
+fn a_drawn_screensaver_starts_on_a_quiet_home_and_lgs_takes_over_at_the_tvs_time() {
     use crate::saver::Style;
     use crate::tv_controls::Change;
     use std::time::{Duration, Instant};
     let mut state = State::new(Preferences::default());
-    state.preferences.screensaver_minutes = 5;
-    state.preferences.saver.style = "bokeh".into();
-    state.preferences.saver.run_minutes = 15;
     state.preferences.background = "video".into();
-    // LG's own saver is due at 3 minutes; the drawn one comes first.
+    // Out of the box: Starfield after 2 minutes, before LG's own at the TV's 3.
     state.saver_minutes = Some(3);
-    state.last_input = Instant::now() - Duration::from_secs(4 * 60);
-    assert!(state.idle_tick(true).is_empty(), "the video waits");
-    assert!(state.holds_tv_saver());
+    state.last_input = Instant::now() - Duration::from_secs(60);
     state.tick();
     assert!(state.saver.is_none());
-    state.last_input = Instant::now() - Duration::from_secs(5 * 60);
+    state.last_input = Instant::now() - Duration::from_secs(2 * 60);
     state.tick();
     assert!(state.ambient_on());
-    assert_eq!(state.saver.as_ref().map(|s| s.style), Some(Style::Bokeh));
-    assert!(state.holds_tv_saver() && state.saver_showing());
-    assert!(state.idle_tick(true).is_empty());
-    // Its time over: LG's saver takes over (the video wallpaper hands over to it).
-    state.last_input = Instant::now() - Duration::from_secs(20 * 60);
-    assert!(!state.holds_tv_saver());
+    assert_eq!(
+        state.saver.as_ref().map(|s| s.style),
+        Some(Style::Starfield)
+    );
+    assert!(state.saver_showing());
+    assert!(state.idle_tick(true).is_empty(), "LG's time has not come");
+    // At the TV's own time LG's saver takes over, drawn saver or not: the video wallpaper hands
+    // over to it, and nothing holds it back.
+    state.last_input = Instant::now() - Duration::from_secs(3 * 60);
     if state.effective_background() == "video" {
         assert_eq!(
             state.idle_tick(true),
             vec![Effect::Tv(Some(Change::screen_saver()))]
         );
     }
-    // The Wallpaper style draws nothing; LG's timer runs again once Home has cleared.
+    // The Wallpaper style draws nothing.
     let mut state = State::new(Preferences::default());
     state.preferences.saver.style = "wallpaper".into();
-    state.last_input = Instant::now() - Duration::from_secs(10 * 60);
+    state.last_input = Instant::now() - Duration::from_secs(2 * 60);
     state.tick();
     assert!(state.ambient_on() && state.saver.is_none());
-    assert!(!state.holds_tv_saver());
 }
 
 #[test]
@@ -5605,7 +5558,7 @@ fn any_key_ends_a_drawn_screensaver_and_random_changes_each_time() {
 }
 
 #[test]
-fn screensaver_page_sets_style_brightness_and_run_time_and_previews() {
+fn screensaver_page_sets_style_and_brightness_and_previews() {
     use crate::state::SettingsLevel;
     let mut state = ready();
     state.open(2);
@@ -5631,8 +5584,17 @@ fn screensaver_page_sets_style_brightness_and_run_time_and_previews() {
     assert_eq!(drawn, crate::screensaver::ROWS);
     assert!(shows(&state, "Home clears away to the wallpaper"));
     assert!(shows(&state, "For the drawn styles"));
+    // Start after, against LG's own time on the TV.
+    state.saver_minutes = Some(3);
+    assert!(shows(
+        &state,
+        "Then LG's own screen saver at 3 min, the TV's time"
+    ));
+    state.preferences.screensaver_minutes = 5;
+    assert!(shows(&state, "LG's own screen saver comes first, at 3 min"));
+    state.preferences.screensaver_minutes = 2;
     // Preview needs a drawn style.
-    state.focus = Target::SaverRow(4);
+    state.focus = Target::SaverRow(3);
     assert_eq!(state.activate(), vec![]);
     assert!(state.saver.is_none() && state.notice.is_some());
     // OK on Style: the next one, previewed live on the left.
@@ -5655,13 +5617,8 @@ fn screensaver_page_sets_style_brightness_and_run_time_and_previews() {
     assert_eq!(state.preferences.saver.brightness, 55);
     assert_eq!(state.focus, Target::SaverRow(2));
     assert!(shows(&state, "55 %"));
-    // Runs for.
-    state.focus = Target::SaverRow(3);
-    state.activate();
-    assert_eq!(state.preferences.saver.run_minutes, 120);
-    assert!(shows(&state, "2 hours"));
     // Preview: the saver now, until any key.
-    state.focus = Target::SaverRow(4);
+    state.focus = Target::SaverRow(3);
     state.activate();
     assert!(state.saver_showing() && state.ambient_on());
     state.back();
@@ -5686,7 +5643,6 @@ fn saver_preferences_are_kept_sane() {
     p.sanitize();
     assert_eq!(p.saver.style, "starfield");
     assert_eq!(p.saver.brightness, 20);
-    assert_eq!(p.saver.run_minutes, 240);
     let mut p: Preferences =
         serde_json::from_value(json!({"saver": {"style": "Tesseract", "brightness": 67}})).unwrap();
     p.sanitize();
@@ -5694,7 +5650,6 @@ fn saver_preferences_are_kept_sane() {
         (p.saver.style.as_str(), p.saver.brightness),
         ("tesseract", 65)
     );
-    assert_eq!(p.saver.run_minutes, 60);
 }
 
 /// Settings › Splendid as Home › Splendid server: finds a server, asks it, shows the code, and
