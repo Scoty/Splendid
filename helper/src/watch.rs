@@ -157,6 +157,20 @@ impl Recorder {
         self.keep(system, now);
     }
 
+    /// Seconds per app in the hours from `from_s` (UTC seconds) on, for screen time. Hours are
+    /// whole UTC hours, so in a time zone with a half-hour offset a day starts 30 minutes off.
+    pub fn since(&mut self, system: &impl System, from_s: u64) -> BTreeMap<String, u64> {
+        let first = from_s / 3600;
+        let hours = self.hours.get_or_insert_with(|| load(system));
+        let mut out = BTreeMap::new();
+        for (_, apps) in hours.range(first..) {
+            for (app, seconds) in apps {
+                *out.entry(app.clone()).or_default() += u64::from(*seconds);
+            }
+        }
+        out
+    }
+
     /// Writes the record out: to memory every minute, to flash every ten.
     fn keep(&mut self, system: &impl System, now: u64) {
         if !self.changed {

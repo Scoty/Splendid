@@ -301,6 +301,184 @@ impl RemoteKeys {
     }
 }
 
+/// Settings › Appearance › Screensaver: what Splendid's own screensaver draws (`src/saver.rs`).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Saver {
+    /// `wallpaper` (Home clears away), a drawn style's id, or `random`.
+    pub style: String,
+    /// Brightness of the drawn styles, 20-100 %.
+    pub brightness: u8,
+    /// Minutes a drawn style keeps LG's screen saver away before it takes over.
+    pub run_minutes: u16,
+}
+
+impl Default for Saver {
+    fn default() -> Self {
+        Self {
+            style: "wallpaper".into(),
+            brightness: 100,
+            run_minutes: 60,
+        }
+    }
+}
+
+impl Saver {
+    fn sanitize(&mut self) {
+        let known = |id: &str| {
+            splendid_protocol::settings::SAVER_STYLES
+                .iter()
+                .any(|c| c.value.matches(&serde_json::Value::from(id)))
+        };
+        if !known(&self.style) {
+            self.style = "wallpaper".into();
+        }
+        self.style = self.style.to_ascii_lowercase();
+        self.brightness = (self.brightness.clamp(20, 100) / 5) * 5;
+        self.run_minutes = self.run_minutes.clamp(5, 240);
+    }
+}
+
+/// Settings › System › Screen time: limits the root helper keeps (helper/src/screen_time.rs).
+/// Minutes, times as "HH:MM" ("" for no bedtime), app ids ("nothing" for an empty slot).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ScreenTime {
+    pub on: bool,
+    pub daily: u16,
+    pub bedtime: String,
+    pub wake: String,
+    pub action: String,
+    pub app_1: String,
+    pub app_1_minutes: u16,
+    pub app_2: String,
+    pub app_2_minutes: u16,
+    pub app_3: String,
+    pub app_3_minutes: u16,
+    pub app_action: String,
+}
+
+impl Default for ScreenTime {
+    fn default() -> Self {
+        let nothing = || "nothing".to_owned();
+        Self {
+            on: false,
+            daily: 0,
+            bedtime: String::new(),
+            wake: "07:00".into(),
+            action: "off".into(),
+            app_1: nothing(),
+            app_1_minutes: 60,
+            app_2: nothing(),
+            app_2_minutes: 60,
+            app_3: nothing(),
+            app_3_minutes: 60,
+            app_action: "home".into(),
+        }
+    }
+}
+
+impl ScreenTime {
+    /// A value from an older or hand-edited file that is no choice goes back to its default.
+    fn sanitize(&mut self) {
+        use serde_json::Value;
+        let defaults = Self::default();
+        let check = |id: &str, value: Value| {
+            splendid_protocol::settings::find(id).and_then(|s| s.check(&value).ok())
+        };
+        for (id, value, default) in [
+            ("screen_time.bedtime", &mut self.bedtime, &defaults.bedtime),
+            ("screen_time.wake", &mut self.wake, &defaults.wake),
+            ("screen_time.action", &mut self.action, &defaults.action),
+            ("screen_time.app_1", &mut self.app_1, &defaults.app_1),
+            ("screen_time.app_2", &mut self.app_2, &defaults.app_2),
+            ("screen_time.app_3", &mut self.app_3, &defaults.app_3),
+            (
+                "screen_time.app_action",
+                &mut self.app_action,
+                &defaults.app_action,
+            ),
+        ] {
+            *value = match check(id, Value::from(value.as_str())) {
+                Some(Value::String(v)) => v,
+                _ => default.clone(),
+            };
+        }
+        for (id, value, default) in [
+            ("screen_time.daily", &mut self.daily, defaults.daily),
+            (
+                "screen_time.app_1_minutes",
+                &mut self.app_1_minutes,
+                defaults.app_1_minutes,
+            ),
+            (
+                "screen_time.app_2_minutes",
+                &mut self.app_2_minutes,
+                defaults.app_2_minutes,
+            ),
+            (
+                "screen_time.app_3_minutes",
+                &mut self.app_3_minutes,
+                defaults.app_3_minutes,
+            ),
+        ] {
+            if check(id, Value::from(*value)).is_none() {
+                *value = default;
+            }
+        }
+    }
+}
+
+/// Settings › System › Game.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Game {
+    /// Game Optimizer picture mode while Moonlight is in front (helper/src/game.rs).
+    pub moonlight: bool,
+}
+
+/// Settings › System › Privacy: each kind of collection as LG has it (`lg`) or kept off by the
+/// root helper (`off`, helper/src/privacy.rs).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Privacy {
+    pub viewing: String,
+    pub ads: String,
+    pub reports: String,
+    pub logs: String,
+    /// LG's ad servers blocked through the hosts file (helper/src/adblock.rs).
+    pub blocker: bool,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        let lg = || "lg".to_owned();
+        Self {
+            viewing: lg(),
+            ads: lg(),
+            reports: lg(),
+            logs: lg(),
+            blocker: false,
+        }
+    }
+}
+
+impl Privacy {
+    /// Anything but `off` is LG's.
+    fn sanitize(&mut self) {
+        for value in [
+            &mut self.viewing,
+            &mut self.ads,
+            &mut self.reports,
+            &mut self.logs,
+        ] {
+            if value != "off" {
+                *value = "lg".to_owned();
+            }
+        }
+    }
+}
+
 /// The settings in preferences.json. Every field is always written (no `skip_serializing_if`,
 /// no `alias`): `storage::save` tells a setting this build doesn't know by its key being absent
 /// from what this build writes.
@@ -336,6 +514,8 @@ pub struct Preferences {
     /// Minutes without the remote before Home clears to the wallpaper
     /// (0 = never).
     pub screensaver_minutes: u8,
+    /// Which screensaver, how bright, and for how long.
+    pub saver: Saver,
     /// User-requested UI surface density. Auto uses auto_ui_cap.
     pub ui_resolution: UiResolution,
     /// Last stable Auto ceiling for this particular TV. Lowered only; no oscillation.
@@ -395,6 +575,15 @@ pub struct Preferences {
     /// What the remote's app buttons, Guide, Home Hub and ? open (Settings › System › Remote
     /// buttons); the root helper carries it out (helper/src/remote_keys.rs).
     pub remote_keys: RemoteKeys,
+    /// Settings › System › Privacy (helper/src/privacy.rs keeps the kinds set to "off" off).
+    pub privacy: Privacy,
+    /// Settings › System › Game.
+    pub game: Game,
+    /// Settings › System › Screen time.
+    pub screen_time: ScreenTime,
+    /// Settings › System › TV controls › Service menu: LG's service menu opens (and its lock
+    /// changes) only while this is on, and each open is confirmed besides.
+    pub service_menu: bool,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,
     /// in place of LG's preload list (0: LG's own list).
     pub ready_apps: u8,
@@ -435,6 +624,7 @@ impl Default for Preferences {
             phrase_subtitle_pct: 130,
             ui_sounds: true,
             screensaver_minutes: 10,
+            saver: Saver::default(),
             ui_resolution: UiResolution::Qhd,
             auto_ui_cap: UiResolution::Uhd,
 
@@ -464,6 +654,10 @@ impl Default for Preferences {
             idle_off_hours: 0,
             watch_time: false,
             remote_keys: RemoteKeys::default(),
+            privacy: Privacy::default(),
+            game: Game::default(),
+            screen_time: ScreenTime::default(),
+            service_menu: false,
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
@@ -565,6 +759,9 @@ impl Preferences {
     }
     pub fn sanitize(&mut self) {
         self.remote_keys.sanitize();
+        self.privacy.sanitize();
+        self.saver.sanitize();
+        self.screen_time.sanitize();
         if self.auto_ui_cap == UiResolution::Auto {
             self.auto_ui_cap = UiResolution::Uhd;
         }

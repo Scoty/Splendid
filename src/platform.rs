@@ -57,6 +57,9 @@ pub enum Request {
     Signals,
     /// Read the TV controls, after applying a change when one is given.
     Tv(Option<crate::tv_controls::Change>),
+    /// Read PicCap and Hue Sync, after applying a change when one is given. On a worker of its
+    /// own: starting Hue Sync can take ten seconds, and nothing else waits for it.
+    Ambient(Option<crate::tv_controls::Change>),
     /// A safety-net command through splendidctl as root (enable, disable, lg-home, resume,
     /// rollback, stock).
     Safety(&'static str),
@@ -88,6 +91,8 @@ pub enum Response {
     Signals(Vec<(u8, bool)>),
     /// TV controls after a read or change; the error of a refused change.
     Tv(crate::tv_controls::TvState, Option<String>),
+    /// PicCap and Hue Sync after a read or change; the error of a refused change.
+    Ambient(crate::tv_controls::TvState, Option<String>),
     Safety(&'static str, Result<String, String>),
     Packages(crate::packages::Packages),
     Package(PackageAction, String, Result<(), String>),
@@ -121,6 +126,7 @@ pub enum RootSet {
 
 pub struct Platform {
     sender: mpsc::Sender<Request>,
+    ambient: mpsc::Sender<Option<crate::tv_controls::Change>>,
     pub receiver: mpsc::Receiver<Response>,
     pub webos: bool,
 }
@@ -129,7 +135,19 @@ impl Platform {
     pub fn new(webos: bool) -> Self {
         let (sender, requests) = mpsc::channel();
         let (responses, receiver) = mpsc::channel();
+        let (ambient, changes) = mpsc::channel();
+        let to_ui = responses.clone();
         thread::spawn(move || {
+            let mut demo = crate::tv_controls::demo_ambient();
+            while let Ok(change) = changes.recv() {
+                let (tv, error) = ambient_request(webos, change, &mut demo);
+                if to_ui.send(Response::Ambient(tv, error)).is_err() {
+                    break;
+                }
+            }
+        });
+        thread::spawn(move || {
+            let mut demo = crate::tv_controls::demo_ambient();
             while let Ok(request) = requests.recv() {
                 let response = match request {
                     Request::Refresh => Response::Inventory(if webos {
@@ -146,6 +164,10 @@ impl Platform {
                         } else {
                             Response::Tv(crate::tv_controls::demo(), None)
                         }
+                    }
+                    Request::Ambient(change) => {
+                        let (tv, error) = ambient_request(webos, change, &mut demo);
+                        Response::Ambient(tv, error)
                     }
                     Request::Safety(word) => Response::Safety(
                         word,
@@ -296,14 +318,37 @@ impl Platform {
         });
         Self {
             sender,
+            ambient,
             receiver,
             webos,
         }
     }
 
     pub fn send(&self, request: Request) {
-        let _ = self.sender.send(request);
+        let _ = match request {
+            Request::Ambient(change) => self.ambient.send(change).map_err(|_| ()),
+            other => self.sender.send(other).map_err(|_| ()),
+        };
     }
+}
+
+/// Applies an ambient-light change when given, then reads PicCap and Hue Sync. The desktop
+/// preview keeps its own values.
+fn ambient_request(
+    webos: bool,
+    change: Option<crate::tv_controls::Change>,
+    demo: &mut crate::tv_controls::TvState,
+) -> (crate::tv_controls::TvState, Option<String>) {
+    if webos {
+        let error = change
+            .as_ref()
+            .and_then(|c| crate::tv_controls::apply(&TvLuna, c).err());
+        return (crate::tv_controls::read_ambient(&TvLuna), error);
+    }
+    if let Some(change) = change {
+        demo.values.insert(change.id, change.value);
+    }
+    (demo.clone(), None)
 }
 
 /// The web player: a small web app around the TV's web video element (every webOS).

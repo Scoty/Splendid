@@ -14,14 +14,18 @@
 //!
 //! No SDL, GL, image decoding or browser engine is linked here: the thing that restores LG Home
 //! must not depend on the thing that might have broken it.
+pub mod adblock;
 pub mod agent;
+pub mod game;
 pub mod home;
 pub mod keys;
 pub mod metrics;
 pub mod packages;
 pub mod played;
+pub mod privacy;
 pub mod remote_keys;
 pub mod safety;
+pub mod screen_time;
 pub mod settings;
 pub mod supervise;
 pub mod system;

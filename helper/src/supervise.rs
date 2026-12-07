@@ -132,6 +132,13 @@ pub struct Supervisor<'a, S: System> {
     warmup: crate::warmup::Warmup,
     /// Remote buttons the person changed, kept in place when LG writes its own back.
     remote_keys: crate::remote_keys::Keeper,
+    /// What LG collects, kept off where the person asked.
+    privacy: crate::privacy::Keeper,
+    /// LG's ad servers blocked through the hosts file, where the person asked.
+    adblock: crate::adblock::Keeper,
+    game: crate::game::Keeper,
+    /// Screen time limits, where the person set them.
+    screen_time: crate::screen_time::Keeper,
     /// The recovery helper this supervisor runs (`bin/splendid-helper`, by file identity), when
     /// it was started from there, as the boot hook and `enable` do.
     helper: Option<(u64, u64)>,
@@ -193,6 +200,14 @@ impl<'a, S: System> Supervisor<'a, S> {
                 keeper.woke(now);
                 keeper
             },
+            privacy: {
+                let mut keeper = crate::privacy::Keeper::default();
+                keeper.woke(now);
+                keeper
+            },
+            adblock: crate::adblock::Keeper::default(),
+            game: crate::game::Keeper::default(),
+            screen_time: crate::screen_time::Keeper::default(),
             helper: system::file_id(system, installed_helper())
                 .filter(|id| system::file_id(system, "/proc/self/exe") == Some(*id)),
             replace_failed: false,
@@ -265,6 +280,10 @@ impl<'a, S: System> Supervisor<'a, S> {
             self.warmup.woke();
             // LG writes its remote buttons back at each switch-on.
             self.remote_keys.woke(now);
+            // And may switch its log uploads and consents on again.
+            self.privacy.woke(now);
+            // A limit that switched it off may still hold.
+            self.screen_time.woke();
         }
         self.last_tick = Some(now);
 
@@ -325,9 +344,21 @@ impl<'a, S: System> Supervisor<'a, S> {
                 let seen = front.clone().or_else(|| self.home().foreground().ok());
                 self.watch.update(system, seen.as_deref());
             }
+            if self.game.needs_front(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.game.step(system, seen.as_deref());
+            }
+            let limits = crate::screen_time::wanted(system);
+            if limits.is_some() || self.screen_time.active(system) {
+                let seen = front.clone().or_else(|| self.home().foreground().ok());
+                self.screen_time
+                    .step(system, now, limits, seen.as_deref(), &mut self.watch);
+            }
             self.keep_ready(now, &users, front);
             let mounted = self.home().mounted();
             self.remote_keys.step(system, now, mounted);
+            self.privacy.step(system, now);
+            self.adblock.step(system, now);
             if self.replaced() {
                 self.stop_children();
                 return Next::Replace;
@@ -933,6 +964,10 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         self.warmup.give_back(system);
         self.remote_keys.give_back(system);
+        self.privacy.give_back(system);
+        self.adblock.give_back(system);
+        let front = self.home().foreground().ok();
+        self.game.give_back(system, front.as_deref());
         crate::packages::remove_installed(system);
         match safety::purge(system) {
             Ok(()) => system::toast(system, "Splendid was removed. LG Home is back."),

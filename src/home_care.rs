@@ -2,7 +2,7 @@
 //! the apps-in-memory panel on Back, the remote's battery after the date, a slow pixel shift
 //! for OLED panels, handing a playing video wallpaper over to the TV's screen saver, and
 //! turning the TV off after hours without the remote.
-use crate::state::{Effect, Overlay, Page, State, Target};
+use crate::state::{Effect, Overlay, Page, SettingsLevel, State, Target};
 use crate::tv_controls::Change;
 use crate::view::Scene;
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,8 @@ pub enum TvPageRow {
     Tv(&'static Setting),
     RunningApps,
     Home(&'static Setting),
+    /// Opens Settings › System › TV controls › Service menu.
+    ServiceMenu,
 }
 
 fn home_rows() -> impl Iterator<Item = &'static Setting> {
@@ -41,6 +43,7 @@ pub fn tv_page() -> impl Iterator<Item = TvPageRow> {
         .map(TvPageRow::Tv)
         .chain([TvPageRow::RunningApps])
         .chain(home_rows().map(TvPageRow::Home))
+        .chain([TvPageRow::ServiceMenu])
 }
 
 pub fn tv_page_rows() -> usize {
@@ -131,6 +134,12 @@ pub fn shift_scene(scene: &mut Scene, dx: f32, dy: f32) {
             | Draw::AppImage(_, r, _)
             | Draw::Clip(Some(r))
             | Draw::RoundClip(Some((r, _))) => shift(r),
+            Draw::Segment(from, to, ..) => {
+                for p in [from, to] {
+                    p[0] += dx;
+                    p[1] += dy;
+                }
+            }
             Draw::EdgeFade(Some(edges)) => {
                 for y in edges.iter_mut() {
                     *y += dy;
@@ -194,6 +203,8 @@ impl State {
             && self.preferences.tv_saver_handoff
             && self.effective_background() == "video"
             && self.home_quiet()
+            // A drawn screensaver runs first, for its chosen time.
+            && !self.drawn_saver_due()
             && let Some(minutes) = self.saver_minutes
             && idle >= u64::from(minutes) * 60
         {
@@ -297,6 +308,10 @@ impl State {
         match tv_page_row(index) {
             None => vec![],
             Some(TvPageRow::RunningApps) => self.open_running(),
+            Some(TvPageRow::ServiceMenu) => {
+                self.settings_push(SettingsLevel::ServiceMenu, Target::ServiceRow(0));
+                vec![]
+            }
             Some(TvPageRow::Home(setting)) => crate::shared_settings::activate(self, setting),
             Some(TvPageRow::Tv(setting)) => {
                 let Some(tv) = self.tv.clone() else {

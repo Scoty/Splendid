@@ -49,6 +49,9 @@ impl<S: System> tv::Luna for RootLuna<'_, S> {
                 .collect())
         }
     }
+    fn nap(&self, ms: u64) {
+        self.0.nap(ms);
+    }
 }
 
 fn preferences(system: &impl System) -> Value {
@@ -81,6 +84,22 @@ pub fn get(system: &impl System) -> Result<Value> {
     if let Some(note) = crate::remote_keys::page_note(system) {
         notes.insert("remote-buttons".into(), Value::from(note));
     }
+    let privacy: Vec<String> = [
+        crate::privacy::page_note(system),
+        crate::adblock::page_note(system),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !privacy.is_empty() {
+        notes.insert("privacy".into(), Value::from(privacy.join(" · ")));
+    }
+    if let Some(note) = crate::game::page_note(system) {
+        notes.insert("game".into(), Value::from(note));
+    }
+    if let Some(note) = crate::screen_time::page_note(system) {
+        notes.insert("screen-time".into(), Value::from(note));
+    }
     Ok(json!({
         "schema": settings::schema(),
         "values": values,
@@ -108,10 +127,23 @@ pub fn set(system: &impl System, changes: &BTreeMap<String, Value>) -> Result<Va
     let checked = settings::check_changes(changes)?;
     let mut results = Map::new();
     let mut for_launcher = BTreeMap::new();
+    // Read once, for a change that waits for one of Splendid's own (the service menu).
+    let mut preferences: Option<Value> = None;
     for (s, value) in checked {
         if by_launcher(s) {
             for_launcher.insert(s.id.to_owned(), value);
             continue;
+        }
+        if settings::needs(s.id).is_some() {
+            let prefs = preferences.get_or_insert_with(|| {
+                crate::agent::preferences_path(system)
+                    .and_then(|p| system::json(system, p).ok())
+                    .unwrap_or_default()
+            });
+            if let Some(why) = settings::held_back(s, |n| settings::pref_value(prefs, n)) {
+                results.insert(s.id.into(), Value::from(why));
+                continue;
+            }
         }
         let result = tv::write(&RootLuna(system), s, &value);
         results.insert(s.id.into(), outcome(result));

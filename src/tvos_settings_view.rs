@@ -1,8 +1,22 @@
 use super::settings_art::{self, Art};
 use super::*;
 use crate::state::SettingsLevel;
+#[path = "ambient_view.rs"]
+mod ambient;
+#[path = "game_view.rs"]
+mod game;
+#[path = "pick_view.rs"]
+mod pick;
+#[path = "privacy_view.rs"]
+mod privacy;
 #[path = "remote_buttons_view.rs"]
 mod remote_buttons;
+#[path = "screen_time_view.rs"]
+mod screen_time;
+#[path = "screensaver_view.rs"]
+mod screensaver;
+#[path = "service_menu_view.rs"]
+mod service_menu;
 #[path = "tv_status_view.rs"]
 mod tv_status;
 #[path = "widgets_settings_view.rs"]
@@ -1299,10 +1313,7 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
             partial: false,
         },
     );
-    let screensaver = match state.preferences.screensaver_minutes {
-        0 => "Off".to_owned(),
-        m => format!("After {m} min"),
-    };
+    let screensaver = crate::screensaver::row_value(state);
     cell(
         out,
         state,
@@ -1313,7 +1324,7 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
             name: "Screensaver",
             value: Some(&screensaver),
             desc: None,
-            chevron: false,
+            chevron: true,
             checked: false,
             partial: false,
         },
@@ -1946,6 +1957,7 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                 }
                 TvPageRow::Tv(setting) => tv.value(setting),
                 TvPageRow::RunningApps => None,
+                TvPageRow::ServiceMenu => Some(crate::service_menu::row_value(state).into()),
                 TvPageRow::Home(setting) => Some(crate::shared_settings::label(state, setting)),
             };
             (row, value)
@@ -1962,6 +1974,11 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                     "Apps in memory",
                     Some("See and close apps kept in memory · also Back on Home"),
                 ),
+                TvPageRow::ServiceMenu => (
+                    Some("SERVICE"),
+                    "Service menu",
+                    Some("LG's In Start and EZ Adjust, behind two confirmations"),
+                ),
             };
             Entry {
                 heading,
@@ -1970,7 +1987,7 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                     name,
                     value: value.as_deref(),
                     desc,
-                    chevron: matches!(row, TvPageRow::RunningApps),
+                    chevron: matches!(row, TvPageRow::RunningApps | TvPageRow::ServiceMenu),
                     checked: false,
                     partial: false,
                 },
@@ -2661,7 +2678,13 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::Tv => tv_page(out, state, assets),
         SettingsLevel::TvStatus => tv_status::render(out, state, assets),
         SettingsLevel::RemoteButtons => remote_buttons::render(out, state, assets),
-        SettingsLevel::RemotePick(row) => remote_buttons::pick(out, state, assets, row),
+        SettingsLevel::Pick(id) => pick::render(out, state, assets, id),
+        SettingsLevel::Privacy => privacy::render(out, state, assets),
+        SettingsLevel::Game => game::render(out, state, assets),
+        SettingsLevel::Ambient => ambient::render(out, state, assets),
+        SettingsLevel::ScreenTime => screen_time::render(out, state, assets),
+        SettingsLevel::ServiceMenu => service_menu::render(out, state, assets),
+        SettingsLevel::Screensaver => screensaver::render(out, state, assets),
         SettingsLevel::Playback => playback_page(out, state, assets),
         SettingsLevel::Watching => watching_page(out, state, assets),
         SettingsLevel::YouTubeLink => youtube_link(out, state, assets),

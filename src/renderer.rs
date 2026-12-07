@@ -226,6 +226,9 @@ pub enum Draw {
     Shadow(Rect, f32, f32, Color),
     /// Diagonal light sweep across a rounded card: (card, radius, progress 0..1, peak color).
     Sheen(Rect, f32, f32, Color),
+    /// A line at any angle with round ends: (from, to, width, blur, color). With blur it is a
+    /// soft glow that far beyond the line.
+    Segment([f32; 2], [f32; 2], f32, f32, Color),
     Text(String, Rect, TextStyle, Color, bool),
     Image(String, Rect, f32, bool),
     TintedImage(String, Rect, f32, bool, Color),
@@ -797,6 +800,59 @@ impl Renderer {
                 ]);
             }
         }
+        let crisp = border > 0. || texture != self.white.id;
+        self.extend_batch(start, texture, crisp, underlay);
+    }
+
+    /// A capsule along `from`→`to`: the rounded-rect SDF in the line's own frame, the quad
+    /// turned to the line's angle.
+    fn segment(&mut self, from: [f32; 2], to: [f32; 2], width: f32, blur: f32, color: Color) {
+        if width <= 0. || color[3] <= 0.001 {
+            return;
+        }
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let length = (dx * dx + dy * dy).sqrt();
+        let (ux, uy) = if length > 0.001 {
+            (dx / length, dy / length)
+        } else {
+            (1., 0.)
+        };
+        let (cx, cy) = ((from[0] + to[0]) / 2., (from[1] + to[1]) / 2.);
+        let half_w = length / 2. + width / 2. + blur;
+        let half_h = width / 2. + blur;
+        let start = self.vertices.len() / 14;
+        for (sx, sy) in [
+            (-1., -1.),
+            (1., -1.),
+            (-1., 1.),
+            (-1., 1.),
+            (1., -1.),
+            (1., 1.),
+        ] {
+            let (lx, ly) = (sx * half_w, sy * half_h);
+            self.vertices.extend_from_slice(&[
+                cx + ux * lx - uy * ly,
+                cy + uy * lx + ux * ly,
+                0.,
+                0.,
+                color[0],
+                color[1],
+                color[2],
+                color[3],
+                lx,
+                ly,
+                half_w,
+                half_h,
+                width / 2.,
+                -blur,
+            ]);
+        }
+        self.extend_batch(start, self.white.id, false, false);
+    }
+
+    /// Adds the vertices from `start` on to the last paint batch when it draws the same way,
+    /// else starts a batch.
+    fn extend_batch(&mut self, start: usize, texture: GLuint, crisp: bool, underlay: bool) {
         let added = self.vertices.len() / 14 - start;
         if added == 0 {
             return;
@@ -818,7 +874,7 @@ impl Renderer {
                     ..
                 } = &mut batch.kind
                 && *previous == texture
-                && *previous_crisp == (border > 0. || texture != self.white.id)
+                && *previous_crisp == crisp
                 && *previous_underlay == underlay
             {
                 *count += added;
@@ -830,7 +886,7 @@ impl Renderer {
                 texture,
                 start,
                 count: added,
-                crisp: border > 0. || texture != self.white.id,
+                crisp,
                 underlay,
             },
             clip: self.clip,
@@ -1997,6 +2053,9 @@ impl Renderer {
                     ),
                 Draw::Sheen(rect, radius, progress, color) => {
                     self.sheen(*rect, *radius, *progress, *color)
+                }
+                Draw::Segment(from, to, width, blur, color) => {
+                    self.segment(*from, *to, *width, *blur, *color)
                 }
                 Draw::Shadow(rect, radius, blur, color) => self.quad(
                     rect.inset(-*blur),

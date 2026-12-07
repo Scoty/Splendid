@@ -26,6 +26,12 @@ services:
       # SPLENDID_ALLOWED_NETWORKS: 2001:db8::/56  # devices on a network that isn't a private range
       # SPLENDID_TOKEN: ...                     # your own admin token (16+ letters, digits, - _ . ~);
       #                                         # unset = a random one, kept in /data
+      # Home Assistant over MQTT (docs/REMOTE.md): every TV as a device, by MQTT discovery.
+      # Whoever can write to the broker can steer the TVs, so give it passwords.
+      # SPLENDID_MQTT_HOST: 192.0.2.10          # your broker (on for the bridge)
+      # SPLENDID_MQTT_USERNAME: splendid
+      # SPLENDID_MQTT_PASSWORD: ...
+      # SPLENDID_MQTT_TLS: 1                    # TLS, port 8883; SPLENDID_MQTT_CA_FILE for your own CA
     volumes:
       - splendid-data:/data # the admin token, your TVs (tokens stored hashed) and uploaded builds
       # Or a folder on the server instead (then delete the volumes: block at the end). The container

@@ -61,6 +61,11 @@ emergency() {
     $UMOUNT "$HOME_DIR" 2>/dev/null || $UMOUNT -l "$HOME_DIR"
     echo "unmounted the Home takeover"
   fi
+  # The ad blocker's table over /etc/hosts, only if it is Splendid's.
+  if [ -f "$S/hosts" ] && [ "$R/etc/hosts" -ef "$S/hosts" ]; then
+    $UMOUNT "$R/etc/hosts" 2>/dev/null || $UMOUNT -l "$R/etc/hosts"
+    echo "unmounted the ad blocker"
+  fi
   # Make SAM read LG's manifest again (block, then always release).
   payload='{"id":"com.webos.app.home"}'
   if grep -q '"forceBlockSystemApp"' "$R/etc/palm/schemas/sam/applicationManager.blockSystemApp.schema" 2>/dev/null; then

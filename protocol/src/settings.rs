@@ -7,6 +7,8 @@
 //! a TV and the server can run different builds. **Add a setting here first, then wherever it
 //! acts.** The launcher's tests check that every `Pref` entry names a real preference with the
 //! same default, and that the choices match the launcher's own types.
+pub mod ambient;
+pub mod privacy;
 pub mod tv;
 
 use serde::Serialize;
@@ -29,6 +31,11 @@ pub enum Page {
     Addons,
     TvControls,
     RemoteButtons,
+    Privacy,
+    Game,
+    Ambient,
+    ScreenTime,
+    ServiceMenu,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -57,7 +64,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::Appearance,
         title: "Appearance",
         path: "Settings › Appearance",
-        summary: "Accent, fonts, sounds and the screensaver",
+        summary: "Accent, fonts, sounds and screensavers",
     },
     PageInfo {
         page: Page::Widgets,
@@ -94,6 +101,36 @@ pub const PAGES: &[PageInfo] = &[
         title: "Remote buttons",
         path: "Settings › System › Remote buttons",
         summary: "What the Magic Remote's app buttons, Guide and ? open",
+    },
+    PageInfo {
+        page: Page::Privacy,
+        title: "Privacy",
+        path: "Settings › System › Privacy",
+        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; ad blocker",
+    },
+    PageInfo {
+        page: Page::Game,
+        title: "Game",
+        path: "Settings › System › Game",
+        summary: "Frame rate and VRR on screen, LG's Game Optimizer, Moonlight",
+    },
+    PageInfo {
+        page: Page::Ambient,
+        title: "Ambient light",
+        path: "Settings › System › Ambient light",
+        summary: "Lights that follow the picture: PicCap and Philips Hue Sync",
+    },
+    PageInfo {
+        page: Page::ScreenTime,
+        title: "Screen time",
+        path: "Settings › System › Screen time",
+        summary: "A daily limit, a bedtime and limits for apps",
+    },
+    PageInfo {
+        page: Page::ServiceMenu,
+        title: "Service menu",
+        path: "Settings › System › TV controls › Service menu",
+        summary: "LG's In Start and EZ Adjust, behind two confirmations",
     },
 ];
 
@@ -376,6 +413,26 @@ pub const SCREENSAVER_MINUTES: &[Choice] = &[
     n(20, "20 min"),
     n(30, "30 min"),
 ];
+/// Splendid's screensavers: the wallpaper with Home cleared away, or one drawn on black
+/// (`src/saver.rs`), or a different drawn one each time.
+pub const SAVER_STYLES: &[Choice] = &[
+    c("wallpaper", "Wallpaper"),
+    c("clock", "Clock"),
+    c("starfield", "Starfield"),
+    c("bokeh", "Bokeh"),
+    c("tesseract", "Tesseract"),
+    c("filament", "Filament"),
+    c("rain", "Rain"),
+    c("random", "Random"),
+];
+/// How long a drawn screensaver keeps LG's away, in minutes.
+pub const SAVER_RUN: &[Choice] = &[
+    n(15, "15 min"),
+    n(30, "30 min"),
+    n(60, "1 hour"),
+    n(120, "2 hours"),
+    n(240, "4 hours"),
+];
 pub const UI_RESOLUTIONS: &[Choice] = &[
     c("auto", "Auto"),
     c("4k", "4K"),
@@ -445,6 +502,30 @@ pub const SLEEP: &[Choice] = &[
     n(120, "120 min"),
 ];
 pub const LOGO: &[Choice] = &[c("off", "Off"), c("low", "Low"), c("high", "High")];
+/// What Splendid does about one kind of collection: nothing (LG's menus decide), or keep it off.
+pub const PRIVACY: &[Choice] = &[c("lg", "LG's setting"), c("off", "Kept off")];
+/// LG's Game Optimizer genres; each keeps its own stabilizer values.
+pub const GAME_GENRES: &[Choice] = &[
+    c("Standard", "Standard"),
+    c("FPS", "First-person shooter"),
+    c("RPG", "Role-playing"),
+    c("RTS", "Real-time strategy"),
+    c("Sports", "Sports"),
+    c("USER", "User"),
+];
+pub const INPUT_DELAY: &[Choice] = &[c("auto", "Standard"), c("on", "Boost")];
+pub const DARK_ROOM: &[Choice] = &[
+    c("off", "Off"),
+    c("level1", "Level 1"),
+    c("level2", "Level 2"),
+];
+const STABILIZER: Kind = Kind::Number {
+    min: 0,
+    max: 20,
+    step: 1,
+    unit: "",
+    presets: &[0, 5, 10, 13, 15, 20],
+};
 /// What a remote button can open besides an app. `lg` leaves LG's own choice in place.
 pub const BUTTON_TARGETS: &[Choice] = &[
     c("lg", "As LG has it"),
@@ -469,6 +550,85 @@ pub const HELP_TARGETS: &[Choice] = &[
     c("com.webos.app.hdmi4", "HDMI 4"),
 ];
 
+/// A day's screen time, in minutes (0: no limit).
+pub const DAILY_LIMITS: &[Choice] = &[
+    n(0, "No limit"),
+    n(30, "30 min"),
+    n(60, "1 hour"),
+    n(90, "1 h 30 min"),
+    n(120, "2 hours"),
+    n(180, "3 hours"),
+    n(240, "4 hours"),
+    n(300, "5 hours"),
+    n(360, "6 hours"),
+    n(480, "8 hours"),
+];
+/// When bedtime starts ("": none).
+pub const BEDTIMES: &[Choice] = &[
+    c("", "No bedtime"),
+    c("19:00", "19:00"),
+    c("19:30", "19:30"),
+    c("20:00", "20:00"),
+    c("20:30", "20:30"),
+    c("21:00", "21:00"),
+    c("21:30", "21:30"),
+    c("22:00", "22:00"),
+    c("22:30", "22:30"),
+    c("23:00", "23:00"),
+    c("23:30", "23:30"),
+    c("00:00", "00:00"),
+    c("00:30", "00:30"),
+    c("01:00", "01:00"),
+];
+/// When bedtime ends.
+pub const WAKE_TIMES: &[Choice] = &[
+    c("05:00", "05:00"),
+    c("05:30", "05:30"),
+    c("06:00", "06:00"),
+    c("06:30", "06:30"),
+    c("07:00", "07:00"),
+    c("07:30", "07:30"),
+    c("08:00", "08:00"),
+    c("08:30", "08:30"),
+    c("09:00", "09:00"),
+    c("09:30", "09:30"),
+    c("10:00", "10:00"),
+];
+/// What the TV does at its daily limit or bedtime.
+pub const LIMIT_ACTIONS: &[Choice] = &[
+    c("off", "Turn the TV off"),
+    c("screen_off", "Turn the screen off"),
+    c("warn", "Only warn"),
+];
+/// What happens at an app's own limit.
+pub const APP_LIMIT_ACTIONS: &[Choice] = &[
+    c("home", "Go to Home"),
+    c("off", "Turn the TV off"),
+    c("screen_off", "Turn the screen off"),
+    c("warn", "Only warn"),
+];
+/// An app's time a day, in minutes.
+pub const APP_LIMITS: &[Choice] = &[
+    n(15, "15 min"),
+    n(30, "30 min"),
+    n(45, "45 min"),
+    n(60, "1 hour"),
+    n(90, "1 h 30 min"),
+    n(120, "2 hours"),
+    n(180, "3 hours"),
+];
+/// What an app limit can be for besides an installed app.
+pub const LIMITED_INPUTS: &[Choice] = &[
+    c("nothing", "No app"),
+    c("com.webos.app.livetv", "Live TV"),
+    c("com.webos.app.hdmi1", "HDMI 1"),
+    c("com.webos.app.hdmi2", "HDMI 2"),
+    c("com.webos.app.hdmi3", "HDMI 3"),
+    c("com.webos.app.hdmi4", "HDMI 4"),
+];
+/// How many apps can have a limit of their own.
+pub const APP_LIMIT_SLOTS: usize = 3;
+
 /// An app id as webOS writes them: letters, digits, dots, dashes and underscores.
 pub fn valid_app_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -480,6 +640,16 @@ pub fn valid_app_id(id: &str) -> bool {
 }
 
 use Page::*;
+
+/// Hue Sync's `sync_mode` (the service keeps it as "0" / "1").
+pub const HUE_MODES: &[Choice] = &[n(0, "Video"), n(1, "Game")];
+/// Hue Sync's `intensity`.
+pub const HUE_INTENSITY: &[Choice] = &[
+    n(0, "Subtle"),
+    n(1, "Moderate"),
+    n(2, "High"),
+    n(3, "Extreme"),
+];
 
 /// Every setting, in the order each page lists them.
 pub const SETTINGS: &[Setting] = &[
@@ -657,14 +827,6 @@ pub const SETTINGS: &[Setting] = &[
     .group("HOME")
     .desc("Soft clicks on focus moves and OK"),
     s(
-        "appearance.screensaver",
-        Appearance,
-        "Screensaver",
-        choice(SCREENSAVER_MINUTES),
-        pref("/screensaver_minutes", Raw::Number(10)),
-    )
-    .desc("Minutes without the remote before Home clears to the wallpaper"),
-    s(
         "appearance.ui_resolution",
         Appearance,
         "UI resolution",
@@ -672,6 +834,55 @@ pub const SETTINGS: &[Setting] = &[
         pref("/ui_resolution", Raw::Text("1440p")),
     )
     .desc("Sharper text costs memory and start-up time; takes effect at the next start"),
+    s(
+        "appearance.screensaver",
+        Appearance,
+        "Start after",
+        choice(SCREENSAVER_MINUTES),
+        pref("/screensaver_minutes", Raw::Number(10)),
+    )
+    .group("SCREENSAVER")
+    .desc("Minutes without the remote before Splendid's screensaver starts on Home"),
+    s(
+        "appearance.saver_style",
+        Appearance,
+        "Style",
+        choice(SAVER_STYLES),
+        pref("/saver/style", Raw::Text("wallpaper")),
+    )
+    .desc("Wallpaper clears Home away; the others are drawn on black"),
+    s(
+        "appearance.saver_brightness",
+        Appearance,
+        "Brightness",
+        Kind::Number {
+            min: 20,
+            max: 100,
+            step: 5,
+            unit: "%",
+            presets: &[35, 50, 65, 80, 100],
+        },
+        pref("/saver/brightness", Raw::Number(100)),
+    )
+    .desc("Of the drawn screensavers"),
+    s(
+        "appearance.saver_run",
+        Appearance,
+        "Runs for",
+        choice(SAVER_RUN),
+        pref("/saver/run_minutes", Raw::Number(60)),
+    )
+    .desc("Then LG's screen saver takes over, which also cares for the panel"),
+    s(
+        "appearance.saver_preview",
+        Appearance,
+        "Preview",
+        action(None),
+        Store::Action {
+            by: Actor::Launcher,
+        },
+    )
+    .desc("Shows the chosen drawn screensaver on the TV now; any key ends it"),
     // Widgets
     s(
         "widgets.show_weather",
@@ -1080,7 +1291,15 @@ pub const SETTINGS: &[Setting] = &[
         Store::Special,
     )
     .group("SYSTEM")
-    .desc("Home promotions, screen saver ads and recommendations"),
+    .desc("Home and Live TV promotions, screen saver ads and recommendations"),
+    s(
+        "tv.smart_tips",
+        TvControls,
+        "Smart Tips",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("LG's suggestions over apps and in its Settings"),
     s(
         "tv.quick_start",
         TvControls,
@@ -1113,6 +1332,395 @@ pub const SETTINGS: &[Setting] = &[
         action(Some("Turn the TV off now?")),
         Store::Action { by: Actor::Tv },
     ),
+    // Privacy: kept in the launcher's preferences; the root helper keeps them off
+    // (helper/src/privacy.rs). Turning one back on is LG's menus' job.
+    s(
+        "privacy.viewing",
+        Privacy,
+        "Viewing information",
+        choice(PRIVACY),
+        pref("/privacy/viewing", Raw::Text("lg")),
+    )
+    .group("WHAT LG COLLECTS")
+    .desc("Live Plus and screen content recognition (ACR)")
+    .root(),
+    s(
+        "privacy.ads",
+        Privacy,
+        "Ad tracking",
+        choice(PRIVACY),
+        pref("/privacy/ads", Raw::Text("lg")),
+    )
+    .desc("Personalised ads and ad cookies; Limit Ad Tracking on")
+    .root(),
+    s(
+        "privacy.reports",
+        Privacy,
+        "Usage reports",
+        choice(PRIVACY),
+        pref("/privacy/reports", Raw::Text("lg")),
+    )
+    .desc("Extra usage data, sharing with other companies, remote diagnostics")
+    .root(),
+    s(
+        "privacy.logs",
+        Privacy,
+        "Log uploads",
+        choice(PRIVACY),
+        pref("/privacy/logs", Raw::Text("lg")),
+    )
+    .desc("LG's debug and crash log uploads, not in LG's menus")
+    .root(),
+    s(
+        "privacy.blocker",
+        Privacy,
+        "Block LG's ad servers",
+        TOGGLE,
+        pref("/privacy/blocker", Raw::Flag(false)),
+    )
+    .group("AD BLOCKER")
+    .desc("LG's ad, tracking and ACR servers, for every app, through the TV's hosts file")
+    .root(),
+    s(
+        "privacy.status",
+        Privacy,
+        "On now",
+        Kind::Info,
+        Store::Special,
+    )
+    .group("ON THIS TV")
+    .desc("Read from the TV each time this page opens")
+    .root(),
+    // Game: what the input on screen sends, and LG's Game Optimizer for it. LG keeps these for
+    // each game input and genre and uses them in Game Optimizer picture mode; they act on the
+    // input on screen, so on the TV, where Splendid is on screen, only the server page shows
+    // them (src/game.rs). A change LG's menu greys out is refused (`tv::write`).
+    s(
+        "game.now",
+        Game,
+        "Input in front",
+        Kind::Info,
+        Store::Special,
+    )
+    .group("ON SCREEN NOW")
+    .desc("What it sends: frame rate, VRR, low-latency mode; read when this page opens")
+    .root(),
+    s(
+        "game.genre",
+        Game,
+        "Game genre",
+        choice(GAME_GENRES),
+        lg("other", "gameGenre", Form::Text),
+    )
+    .group("GAME OPTIMIZER")
+    .desc("For the game input on screen, in Game Optimizer picture mode"),
+    s(
+        "game.input_delay",
+        Game,
+        "Prevent input delay",
+        choice(INPUT_DELAY),
+        lg("other", "inputOptimization", Form::Text),
+    )
+    .desc("Boost matches the console's frame rate to cut input lag further"),
+    s(
+        "game.vrr",
+        Game,
+        "VRR & G-Sync",
+        TOGGLE,
+        lg("other", "gameOptimization", Form::OnOff),
+    )
+    .desc("Follows the frame rate the console or PC sends, without tearing"),
+    s(
+        "game.freesync",
+        Game,
+        "AMD FreeSync Premium",
+        TOGGLE,
+        lg("other", "freesync", Form::OnOff),
+    ),
+    s(
+        "game.allm",
+        Game,
+        "Auto low-latency mode",
+        TOGGLE,
+        lg("other", "enableALLM", Form::OnOff),
+    )
+    .desc("Game mode by itself when a connected device starts a game (ALLM)"),
+    s(
+        "game.dark_room",
+        Game,
+        "Dark room mode",
+        choice(DARK_ROOM),
+        lg("other", "darkMode", Form::Text),
+    ),
+    s(
+        "game.black_stabilizer",
+        Game,
+        "Black stabilizer",
+        STABILIZER,
+        lg("other", "blackStabilizer", Form::NumberText),
+    )
+    .desc("Lifts dark areas so shadow detail shows"),
+    s(
+        "game.white_stabilizer",
+        Game,
+        "White stabilizer",
+        STABILIZER,
+        lg("other", "whiteStabilizer", Form::NumberText),
+    )
+    .desc("Tames bright areas so highlight detail shows"),
+    s(
+        "game.ai_sound",
+        Game,
+        "AI Game Sound",
+        TOGGLE,
+        lg("sound", "aigamesound", Form::OnOff),
+    ),
+    s(
+        "game.moonlight",
+        Game,
+        "Game Optimizer for Moonlight",
+        TOGGLE,
+        pref("/game/moonlight", Raw::Flag(false)),
+    )
+    .group("MOONLIGHT")
+    .desc("Game Optimizer picture mode while Moonlight plays; your mode comes back after")
+    .root(),
+    s("ambient.piccap", Ambient, "PicCap", TOGGLE, Store::Special)
+        .group("SCREEN CAPTURE")
+        .desc("Lights behind the TV follow the picture through Hyperion (the PicCap app)")
+        .root(),
+    s(
+        "ambient.huesync",
+        Ambient,
+        "Hue Sync",
+        TOGGLE,
+        Store::Special,
+    )
+    .group("PHILIPS HUE")
+    .desc("Hue lights follow the picture (LG's Hue Sync app; pair the bridge there first)")
+    .root(),
+    s(
+        "ambient.huesync_bridge",
+        Ambient,
+        "Bridge",
+        Kind::Info,
+        Store::Special,
+    )
+    .desc("The entertainment area is chosen in the Hue Sync app")
+    .root(),
+    s(
+        "ambient.huesync_mode",
+        Ambient,
+        "Mode",
+        choice(HUE_MODES),
+        Store::Special,
+    )
+    .desc("Game reacts faster; Video moves more smoothly")
+    .root(),
+    s(
+        "ambient.huesync_intensity",
+        Ambient,
+        "Intensity",
+        choice(HUE_INTENSITY),
+        Store::Special,
+    )
+    .desc("How strongly the lights follow changes in the picture")
+    .root(),
+    s(
+        "ambient.huesync_brightness",
+        Ambient,
+        "Brightness",
+        Kind::Number {
+            min: 0,
+            max: 100,
+            step: 1,
+            unit: "%",
+            presets: &[25, 50, 75, 100],
+        },
+        Store::Special,
+    )
+    .root(),
+    s(
+        "ambient.huesync_background_video",
+        Ambient,
+        "Background lights with video",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("Lights of the area the picture doesn't reach glow softly too")
+    .root(),
+    s(
+        "ambient.huesync_background_games",
+        Ambient,
+        "Background lights with games",
+        TOGGLE,
+        Store::Special,
+    )
+    .root(),
+    s(
+        "ambient.huesync_auto_start",
+        Ambient,
+        "Start with the TV",
+        TOGGLE,
+        Store::Special,
+    )
+    .root(),
+    s(
+        "ambient.huesync_notice",
+        Ambient,
+        "Notice when it starts",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("Hue Sync's own message when it starts with the TV")
+    .root(),
+    s(
+        "screen_time.on",
+        ScreenTime,
+        "Limits",
+        TOGGLE,
+        pref("/screen_time/on", Raw::Flag(false)),
+    )
+    .group("SCREEN TIME")
+    .desc("Counted with Record watch time, which turns on with them; a warning 5 minutes before")
+    .root(),
+    s(
+        "screen_time.daily",
+        ScreenTime,
+        "Each day",
+        choice(DAILY_LIMITS),
+        pref("/screen_time/daily", Raw::Number(0)),
+    )
+    .desc("All apps and inputs together, from midnight")
+    .root(),
+    s(
+        "screen_time.bedtime",
+        ScreenTime,
+        "Bedtime",
+        choice(BEDTIMES),
+        pref("/screen_time/bedtime", Raw::Text("")),
+    )
+    .root(),
+    s(
+        "screen_time.wake",
+        ScreenTime,
+        "Bedtime ends",
+        choice(WAKE_TIMES),
+        pref("/screen_time/wake", Raw::Text("07:00")),
+    )
+    .root(),
+    s(
+        "screen_time.action",
+        ScreenTime,
+        "Then",
+        choice(LIMIT_ACTIONS),
+        pref("/screen_time/action", Raw::Text("off")),
+    )
+    .desc("A minute after the limit; switched on again, 5 minutes later")
+    .root(),
+    s(
+        "screen_time.app_1",
+        ScreenTime,
+        "App 1",
+        Kind::App {
+            options: LIMITED_INPUTS,
+        },
+        pref("/screen_time/app_1", Raw::Text("nothing")),
+    )
+    .group("APPS")
+    .root(),
+    s(
+        "screen_time.app_1_minutes",
+        ScreenTime,
+        "App 1 each day",
+        choice(APP_LIMITS),
+        pref("/screen_time/app_1_minutes", Raw::Number(60)),
+    )
+    .root(),
+    s(
+        "screen_time.app_2",
+        ScreenTime,
+        "App 2",
+        Kind::App {
+            options: LIMITED_INPUTS,
+        },
+        pref("/screen_time/app_2", Raw::Text("nothing")),
+    )
+    .root(),
+    s(
+        "screen_time.app_2_minutes",
+        ScreenTime,
+        "App 2 each day",
+        choice(APP_LIMITS),
+        pref("/screen_time/app_2_minutes", Raw::Number(60)),
+    )
+    .root(),
+    s(
+        "screen_time.app_3",
+        ScreenTime,
+        "App 3",
+        Kind::App {
+            options: LIMITED_INPUTS,
+        },
+        pref("/screen_time/app_3", Raw::Text("nothing")),
+    )
+    .root(),
+    s(
+        "screen_time.app_3_minutes",
+        ScreenTime,
+        "App 3 each day",
+        choice(APP_LIMITS),
+        pref("/screen_time/app_3_minutes", Raw::Number(60)),
+    )
+    .root(),
+    s(
+        "screen_time.app_action",
+        ScreenTime,
+        "Then",
+        choice(APP_LIMIT_ACTIONS),
+        pref("/screen_time/app_action", Raw::Text("home")),
+    )
+    .desc("A minute after an app's limit")
+    .root(),
+    // Service menu: LG's own menus for service. Opening them, or changing their lock, only while
+    // "Allow opening" is on ([`needs`]), and each open is confirmed besides.
+    s(
+        "service.allowed",
+        ServiceMenu,
+        "Allow opening",
+        TOGGLE,
+        pref("/service_menu", Raw::Flag(false)),
+    )
+    .group("SERVICE MENU")
+    .desc("Its changes can harm the TV. LG asks for a PIN, often 0413"),
+    s(
+        "service.locked",
+        ServiceMenu,
+        "Cut-down menu",
+        TOGGLE,
+        lg("other", "svcMenuFlag", Form::Bool),
+    )
+    .desc("LG's lock: off shows every page, once the TV is switched off and on")
+    .root(),
+    s(
+        "service.in_start",
+        ServiceMenu,
+        "Open In Start",
+        action(Some("Open LG's In Start menu?")),
+        Store::Action { by: Actor::Tv },
+    )
+    .group("OPEN")
+    .desc("Diagnostics: power-on hours, firmware, error logs, OLED panel care")
+    .root(),
+    s(
+        "service.ez_adjust",
+        ServiceMenu,
+        "Open EZ Adjust",
+        action(Some("Open LG's EZ Adjust menu?")),
+        Store::Action { by: Actor::Tv },
+    )
+    .desc("Hardware: Tool Options, model options, factory white balance")
+    .root(),
 ];
 
 pub fn find(id: &str) -> Option<&'static Setting> {
@@ -1345,8 +1953,42 @@ pub fn check_changes(
         let setting = find(id).ok_or_else(|| format!("Unknown setting {id}"))?;
         out.push((setting, setting.check(value)?));
     }
+    let implied: Vec<(&'static Setting, Value)> = out
+        .iter()
+        .filter_map(|(s, v)| implied(s.id, v))
+        .filter(|(id, _)| !changes.contains_key(*id))
+        .filter_map(|(id, v)| Some((find(id)?, v)))
+        .collect();
+    out.extend(implied);
     out.sort_by_key(|(s, _)| SETTINGS.iter().position(|x| x.id == s.id));
     Ok(out)
+}
+
+/// A setting that changes only while another is on: LG's service menu opens, and its lock
+/// changes, only while "Allow opening" is on.
+pub fn needs(id: &str) -> Option<&'static str> {
+    match id {
+        "service.locked" | "service.in_start" | "service.ez_adjust" => Some("service.allowed"),
+        _ => None,
+    }
+}
+
+/// Why a change waits for another setting ([`needs`]), given how to read that one's value.
+pub fn held_back(
+    setting: &Setting,
+    value_of: impl FnOnce(&'static Setting) -> Value,
+) -> Option<String> {
+    let needed = find(needs(setting.id)?)?;
+    (value_of(needed) != true).then(|| format!("{}: turn on {} first", setting.name, needed.name))
+}
+
+/// A change another one brings with it: screen time limits are counted with Record watch time,
+/// so turning them on turns it on too.
+pub fn implied(id: &str, value: &Value) -> Option<(&'static str, Value)> {
+    match id {
+        "screen_time.on" if value == true => Some(("home.watch_time", Value::Bool(true))),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1477,6 +2119,60 @@ mod tests {
         changes.insert("nope.x".into(), json!(1));
         assert!(check_changes(&changes).is_err());
         assert!(check_changes(&Default::default()).is_err());
+    }
+
+    #[test]
+    fn the_service_menu_waits_for_allow_opening() {
+        let open = find("service.in_start").unwrap();
+        assert!(open.destructive() && open.root);
+        let file = |prefs: Value| move |s: &'static Setting| pref_value(&prefs, s);
+        assert_eq!(
+            held_back(open, file(json!({}))).as_deref(),
+            Some("Open In Start: turn on Allow opening first")
+        );
+        let locked = find("service.locked").unwrap();
+        assert!(held_back(locked, file(json!({"service_menu": false}))).is_some());
+        assert_eq!(held_back(open, file(json!({"service_menu": true}))), None);
+        // Allowing it waits for nothing.
+        let allowed = find("service.allowed").unwrap();
+        assert_eq!(held_back(allowed, file(json!({}))), None);
+        for s in on_page(Page::ServiceMenu) {
+            assert!(
+                s.id == "service.allowed" || needs(s.id).is_some(),
+                "{}",
+                s.id
+            );
+        }
+    }
+
+    #[test]
+    fn screen_time_limits_bring_watch_time_with_them() {
+        let mut changes = std::collections::BTreeMap::new();
+        changes.insert("screen_time.on".into(), json!(true));
+        let checked = check_changes(&changes).unwrap();
+        let ids: Vec<&str> = checked.iter().map(|(s, _)| s.id).collect();
+        assert_eq!(ids, ["home.watch_time", "screen_time.on"]);
+        // Asked for together, the person's own choice stands.
+        changes.insert("home.watch_time".into(), json!(false));
+        let checked = check_changes(&changes).unwrap();
+        assert_eq!(checked[0].1, json!(false));
+        changes.clear();
+        changes.insert("screen_time.on".into(), json!(false));
+        assert_eq!(check_changes(&changes).unwrap().len(), 1);
+        // An app limit takes an input or an installed app, never Splendid's own words.
+        let app = find("screen_time.app_1").unwrap();
+        assert_eq!(
+            app.check(&json!("com.webos.app.hdmi2")).unwrap(),
+            json!("com.webos.app.hdmi2")
+        );
+        assert_eq!(app.check(&json!("NOTHING")).unwrap(), json!("nothing"));
+        assert!(app.check(&json!("splendid")).is_err());
+        assert_eq!(
+            on_page(Page::ScreenTime)
+                .filter(|s| matches!(s.kind, Kind::App { .. }))
+                .count(),
+            APP_LIMIT_SLOTS
+        );
     }
 
     #[test]

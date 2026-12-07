@@ -22,6 +22,10 @@ thread_local! {
 pub(super) fn set_now(now: OffsetDateTime) {
     NOW.with(|n| n.set(Some(now)));
 }
+/// The frame's wall clock (the system's, before the first frame).
+pub(super) fn now() -> OffsetDateTime {
+    NOW.with(Cell::get).unwrap_or_else(OffsetDateTime::now_utc)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Art {

@@ -1,10 +1,12 @@
 mod addons;
 mod aerial_video;
+mod ambient;
 mod app_artwork;
 mod branding;
 mod continue_watching;
 mod diagnostics;
 mod font;
+mod game;
 mod home_care;
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 mod hw_wallpaper;
@@ -25,13 +27,18 @@ mod playback;
 mod player;
 mod player_backend;
 mod plex;
+mod privacy;
 mod raster;
 mod ratings;
 mod remote_buttons;
 mod renderer;
 mod safety_link;
+mod saver;
+mod screen_time;
+mod screensaver;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
+mod service_menu;
 mod setup;
 mod shared_settings;
 mod smart_home;
@@ -271,6 +278,7 @@ fn effects(
             }
             Effect::Root(change) => platform.send(Request::Root(change)),
             Effect::Tv(change) => platform.send(Request::Tv(change)),
+            Effect::Ambient(change) => platform.send(Request::Ambient(change)),
             Effect::Running(close) => platform.send(Request::Running(close)),
             Effect::Uninstall(id) => platform.send(Request::Uninstall(id)),
             Effect::IdleOff => platform.send(Request::IdleOff),
@@ -1995,6 +2003,9 @@ fn run() -> Result<(), String> {
     heartbeat.tick(0);
     let mut telemetry_reader = safety_link::TelemetryReader::default();
     let mut remote_at: Option<Instant> = None;
+    let mut privacy_at: Option<Instant> = None;
+    let mut game_at: Option<Instant> = None;
+    let mut screen_time_at: Option<Instant> = None;
     let mut telemetry_at: Option<Instant> = None;
     let mut safety_at: Option<Instant> = None;
     let mut remote_settings = shared_settings::Remote::default();
@@ -2558,6 +2569,7 @@ fn run() -> Result<(), String> {
     let mut last_frame = Instant::now();
     let mut last_sky_frame = Instant::now();
     let mut last_art_frame = Instant::now();
+    let mut last_saver_frame = Instant::now();
     let mut last_minute = None;
     let mut frame = 0u64;
     let mut visible = true;
@@ -2728,7 +2740,9 @@ fn run() -> Result<(), String> {
                 && state.effective_background() == "video"
                 && state.playback.is_none()
                 // Handed over to the TV's screen saver until the next key.
-                && !state.rested;
+                && !state.rested
+                // Under a drawn screensaver nothing of it would show.
+                && !state.saver.as_ref().is_some_and(saver::Showing::covers);
             let requested = enabled.then_some(state.preferences.video_index);
             if !enabled {
                 state.video_frame_ready = false;
@@ -2917,6 +2931,15 @@ fn run() -> Result<(), String> {
                         state.notify(format!("The TV refused: {error}"));
                     }
                     state.tv = Some(tv);
+                    state.dirty = true;
+                }
+                Response::Ambient(tv, error) => {
+                    if let Some(error) = error {
+                        eprintln!("Splendid ambient light: {error}");
+                        state.notify(error);
+                    }
+                    state.ambient_light = Some(tv);
+                    state.ambient_light_busy = None;
                     state.dirty = true;
                 }
                 Response::Safety(word, result) => {
@@ -3108,6 +3131,9 @@ fn run() -> Result<(), String> {
             visible,
         );
         remote_buttons::tick(&mut state, run_dir.as_deref(), &mut remote_at);
+        privacy::tick(&mut state, run_dir.as_deref(), &mut privacy_at);
+        game::tick(&mut state, run_dir.as_deref(), &mut game_at);
+        screen_time::tick(&mut state, run_dir.as_deref(), &mut screen_time_at);
         if safety_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
             safety_at = Some(Instant::now());
             let status = safety_link::read_status(run_dir.as_deref());
@@ -3253,11 +3279,12 @@ fn run() -> Result<(), String> {
             // press that would pair with it never reached the handlers.
             if state.ambient_on() {
                 let wake = match &event {
-                    // Left and Right reach direction(), which flips the clip.
+                    // Left and Right reach direction(), which flips the clip (not under a
+                    // drawn screensaver, which any key ends).
                     Event::KeyDown {
                         keycode: Some(Keycode::Left | Keycode::Right),
                         ..
-                    } => false,
+                    } => state.saver.is_some(),
                     Event::KeyDown { .. }
                     | Event::MouseButtonDown { .. }
                     | Event::MouseWheel { .. }
@@ -3378,6 +3405,9 @@ fn run() -> Result<(), String> {
                 } if window_id == window.id() => match win_event {
                     WindowEvent::Hidden | WindowEvent::Minimized => {
                         visible = false;
+                        state.on_screen = false;
+                        // Behind an app or LG's screen saver: nothing of Splendid's shows.
+                        state.saver = None;
                         ui_sound.close();
                         press = None;
                         drag = None;
@@ -3390,6 +3420,7 @@ fn run() -> Result<(), String> {
                     WindowEvent::Shown | WindowEvent::Restored | WindowEvent::FocusGained => {
                         let was_hidden = !visible;
                         visible = true;
+                        state.on_screen = true;
                         // Back in front (from an app or the TV's screen saver) counts as use.
                         state.input_seen();
                         state.dirty = true;
@@ -4024,7 +4055,15 @@ fn run() -> Result<(), String> {
         let art_running = visible
             && state.page == state::Page::Settings
             && state.settings_art_live
-            && !state.preferences.reduced_motion;
+            && !state.preferences.reduced_motion
+            && state.saver.is_none();
+        // A drawn screensaver: 30 frames a second is enough (GlassHouse measured more costing
+        // more CPU than the motion gained).
+        let saver_running = visible && state.saver.is_some();
+        if saver_running && last_saver_frame.elapsed() >= Duration::from_millis(33) {
+            last_saver_frame = Instant::now();
+            state.dirty = true;
+        }
         if art_running && last_art_frame.elapsed() >= Duration::from_millis(15) {
             last_art_frame = Instant::now();
             state.dirty = true;
@@ -4309,6 +4348,8 @@ fn run() -> Result<(), String> {
             || options.profile_frames.is_some()
         {
             0
+        } else if saver_running {
+            33
         } else if art_running {
             15
         } else if sky_running {
