@@ -561,6 +561,61 @@ fn home_inputs_are_header_circles_left_of_settings() {
     }
 }
 #[test]
+fn tv_boxes_have_their_own_input_icon() {
+    // The icon Home draws for an input the TV names `title`, renamed to `custom` if given.
+    let icon = |title: &str, custom: Option<&str>| {
+        let mut state = ready();
+        let id = "com.webos.app.hdmi1";
+        let mut inventory = demo_inventory();
+        inventory.inputs = vec![Input {
+            id: id.into(),
+            title: title.into(),
+            port: "HDMI 1".into(),
+            connected: Some(true),
+            signal: None,
+            cec: true,
+        }];
+        state.set_inventory(inventory, None);
+        state
+            .preferences
+            .input_modes
+            .insert(id.into(), InputMode::On);
+        if let Some(name) = custom {
+            state.preferences.set_input_name(id, name);
+        }
+        scene(&state)
+            .draw
+            .iter()
+            .find_map(|draw| match draw {
+                crate::renderer::Draw::TintedImage(path, ..) => path
+                    .split("ui-icons/input-")
+                    .nth(1)?
+                    .strip_suffix(".lvec")
+                    .map(str::to_owned),
+                _ => None,
+            })
+            .expect("an input icon")
+    };
+    for title in [
+        "Sky Q",
+        "TV Box",
+        "Humax",
+        "TiVo",
+        "Android TV",
+        "Set-top box",
+        "STB",
+    ] {
+        assert_eq!(icon(title, None), "set-top-box", "{title}");
+    }
+    assert_eq!(icon("HDMI 1", Some("Cable box")), "set-top-box");
+    // The other kinds keep theirs; an unknown device keeps the HDMI icon.
+    assert_eq!(icon("Fire TV Stick", None), "streamer");
+    assert_eq!(icon("Xbox Series X", None), "console");
+    assert_eq!(icon("Apple TV", None), "apple-tv");
+    assert_eq!(icon("HDMI 1", None), "hdmi");
+}
+
+#[test]
 fn gallery_and_grid_navigation_scroll_to_keep_focus_visible() {
     let mut state = ready();
     state.open(2);
@@ -1761,7 +1816,10 @@ fn video_storage_migrates_old_mask_without_touching_other_fields() {
     data.remove("video_shuffle_seed");
     data.insert("video_sources_mask".into(), json!(4));
     data.insert("greeting_name".into(), json!("Tester"));
-    data.insert("input_names".into(), json!({"com.webos.app.hdmi1":"BEAST"}));
+    data.insert(
+        "input_names".into(),
+        json!({"com.webos.app.hdmi1":"Desk PC"}),
+    );
     let path = std::env::temp_dir().join(format!(
         "splendid-round03-migrate-{}.json",
         std::process::id()
@@ -1778,7 +1836,7 @@ fn video_storage_migrates_old_mask_without_touching_other_fields() {
             .input_names
             .get("com.webos.app.hdmi1")
             .map(String::as_str),
-        Some("BEAST")
+        Some("Desk PC")
     );
     assert!(migrated.video_shuffle);
     storage::save(&path, &migrated).unwrap();
@@ -4195,6 +4253,60 @@ fn only_a_first_start_without_settings_asks_for_the_setup() {
     };
     storage::save(&path, &pending).unwrap();
     assert!(storage::load(&path).unwrap().setup_pending);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn the_old_default_input_names_go_once_and_detected_names_show() {
+    let directory =
+        std::env::temp_dir().join(format!("splendid-input-names-{}", std::process::id()));
+    let path = directory.join("preferences.json");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    // A file from a build that saved "BEAST" and "Apple TV" at every start, beside a name the
+    // user typed for HDMI 3.
+    let mut saved = serde_json::to_value(Preferences::default()).unwrap();
+    saved
+        .as_object_mut()
+        .unwrap()
+        .remove("old_input_names_dropped");
+    saved["input_names"] = json!({
+        "com.webos.app.hdmi1": "BEAST",
+        "com.webos.app.hdmi2": "Apple TV",
+        "com.webos.app.hdmi3": "Sky Q",
+    });
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let loaded = storage::load(&path).unwrap();
+    assert_eq!(
+        loaded.input_names,
+        BTreeMap::from([("com.webos.app.hdmi3".into(), "Sky Q".into())])
+    );
+    // Until renamed, an input shows what the TV detects: its HDMI-CEC device, else LG's label.
+    let inputs = normalize_inputs(&json!([
+        {"appId": "com.webos.app.hdmi1", "id": "HDMI_1", "port": 1, "label": "HDMI 1",
+         "subList": [{"id": "SIMPLINK", "osdName": "Fire TV Stick", "depth": 1}]},
+        {"appId": "com.webos.app.hdmi2", "id": "HDMI_2", "port": 2, "label": "HDMI 2"},
+    ]))
+    .unwrap();
+    assert_eq!(loaded.input_title(&inputs[0]), "Fire TV Stick");
+    assert_eq!(loaded.input_title(&inputs[1]), "HDMI 2");
+    // Saved, they stay out; the same name typed in afterwards is kept.
+    storage::save(&path, &loaded).unwrap();
+    let mut loaded = storage::load(&path).unwrap();
+    assert!(!loaded.input_names.contains_key("com.webos.app.hdmi1"));
+    assert!(loaded.set_input_name("com.webos.app.hdmi1", "BEAST"));
+    storage::save(&path, &loaded).unwrap();
+    assert_eq!(
+        storage::load(&path)
+            .unwrap()
+            .input_names
+            .get("com.webos.app.hdmi1")
+            .map(String::as_str),
+        Some("BEAST")
+    );
+    // A first start has nothing to take out.
+    let _ = std::fs::remove_file(&path);
+    assert!(storage::load(&path).unwrap().old_input_names_dropped);
     std::fs::remove_dir_all(directory).unwrap();
 }
 

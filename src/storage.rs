@@ -368,11 +368,14 @@ pub fn load(path: &Path) -> Result<Preferences, String> {
             migrate_selection(&bytes, &mut preferences);
             preferences.sanitize();
             preferences.as_read = AsRead::new(&bytes, &preferences);
+            // After `as_read`, so the names taken out are saved as changed.
+            preferences.drop_old_input_names();
             Ok(preferences)
         }
         // No settings file: a first start, which opens the setup.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Preferences {
             setup_pending: true,
+            old_input_names_dropped: true,
             ..Preferences::default()
         }),
         Err(e) => Err(format!("Preferences could not be read: {e}")),
@@ -392,7 +395,10 @@ pub fn load_or_recover(path: &Path) -> (Preferences, Option<String>) {
     eprintln!("Splendid: {error}");
     let Ok(bytes) = read_file(path, PREFERENCES_MAX) else {
         return (
-            Preferences::default(),
+            Preferences {
+                old_input_names_dropped: true,
+                ..Preferences::default()
+            },
             Some("Settings could not be read: Splendid started with its defaults".into()),
         );
     };
@@ -404,6 +410,7 @@ pub fn load_or_recover(path: &Path) -> (Preferences, Option<String>) {
     migrate_selection(&bytes, &mut preferences);
     preferences.sanitize();
     preferences.as_read = AsRead::new(&bytes, &preferences);
+    preferences.drop_old_input_names();
     let note = if kept_in_file {
         "Some settings could not be read: Splendid uses its defaults for them and keeps them for the version that saved them"
     } else if kept_copy {
