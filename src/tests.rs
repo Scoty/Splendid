@@ -5889,6 +5889,7 @@ fn signing_out_of_jellyfin_on_continue_watching_drops_its_titles() {
             ..Default::default()
         },
     )];
+    state.continue_app = Some(crate::continue_watching::JELLYFIN_APP.into());
     crate::continue_watching::rebuild(&mut state);
     assert_eq!(state.continue_items.len(), 1);
     state.open(2);
@@ -5923,26 +5924,94 @@ fn continue_watching_page_offers_the_jellyfin_sign_in() {
     );
 }
 
-#[test]
-fn continue_watching_gets_its_app_cards_once_the_app_list_comes() {
-    // As at start: what was played is read before the TV has listed its apps.
-    let mut state = State::new(Preferences::default());
+/// Two unfinished YouTube videos this TV played, with their titles.
+fn youtube_watched(state: &mut State) {
+    use crate::continue_watching::{Video, VideoInfo};
     let now = crate::continue_watching::now();
-    state
-        .continue_sources
-        .played
-        .insert("netflix".into(), now - 3600);
-    state
-        .continue_sources
-        .played
-        .insert("youtube.leanback.v4".into(), now - 60);
+    for (id, at) in [("aaaaaaaaaaa", now - 60), ("bbbbbbbbbbb", now - 600)] {
+        state.continue_sources.youtube_local.push(Video {
+            id: id.into(),
+            position: 120.,
+            duration: 600.,
+            at,
+            percent: None,
+        });
+        state.continue_sources.youtube_info.insert(
+            id.into(),
+            VideoInfo {
+                title: format!("Video {id}"),
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[test]
+fn continue_watching_shows_only_the_titles_of_the_favorite_in_focus() {
+    let mut state = ready();
+    youtube_watched(&mut state);
+    state.change_focus(Target::App("netflix".into()));
     crate::continue_watching::rebuild(&mut state);
+    // Netflix shares nothing: no row.
     assert!(state.continue_items.is_empty());
-    state.set_inventory(demo_inventory(), None);
+    assert!(!state.continue_row_first());
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::App("youtube.leanback.v4".into()));
     let titles: Vec<_> = state
         .continue_items
         .iter()
         .map(|i| i.title.as_str())
         .collect();
-    assert_eq!(titles, ["YouTube", "Netflix"]);
+    assert_eq!(titles, ["Video aaaaaaaaaaa", "Video bbbbbbbbbbb"]);
+    assert!(state.continue_row_first());
+    // The new titles fade in, then nothing moves.
+    let at = state.continue_changed.expect("fades in");
+    state.continue_changed = Some(at - std::time::Duration::from_secs(1));
+    state.tick();
+    assert_eq!(state.continue_changed, None);
+    // Down lands on the title watched last; in the row the titles stay.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::StackCard(0, 0));
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::StackCard(0, 1));
+    assert_eq!(state.continue_items.len(), 2);
+    // Up from the first card goes back to YouTube, not to Netflix above it.
+    state.direction(Direction::Left, &controls(&state));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::App("youtube.leanback.v4".into()));
+    // An app without titles (GeForce NOW, Prime Video…) hides the row again.
+    state.direction(Direction::Right, &controls(&state));
+    assert!(state.continue_items.is_empty());
+}
+
+#[test]
+fn continue_watching_follows_the_pointer_once_it_rests_on_a_tile() {
+    let mut state = ready();
+    youtube_watched(&mut state);
+    state.change_focus(Target::App("youtube.leanback.v4".into()));
+    assert_eq!(state.continue_items.len(), 2);
+    // Passing over Netflix on the way down to the row leaves it as it is.
+    state.pointer_focus(Target::App("netflix".into()));
+    state.tick();
+    assert_eq!(state.continue_items.len(), 2);
+    state.continue_focus_at -= crate::continue_watching::POINTER_REST;
+    state.tick();
+    assert!(state.continue_items.is_empty());
+    assert_eq!(state.continue_app.as_deref(), Some("netflix"));
+}
+
+#[test]
+fn continue_watching_follows_the_first_favorite_once_the_app_list_comes() {
+    // As at start: YouTube's record is read before the TV has listed its apps.
+    let mut state = State::new(Preferences {
+        favorites: Some(vec!["youtube.leanback.v4".into(), "netflix".into()]),
+        ..Preferences::default()
+    });
+    state.loading = true;
+    youtube_watched(&mut state);
+    crate::continue_watching::rebuild(&mut state);
+    assert!(state.continue_items.is_empty());
+    state.set_inventory(demo_inventory(), None);
+    assert_eq!(state.focus, Target::App("youtube.leanback.v4".into()));
+    assert_eq!(state.continue_items.len(), 2);
 }

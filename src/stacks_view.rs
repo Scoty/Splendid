@@ -6,20 +6,31 @@ use crate::stacks::{CardShape, StackItem};
 const CARD_RADIUS: f32 = crate::view::TILE_RADIUS;
 
 /// (title, source, shape, cards, ends with View Library, is Continue watching), top to bottom.
-type Row = (String, &'static str, CardShape, Vec<StackItem>, bool, bool);
+type Row = (String, String, CardShape, Vec<StackItem>, bool, bool);
 
 fn rows(state: &State) -> Vec<Row> {
     let mut rows = Vec::new();
     for (i, stack) in crate::stacks::visible_rows(state) {
         let mut items = crate::stacks::items(state, i).to_vec();
         items.truncate(crate::stacks::HOME_ROW_MAX);
+        let watching = i == crate::continue_watching::STACK;
+        // Continue watching holds one app's titles: its name stands beside the title.
+        let source = if watching {
+            state
+                .continue_app
+                .as_ref()
+                .and_then(|id| state.inventory.apps.iter().find(|a| &a.id == id))
+                .map_or_else(String::new, |app| app.title.clone())
+        } else {
+            source_label(&stack.source).to_owned()
+        };
         rows.push((
             stack.name.clone(),
-            source_label(&stack.source),
+            source,
             stack.shape,
             items,
             crate::stacks::has_library(&stack.source),
-            i == crate::continue_watching::STACK,
+            watching,
         ));
     }
     // Desktop-only design QA: SPLENDID_STACK_PREVIEW=1 shows placeholder "New" and "Popular" rows.
@@ -27,7 +38,7 @@ fn rows(state: &State) -> Vec<Row> {
     if rows.is_empty() && std::env::var_os("SPLENDID_STACK_PREVIEW").is_some() {
         rows.push((
             "Continue Watching".into(),
-            "Jellyfin",
+            "Jellyfin".into(),
             CardShape::Poster,
             vec![StackItem::default(); 12],
             true,
@@ -35,7 +46,7 @@ fn rows(state: &State) -> Vec<Row> {
         ));
         rows.push((
             "Popular Movies".into(),
-            "Media",
+            "Media".into(),
             CardShape::Poster,
             vec![StackItem::default(); 12],
             true,
@@ -57,7 +68,7 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
         }
         let row_start = out.draw.len();
         let title_start = out.draw.len();
-        stack_title(out, assets, &name, source, y);
+        stack_title(out, assets, &name, &source, y);
         out.enter(title_start, state, 0.36 + 0.12 * row as f32, 22.);
         let (w, h) = shape.size();
         let card_y = y + SECTION_TITLE_H + SECTION_TITLE_GAP;
@@ -94,17 +105,8 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
             let meta = item
                 .filter(|_| watching)
                 .and_then(|i| state.continue_meta.get(&i.id));
-            let app = meta
-                .and_then(|m| m.app_id.as_deref())
-                .and_then(|id| state.inventory.apps.iter().find(|a| a.id == id));
             if item.is_none() {
                 library_card(out, assets, r, f);
-            } else if let Some(app) = app {
-                crate::view::app_surface(out, assets, app, r);
-                // The mark at a Favorites tile's size (a little larger), centred on the card.
-                let (w, h) = (r.w * 0.6, r.w * 0.6 * 152. / 268.);
-                let mark = Rect::new(r.x + (r.w - w) / 2., r.y + (r.h - h) / 2. - 8., w, h);
-                crate::view::app_logo(out, assets, app, mark, state.preferences.language);
             } else if let Some(path) = item.and_then(|i| i.poster.as_ref()) {
                 out.draw.push(Draw::TintedImage(
                     path.clone(),
@@ -125,7 +127,7 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
                 );
             }
             if let (Some(meta), Some(it)) = (meta, item) {
-                watching_overlay(out, assets, state, r, it, meta, app.is_some());
+                watching_overlay(out, assets, state, r, it, meta, &source);
             } else if item.is_some_and(|it| it.poster.is_none()) {
                 let it = item.unwrap();
                 out.text(
@@ -146,6 +148,13 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
             out.control(target, rect, true);
             out.input_cascade(start, state, index + row * 2);
         }
+        // Continue watching's titles change with the app in focus: they rise in, briefly.
+        if watching && let Some(at) = state.continue_changed {
+            let t = motion::progress(at.elapsed().as_secs_f32(), crate::continue_watching::FADE);
+            for draw in &mut out.draw[row_start..] {
+                motion::transform(draw, 0., 12. * (1. - t), t);
+            }
+        }
         // Clean wallpaper mode: rows drop away one after another.
         // Row after row, each card a beat after the one to its left.
         crate::view::ambient_move(
@@ -160,8 +169,9 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
     out.page_bottom = out.page_bottom.max(y - 48.);
 }
 
-/// Continue watching: title, where it is and how far it got, over the card's lower part. App
-/// cards (apps that share no titles) say when the app was last used instead.
+/// Continue watching: title, where it is and how far it got, over the card's lower part. The
+/// row's title names the app; a card that opens elsewhere (a Litefin row's title without a TMDB
+/// id opens Splendid's Jellyfin page) says where.
 fn watching_overlay(
     out: &mut Scene,
     assets: &Assets,
@@ -169,23 +179,8 @@ fn watching_overlay(
     r: Rect,
     item: &StackItem,
     meta: &crate::continue_watching::Meta,
-    app_card: bool,
+    row_app: &str,
 ) {
-    if app_card {
-        let label = format!("Continue in {}", meta.app);
-        let style = TextStyle::new(20.).weight(600);
-        let w = assets.width(&label, style) + 28.;
-        let pill = Rect::new(r.x + 16., r.y + r.h - 50., w, 34.);
-        out.shape(pill, 17., c(0x000000, 0.45));
-        out.text(
-            &label,
-            line_box(pill, style),
-            style,
-            c(0xffffff, 0.92),
-            true,
-        );
-        return;
-    }
     let shade = Rect::new(r.x, r.y + r.h * 0.38, r.w, r.h * 0.62);
     out.draw.push(Draw::RoundedGradient(
         shade,
@@ -214,18 +209,25 @@ fn watching_overlay(
         y -= 8.;
     }
     let small = TextStyle::new(19.).weight(500);
-    let second = if meta.detail.is_empty() {
+    let second = if meta.app == row_app || meta.app.is_empty() {
+        meta.detail.clone()
+    } else if meta.detail.is_empty() {
         meta.app.clone()
     } else {
         format!("{}  ·  {}", meta.app, meta.detail)
     };
-    out.text(
-        &second,
-        Rect::new(x, y - 24., w, 26.),
-        small,
-        c(0xffffff, 0.72),
-        false,
-    );
+    if second.is_empty() {
+        // The title takes the second line's place.
+        y += 24.;
+    } else {
+        out.text(
+            &second,
+            Rect::new(x, y - 24., w, 26.),
+            small,
+            c(0xffffff, 0.72),
+            false,
+        );
+    }
     out.text(
         &item.title,
         Rect::new(x, y - 62., w, 36.),

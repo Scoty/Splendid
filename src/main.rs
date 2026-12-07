@@ -380,7 +380,6 @@ fn effects(
             }
             Effect::ForgetPlayed => {
                 state.preferences.played.clear();
-                state.continue_sources.played.clear();
                 state.continue_sources.youtube_local.clear();
                 let _ = storage::save(preferences, &state.preferences);
                 safety_link::request(
@@ -1635,8 +1634,8 @@ fn youtube_info_service() -> &'static continue_watching::InfoService {
     })
 }
 
-/// Continue watching: what the root helper recorded, the servers' unfinished titles and
-/// YouTube titles still unknown; the row is rebuilt as each arrives.
+/// Continue watching: the YouTube videos the root helper recorded, the servers' unfinished
+/// titles and YouTube titles still unknown; the row is rebuilt as each arrives.
 fn continue_refresh(state: &mut State) {
     let dir = continue_watching::state_dir(cfg!(feature = "webos"));
     if !state.addon_on(addons::Addon::ContinueWatching) {
@@ -1644,7 +1643,6 @@ fn continue_refresh(state: &mut State) {
         state.continue_meta.clear();
         return;
     }
-    state.continue_sources.played = continue_watching::read_played(dir.as_deref());
     state.continue_sources.youtube_local = continue_watching::read_youtube(dir.as_deref());
     if state.preferences.jellyfin.linked() && state.addon_on(addons::Addon::Jellyfin) {
         jellyfin_service().send(jellyfin::Command::Continue(

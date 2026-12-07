@@ -125,7 +125,7 @@ impl Addon {
             Addon::ContinueWatching => Info {
                 id: "continue-watching",
                 name: "Continue watching",
-                summary: "Unfinished titles from your apps, on Home",
+                summary: "Unfinished titles of the Favorites app you are on",
                 cost: "Notes the app in front · every 5 s",
                 group: Group::Media,
                 default_on: true,
