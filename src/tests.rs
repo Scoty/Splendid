@@ -4577,6 +4577,66 @@ fn the_privacy_step_lists_lg_data_and_ad_servers_after_unwanted_apps() {
 }
 
 #[test]
+fn splendid_as_home_is_the_last_step_and_takes_over_on_ok() {
+    let mut state = ready();
+    state.preferences.setup_pending = true;
+    // Not offered without the root helper, nor where the takeover isn't supported.
+    assert!(!state.setup_steps().contains(&crate::setup::Step::Home));
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        release: Some("webOS TV release 9.2.0".into()),
+        ..Default::default()
+    });
+    assert!(!state.setup_steps().contains(&crate::setup::Step::Home));
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        release: Some("webOS TV release 11.2.0".into()),
+        ..Default::default()
+    });
+    assert_eq!(state.setup_steps().last(), Some(&crate::setup::Step::Home));
+    state.open_setup(false);
+    while state.setup.as_ref().unwrap().step != crate::setup::Step::Favorites {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Favorites is no longer the end: Continue, not Done.
+    state.focus = Target::SetupNext;
+    assert!(state.activate().is_empty());
+    assert_eq!(
+        state.setup.as_ref().map(|s| s.step),
+        Some(crate::setup::Step::Home)
+    );
+    // Not Home yet: focus on LG's Home, the current choice, and the preview says so.
+    assert_eq!(state.focus, Target::SetupChoice(1));
+    assert!(!state.setup_shown_home());
+    state.focus = Target::SetupChoice(0);
+    assert!(state.setup_shown_home());
+    assert!(state.setup_preview_pending());
+    assert_eq!(state.activate(), vec![Effect::Safety("enable")]);
+    // The helper says it took over: nothing is pending, and Done ends the setup.
+    state.safety.as_mut().unwrap().enabled = true;
+    assert!(!state.setup_preview_pending());
+    assert!(state.activate().is_empty());
+    state.focus = Target::SetupNext;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.setup.is_none());
+    assert!(!state.preferences.setup_pending);
+}
+
+#[test]
+fn giving_home_back_to_lg_in_the_setup_asks_twice() {
+    let mut state = ready();
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        enabled: true,
+        release: Some("webOS TV release 10.1.0".into()),
+        ..Default::default()
+    });
+    state.open_setup_step(crate::setup::Step::Home, Target::Setting(0));
+    assert_eq!(state.focus, Target::SetupChoice(0));
+    state.focus = Target::SetupChoice(1);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.activate(), vec![Effect::Safety("disable")]);
+}
+
+#[test]
 fn first_setup_cannot_be_backed_out_of_but_can_be_skipped() {
     let mut state = ready();
     state.preferences.setup_pending = true;
@@ -4673,8 +4733,12 @@ fn setup_preview_follows_focus_and_says_when_ok_would_choose() {
     // Every step draws its preview without a control of its own.
     for step in 0..crate::setup::Step::ALL.len() {
         let mut state = ready();
-        // The root helper's privacy step is a step too.
+        // The root helper's privacy step and Splendid as Home are steps too.
         state.unwanted = Some(Default::default());
+        state.safety = Some(crate::safety_link::SafetyStatus {
+            release: Some("webOS TV release 11.2.0".into()),
+            ..Default::default()
+        });
         state.open_setup(false);
         for _ in 0..step {
             state.focus = Target::SetupNext;

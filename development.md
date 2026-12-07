@@ -129,8 +129,8 @@ System text events update app/location queries; Done/Back stops editing and rest
 
 Splendid opens a short setup over Home when it starts without a settings file (a fresh install):
 language, navigation sounds (on or off), the greeting (Classic or Rude, and an optional name),
-the 12- or 24-hour clock, the weather place and unit, Home Assistant, privacy and the favorite apps.
-Each choice is saved as it is made. Done or
+the 12- or 24-hour clock, the weather place and unit, Home Assistant, privacy, the favorite apps and
+Splendid as Home. Each choice is saved as it is made. Done or
 **Skip setup** clears `setup_pending` in `preferences.json`, so it never opens again by itself; a
 file saved before the setup existed has no such key and reads as done, so an update never asks.
 Each step is laid out like Settings: on the left a glass panel previews only that step's setting
@@ -149,6 +149,9 @@ crypto and **Block unwanted apps** first, then what LG collects (viewing informa
 usage reports, log uploads) and **Block LG's ad servers**, the same settings as Settings › System ›
 Privacy. Four rows show at a time and the list scrolls with focus; apps the first check finds take
 focus. Opened alone from Settings › System › Privacy, the step shows only the apps.
+**Splendid as Home** is the last step where the takeover is supported (the root helper on webOS 25
+or 26, or root without the helper yet). OK on Splendid as Home takes Home over as Settings › System
+› Splendid as Home does; giving Home back to LG asks for a second OK.
 The favorite apps step shows Home's row, at two thirds of its size, in a tray above the grid. The
 previews are still between changes (a 0.18 s fade on a new value), so the setup does not animate
 while idle, and nothing is fetched for a place that is only in focus.

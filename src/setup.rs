@@ -1,12 +1,13 @@
 //! Setup: a few questions over Home (language, navigation sounds, greeting, clock, weather
-//! place, Home Assistant, privacy and unwanted apps, favorite apps).
+//! place, Home Assistant, privacy and unwanted apps, favorite apps, Splendid as Home).
 //! It opens on the first start, when there is no settings file yet, and again from Settings ›
 //! General › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
 //! setup left halfway keeps what was picked; finishing or skipping it marks it done.
 //!
 //! The privacy step (what LG collects, LG's ad servers, and the unwanted apps check of
 //! `src/unwanted.rs`) is a step while the root helper runs; the unwanted apps check alone opens
-//! from Settings › System › Privacy › Found on this TV.
+//! from Settings › System › Privacy › Found on this TV. Splendid as Home is the last step on a
+//! rooted TV whose webOS allows Home takeover.
 use crate::i18n::Language;
 use crate::model::App;
 use crate::smart_home::Command;
@@ -52,10 +53,12 @@ pub enum Step {
     /// servers. Opened alone from Settings, only the unwanted apps check.
     Unwanted,
     Favorites,
+    /// Splendid as Home: Splendid takes over the Home button, or LG's Home stays.
+    Home,
 }
 
 impl Step {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Welcome,
         Self::Sounds,
         Self::Greeting,
@@ -64,6 +67,7 @@ impl Step {
         Self::HomeAssistant,
         Self::Unwanted,
         Self::Favorites,
+        Self::Home,
     ];
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
@@ -222,7 +226,7 @@ impl State {
     }
 
     /// The steps this setup goes through: Home Assistant only while its add-on is on, privacy
-    /// only while the root helper runs.
+    /// only while the root helper runs, Splendid as Home only where it can be.
     pub fn setup_steps(&self) -> Vec<Step> {
         if let Some(only) = self.setup.as_ref().and_then(|s| s.only) {
             return vec![only];
@@ -232,9 +236,24 @@ impl State {
             .filter(|step| match step {
                 Step::HomeAssistant => self.addon_on(crate::addons::Addon::SmartHome),
                 Step::Unwanted => self.safety.is_some() || self.unwanted.is_some(),
+                Step::Home => self.setup_home_offered(),
                 _ => true,
             })
             .collect()
+    }
+
+    /// Splendid as Home can be offered: a rooted TV (the root helper runs, or root features
+    /// answer) whose webOS allows Home takeover, as far as the helper says.
+    pub fn setup_home_offered(&self) -> bool {
+        match &self.safety {
+            Some(status) => status.takeover_supported(),
+            None => self.root.is_some(),
+        }
+    }
+
+    /// Splendid is Home now (or is becoming it).
+    pub fn setup_home_on(&self) -> bool {
+        self.safety.as_ref().is_some_and(|status| status.enabled)
     }
 
     /// The privacy step opened in the setup, not alone from Settings: it lists what LG collects
@@ -312,6 +331,7 @@ impl State {
             Step::Unwanted => Target::SetupNext,
             Step::Favorites if self.setup_apps().is_empty() => Target::SetupNext,
             Step::Favorites => Target::SetupApp(setup.grid_focus.min(self.setup_apps().len() - 1)),
+            Step::Home => Target::SetupChoice(usize::from(!self.setup_home_on())),
         }
     }
 
@@ -428,8 +448,15 @@ impl State {
                 matches!(self.focus, Target::SetupPlace(_))
                     || self.setup_shown_unit() != self.preferences.temperature_unit
             }
+            Step::Home => self.setup_shown_home() != self.setup_home_on(),
             Step::HomeAssistant | Step::Unwanted | Step::Favorites => false,
         }
+    }
+
+    /// Splendid as Home: the choice in focus (Splendid first, LG's Home second), else Home now.
+    pub fn setup_shown_home(&self) -> bool {
+        self.setup_focused_choice(Step::Home)
+            .map_or(self.setup_home_on(), |index| index == 0)
     }
 
     /// Identity of what the step's preview shows; a change fades it in. Typing a name is
@@ -467,6 +494,7 @@ impl State {
                 }
             }
             Step::Favorites => self.setup_chosen().hash(&mut h),
+            Step::Home => self.setup_shown_home().hash(&mut h),
         }
         Some((step, h.finish()))
     }
@@ -694,6 +722,7 @@ impl State {
                         };
                     }
                     Step::Clock => self.preferences.hour_24 = index == 1,
+                    Step::Home => return Some(self.setup_home_choose(index == 0)),
                     Step::Weather | Step::HomeAssistant | Step::Unwanted | Step::Favorites => {
                         return Some(vec![]);
                     }
@@ -791,6 +820,26 @@ impl State {
             _ => return None,
         };
         Some(effects)
+    }
+
+    /// Splendid as Home chosen (or LG's Home), as Settings › System › Splendid as Home does it:
+    /// taking over at once, giving Home back to LG only on a second OK.
+    fn setup_home_choose(&mut self, splendid: bool) -> Vec<Effect> {
+        let on = self.setup_home_on();
+        if splendid && !on {
+            let language = self.preferences.language;
+            self.notify(language.t("setupHomeMaking"));
+            vec![Effect::Safety("enable")]
+        } else if !splendid && on {
+            let language = self.preferences.language;
+            if self.confirmed(&Target::SetupChoice(1), language.t("setupHomeGiveBack")) {
+                vec![Effect::Safety("disable")]
+            } else {
+                vec![]
+            }
+        } else {
+            vec![]
+        }
     }
 
     /// Back: the step before; on the first step, back to Settings when opened from there. On

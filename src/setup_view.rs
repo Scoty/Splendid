@@ -5,7 +5,8 @@
 //! needs the width for its grid: its preview is a tray with the Home row above the grid. Home
 //! Assistant's step shows its sign-in QR code there until it is signed in. The privacy step
 //! lists what the root helper found, then what LG collects and LG's ad servers, as a list that
-//! keeps the row in focus in view; its preview is the row in focus and what it does.
+//! keeps the row in focus in view; its preview is the row in focus and what it does. Splendid as
+//! Home, the last step on a rooted TV, previews what the Home button will open.
 use super::movie_view::{BUTTON_H, Button, button, button_width, two_state};
 use super::tvos_settings_view::{self, CellContent, LEFT, LEFT_W, PANEL_RADIUS, RIGHT, WIDTH};
 use super::*;
@@ -108,7 +109,8 @@ fn draw(
         frame(out, Rect::new(RIGHT, PANEL_TOP, WIDTH, PANEL_H));
     }
     let switched = setup.step == Step::Favorites
-        || (!setup.forward && state.setup_neighbour(setup.step, true) == Some(Step::Favorites));
+        || (!setup.forward && state.setup_neighbour(setup.step, true) == Some(Step::Favorites))
+        || (setup.forward && state.setup_neighbour(setup.step, false) == Some(Step::Favorites));
     if switched && !reduced && t < 1. {
         out.fade(frames, t, 1.);
     }
@@ -122,6 +124,7 @@ fn draw(
         Step::HomeAssistant => home_assistant(out, state, assets),
         Step::Unwanted => unwanted(out, state, assets),
         Step::Favorites => favorites(out, state, assets, setup),
+        Step::Home => home(out, state, assets),
     }
     let preview_start = out.draw.len();
     preview(out, state, assets, setup.step, now);
@@ -1036,6 +1039,55 @@ fn caption(out: &mut Scene, assets: &Assets, name: &str, detail: &str) {
     );
 }
 
+/// Splendid as Home: Splendid or LG's Home, as Settings › System › Splendid as Home turns it.
+fn home(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    title(
+        out,
+        assets,
+        language.t("setupHomeTitle"),
+        language.t("setupHomeHint"),
+    );
+    let on = state.setup_home_on();
+    for (index, (name, desc, splendid)) in [
+        ("setupHomeSplendid", "setupHomeSplendidDesc", true),
+        ("setupHomeLg", "setupHomeLgDesc", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        row(
+            out,
+            state,
+            assets,
+            Target::SetupChoice(index),
+            ROW_TOP + index as f32 * 116.,
+            104.,
+            CellContent {
+                name: language.t(name),
+                value: None,
+                desc: Some(language.t(desc)),
+                chevron: false,
+                checked: on == splendid,
+                partial: false,
+            },
+        );
+    }
+}
+
+/// What the Home button will open with the choice in focus.
+fn home_preview(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let splendid = state.setup_shown_home();
+    badge(out, state, assets, "tv", STAGE.y + 40., splendid);
+    let what = if splendid {
+        "setupHomeSplendidPreview"
+    } else {
+        "setupHomeLgPreview"
+    };
+    preview_lines(out, assets, language.t(what), STAGE.y + 232.);
+}
+
 /// "Bright Data", or "Crypto miner" in the person's language.
 fn sdk_names(state: &State, families: &[String]) -> String {
     let language = state.preferences.language;
@@ -1299,10 +1351,12 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
         Step::HomeAssistant => "Home Assistant",
         Step::Unwanted => return unwanted_preview(out, state, assets),
         Step::Favorites => return home_row(out, state, assets),
+        Step::Home => language.t("setupHomeName"),
     };
     match step {
         Step::Welcome => language_preview(out, state, assets, now),
         Step::Sounds => sounds_preview(out, state, assets),
+        Step::Home => home_preview(out, state, assets),
         Step::HomeAssistant => ha_preview(out, state, assets),
         Step::Greeting => greeting_preview(out, state, assets, now),
         Step::Clock => clock_preview(out, state, assets, now),
@@ -1331,6 +1385,12 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
     } else if step == Step::HomeAssistant && !state.setup_ha_connected() {
         // How the sign-in goes, as Settings › Smart Home says it.
         state.ha_auth_status.as_str()
+    } else if step == Step::Home {
+        language.t(if state.setup_home_on() {
+            "stateOn"
+        } else {
+            "stateOff"
+        })
     } else {
         language.t("setupOnHome")
     };
@@ -1778,10 +1838,10 @@ fn buttons(out: &mut Scene, state: &State, assets: &Assets, step: Step) {
         (language.t("back"), Target::SetupBack)
     };
     let alone = state.setup.as_ref().is_some_and(|s| s.only.is_some());
+    let last = state.setup_neighbour(step, true).is_none();
     let primary = match step {
         Step::Welcome => language.t("setupStart"),
-        Step::Favorites => language.t("done"),
-        _ if alone => language.t("done"),
+        _ if alone || last => language.t("done"),
         _ => language.t("setupContinue"),
     };
     let items = [

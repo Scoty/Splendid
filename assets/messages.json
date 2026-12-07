@@ -1714,6 +1714,83 @@
     "zh": "应用可照常连接 LG 的广告服务器。",
     "pt": "Os apps alcançam os servidores de anúncios da LG normalmente."
   },
+  "setupHomeTitle": {
+    "en": "Make Splendid your Home?",
+    "de": "Soll Splendid dein Start sein?",
+    "es": "¿Usar Splendid como Inicio?",
+    "zh": "将 Splendid 设为主页？",
+    "pt": "Usar o Splendid como Início?"
+  },
+  "setupHomeHint": {
+    "en": "The Home button opens Splendid instead of LG's Home. LG's Home stays a long press away.",
+    "de": "Die Home-Taste öffnet Splendid statt LGs Start. LGs Start bleibt einen langen Druck entfernt.",
+    "es": "El botón Home abre Splendid en lugar del Inicio de LG. El Inicio de LG queda a una pulsación larga.",
+    "zh": "主页键将打开 Splendid，而不是 LG 主页。长按即可回到 LG 主页。",
+    "pt": "O botão Home abre o Splendid em vez do Início da LG. O Início da LG fica a um toque longo."
+  },
+  "setupHomeSplendid": {
+    "en": "Splendid as Home",
+    "de": "Splendid als Start",
+    "es": "Splendid como Inicio",
+    "zh": "Splendid 作为主页",
+    "pt": "Splendid como Início"
+  },
+  "setupHomeSplendidDesc": {
+    "en": "The Home button opens Splendid",
+    "de": "Die Home-Taste öffnet Splendid",
+    "es": "El botón Home abre Splendid",
+    "zh": "主页键打开 Splendid",
+    "pt": "O botão Home abre o Splendid"
+  },
+  "setupHomeLg": {
+    "en": "LG's Home",
+    "de": "LGs Start",
+    "es": "Inicio de LG",
+    "zh": "LG 主页",
+    "pt": "Início da LG"
+  },
+  "setupHomeLgDesc": {
+    "en": "Open Splendid from LG's app list",
+    "de": "Splendid aus LGs App-Liste öffnen",
+    "es": "Abre Splendid desde la lista de apps de LG",
+    "zh": "从 LG 应用列表打开 Splendid",
+    "pt": "Abra o Splendid pela lista de apps da LG"
+  },
+  "setupHomeSplendidPreview": {
+    "en": "Home opens Splendid, which recovers by itself if something breaks. Hold Home for 1.5 s for LG's Home.",
+    "de": "Home öffnet Splendid, das sich selbst erholt, wenn etwas schiefgeht. Home 1,5 s halten öffnet LGs Start.",
+    "es": "Home abre Splendid, que se recupera solo si algo falla. Mantén Home 1,5 s para el Inicio de LG.",
+    "zh": "按主页键打开 Splendid，出现问题时会自动恢复。长按主页键 1.5 秒进入 LG 主页。",
+    "pt": "Home abre o Splendid, que se recupera sozinho se algo der errado. Segure Home por 1,5 s para o Início da LG."
+  },
+  "setupHomeLgPreview": {
+    "en": "Home opens LG's Home, as now. Settings › System › Splendid as Home turns this on later.",
+    "de": "Home öffnet LGs Start, wie bisher. Einstellungen › System › Splendid as Home schaltet es später ein.",
+    "es": "Home abre el Inicio de LG, como ahora. Ajustes › System › Splendid as Home lo activa más tarde.",
+    "zh": "按主页键仍打开 LG 主页。之后可在 设置 › System › Splendid as Home 中开启。",
+    "pt": "Home abre o Início da LG, como agora. Ajustes › System › Splendid as Home ativa isso depois."
+  },
+  "setupHomeName": {
+    "en": "Splendid as Home",
+    "de": "Splendid als Start",
+    "es": "Splendid como Inicio",
+    "zh": "Splendid 作为主页",
+    "pt": "Splendid como Início"
+  },
+  "setupHomeMaking": {
+    "en": "Making Splendid your Home…",
+    "de": "Splendid wird dein Start…",
+    "es": "Haciendo de Splendid tu Inicio…",
+    "zh": "正在将 Splendid 设为主页…",
+    "pt": "Tornando o Splendid seu Início…"
+  },
+  "setupHomeGiveBack": {
+    "en": "Press OK again to give Home back to LG",
+    "de": "Nochmal OK, um Start an LG zurückzugeben",
+    "es": "OK otra vez para devolver el Inicio a LG",
+    "zh": "再按一次 OK，将主页交还给 LG",
+    "pt": "OK de novo para devolver o Início à LG"
+  },
   "setupFavoritesTitle": {
     "en": "Choose your favorite apps",
     "de": "Wähle deine Lieblings-Apps",
