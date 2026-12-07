@@ -72,6 +72,13 @@
   starts them), Hue Sync as its own app id (`luna-send -a com.lighting.huesync`). Read in a root
   shell of its own, and in the launcher only while its page is open, on a second platform worker:
   starting Hue Sync is sent up to three times, 3 s apart, until it streams.
+- **Screen time** (`src/screen_time.rs`; schema page `screen-time`, preferences `screen_time`):
+  the limits are preferences; the helper keeps them (`helper/src/screen_time.rs`), counting from
+  the watch-time record (`helper/src/watch.rs`), and publishes today's time in
+  `/var/run/splendid/screen-time.json`, which the page reads every 2 s while it is open. Lists of
+  choices (a limit, an app) open in the generic picker (`SettingsLevel::Pick(id)`,
+  `pick_view.rs`), which Remote buttons uses too. Turning the limits on turns Record watch time
+  on (`settings::implied`), on the TV and from the server page alike.
 - **Playback** (`src/playback.rs`, `src/ratings.rs`): player choice and skip choices sent as launch
   parameters; MDBList ratings for title pages.
 

@@ -131,6 +131,16 @@ with the TV) and whether its bridge is connected. Starting Hue Sync is checked a
 until it streams, as its service often says yes without starting. An app that isn't installed is
 never asked. Needs root.
 
+**Screen time** (also from GlassHouse)
+
+Settings › System › Screen time, and the server page, set a daily limit for everything on screen,
+a bedtime, and limits for up to three apps or inputs (live TV, an HDMI port). Five minutes before
+a limit the TV says so; a minute after it, it switches off, turns the screen off, goes Home (for
+an app) or only warns, as chosen. Switched back on while the limit still holds, the TV says so and
+switches off again after 5 minutes, time enough to change the limit. Time is counted from Record
+watch time, which turns on with the limits; the page shows today's time and what is left. Safe
+mode (hold Home, press it five times) stops it. Needs root.
+
 **Remote debugging**
 
 A small server for a home server or NAS (Docker): every TV's health, logs, screen and safety net
