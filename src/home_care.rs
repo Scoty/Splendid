@@ -131,6 +131,12 @@ pub fn shift_scene(scene: &mut Scene, dx: f32, dy: f32) {
             | Draw::AppImage(_, r, _)
             | Draw::Clip(Some(r))
             | Draw::RoundClip(Some((r, _))) => shift(r),
+            Draw::Segment(from, to, ..) => {
+                for p in [from, to] {
+                    p[0] += dx;
+                    p[1] += dy;
+                }
+            }
             Draw::EdgeFade(Some(edges)) => {
                 for y in edges.iter_mut() {
                     *y += dy;
@@ -194,6 +200,8 @@ impl State {
             && self.preferences.tv_saver_handoff
             && self.effective_background() == "video"
             && self.home_quiet()
+            // A drawn screensaver runs first, for its chosen time.
+            && !self.drawn_saver_due()
             && let Some(minutes) = self.saver_minutes
             && idle >= u64::from(minutes) * 60
         {

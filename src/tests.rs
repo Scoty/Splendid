@@ -4839,6 +4839,160 @@ fn the_launcher_never_reads_the_game_inputs_settings() {
 }
 
 #[test]
+fn a_drawn_screensaver_starts_on_a_quiet_home_and_keeps_lgs_away_for_its_time() {
+    use crate::saver::Style;
+    use crate::tv_controls::Change;
+    use std::time::{Duration, Instant};
+    let mut state = State::new(Preferences::default());
+    state.preferences.screensaver_minutes = 5;
+    state.preferences.saver.style = "bokeh".into();
+    state.preferences.saver.run_minutes = 15;
+    state.preferences.background = "video".into();
+    // LG's own saver is due at 3 minutes; the drawn one comes first.
+    state.saver_minutes = Some(3);
+    state.last_input = Instant::now() - Duration::from_secs(4 * 60);
+    assert!(state.idle_tick(true).is_empty(), "the video waits");
+    assert!(state.holds_tv_saver());
+    state.tick();
+    assert!(state.saver.is_none());
+    state.last_input = Instant::now() - Duration::from_secs(5 * 60);
+    state.tick();
+    assert!(state.ambient_on());
+    assert_eq!(state.saver.as_ref().map(|s| s.style), Some(Style::Bokeh));
+    assert!(state.holds_tv_saver() && state.saver_showing());
+    assert!(state.idle_tick(true).is_empty());
+    // Its time over: LG's saver takes over (the video wallpaper hands over to it).
+    state.last_input = Instant::now() - Duration::from_secs(20 * 60);
+    assert!(!state.holds_tv_saver());
+    if state.effective_background() == "video" {
+        assert_eq!(
+            state.idle_tick(true),
+            vec![Effect::Tv(Some(Change::screen_saver()))]
+        );
+    }
+    // The Wallpaper style draws nothing; LG's timer runs again once Home has cleared.
+    let mut state = State::new(Preferences::default());
+    state.last_input = Instant::now() - Duration::from_secs(10 * 60);
+    state.tick();
+    assert!(state.ambient_on() && state.saver.is_none());
+    assert!(!state.holds_tv_saver());
+}
+
+#[test]
+fn any_key_ends_a_drawn_screensaver_and_random_changes_each_time() {
+    use std::time::{Duration, Instant};
+    let mut state = ready();
+    state.preferences.background = "video".into();
+    state.preferences.saver.style = "random".into();
+    let mut seen = vec![];
+    for _ in 0..4 {
+        state.last_input = Instant::now() - Duration::from_secs(10 * 60);
+        state.tick();
+        let style = state.saver.as_ref().unwrap().style;
+        assert_ne!(seen.last(), Some(&style), "never the same twice in a row");
+        seen.push(style);
+        // Left (which flips the clip under the cleared Home) wakes from a drawn one.
+        let focus = state.focus.clone();
+        assert_eq!(state.direction(Direction::Left, &controls(&state)), vec![]);
+        assert_eq!(state.focus, focus);
+        assert!(!state.ambient_on() && !state.saver_showing());
+        // It fades out, then goes.
+        state.input_seen();
+        state.saver.as_mut().unwrap().ended = Some(Instant::now() - Duration::from_secs(1));
+        state.tick();
+        assert!(state.saver.is_none());
+    }
+    // Drawn over everything on screen, black first.
+    state.last_input = Instant::now() - Duration::from_secs(10 * 60);
+    state.tick();
+    let draw = scene(&state).draw;
+    let black = draw.iter().rposition(|d| {
+        matches!(d, crate::renderer::Draw::Shape(r, _, _, [0., 0., 0., _]) if r.w == 1920. && r.h == 1080.)
+    });
+    let black = black.expect("the saver's black");
+    assert!(
+        !draw[black..].iter().any(|d| matches!(
+            d,
+            crate::renderer::Draw::Image(..) | crate::renderer::Draw::AppImage(..)
+        )),
+        "nothing of Home over the saver"
+    );
+    assert!(black > 0, "over Home");
+    assert!(!state.activate().contains(&Effect::Save));
+    assert!(!state.saver_showing());
+}
+
+#[test]
+fn screensaver_page_sets_style_brightness_and_run_time_and_previews() {
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::APPEARANCE_SECTION;
+    state.settings_level = SettingsLevel::Section;
+    state.focus = Target::Screensaver;
+    let shows = |state: &State, wanted: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(text, ..) if text == wanted))
+    };
+    assert!(shows(&state, "Wallpaper, 10 min"));
+    assert_eq!(state.activate(), vec![]);
+    assert_eq!(state.settings_level, SettingsLevel::Screensaver);
+    let drawn = controls(&state)
+        .iter()
+        .filter(|c| matches!(c.target, Target::SaverRow(_)))
+        .count();
+    assert_eq!(drawn, crate::screensaver::ROWS);
+    assert!(shows(&state, "Home clears away to the wallpaper"));
+    assert!(shows(&state, "For the drawn styles"));
+    // Preview needs a drawn style.
+    state.focus = Target::SaverRow(4);
+    assert_eq!(state.activate(), vec![]);
+    assert!(state.saver.is_none() && state.notice.is_some());
+    // OK on Style: the next one, previewed live on the left.
+    state.focus = Target::SaverRow(1);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.saver.style, "clock");
+    assert!(shows(&state, "The time and date, moving every minute"));
+    assert_ne!(scene(&state).settings_sidebar_key, 0, "the preview moves");
+    // Brightness: OK takes the next preset (from full, round to the dimmest), Left and Right
+    // a step.
+    state.focus = Target::SaverRow(2);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.saver.brightness, 35);
+    state.activate();
+    assert_eq!(state.preferences.saver.brightness, 50);
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.preferences.saver.brightness, 45);
+    state.direction(Direction::Right, &controls(&state));
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.preferences.saver.brightness, 55);
+    assert_eq!(state.focus, Target::SaverRow(2));
+    assert!(shows(&state, "55 %"));
+    // Runs for.
+    state.focus = Target::SaverRow(3);
+    state.activate();
+    assert_eq!(state.preferences.saver.run_minutes, 120);
+    assert!(shows(&state, "2 hours"));
+    // Preview: the saver now, until any key.
+    state.focus = Target::SaverRow(4);
+    state.activate();
+    assert!(state.saver_showing() && state.ambient_on());
+    state.back();
+    assert!(!state.saver_showing());
+    assert_eq!(state.settings_level, SettingsLevel::Screensaver);
+    // Not on screen (from the server page while an app is in front): refused.
+    state.on_screen = false;
+    let preview = splendid_protocol::settings::find("appearance.saver_preview").unwrap();
+    assert!(crate::shared_settings::set(&mut state, preview, &json!(true)).is_err());
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.focus, Target::Screensaver);
+    assert!(shows(&state, "Clock, 10 min"));
+}
+
+#[test]
 fn saver_preferences_are_kept_sane() {
     let mut p: Preferences = serde_json::from_value(json!({
         "saver": {"style": "Fireworks", "brightness": 3, "run_minutes": 9000}

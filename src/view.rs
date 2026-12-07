@@ -566,7 +566,8 @@ impl Scene {
                 | Draw::Sheen(_, _, _, color)
                 | Draw::Text(_, _, _, color, _)
                 | Draw::TintedImage(_, _, _, _, color)
-                | Draw::AppImage(_, _, color) => apply(color),
+                | Draw::AppImage(_, _, color)
+                | Draw::Segment(_, _, _, _, color) => apply(color),
                 Draw::RoundedGradient(_, _, a, b)
                 | Draw::DiagonalGradient(_, _, a, b)
                 | Draw::HGradient(_, _, a, b)
@@ -918,7 +919,7 @@ pub fn scene_with_pill(
                 | Draw::Image(_, rect, _, _)
                 | Draw::TintedImage(_, rect, _, _, _)
                 | Draw::AppImage(_, rect, _) => Some(*rect),
-                Draw::Clip(_) | Draw::RoundClip(_) | Draw::EdgeFade(_) => None,
+                Draw::Clip(_) | Draw::RoundClip(_) | Draw::EdgeFade(_) | Draw::Segment(..) => None,
             };
             let Some(rect) = rect else {
                 continue;
@@ -1115,6 +1116,11 @@ pub fn scene_with_pill(
         let mut layer = previous.clone();
         motion::transform_group(&mut layer, 0., dy, 1. - t);
         out.draw.extend(layer);
+    }
+    if let Some(showing) = &state.saver {
+        // Over everything but a notice; keys only end it.
+        let area = Rect::new(0., 0., 1920., 1080.);
+        crate::screensaver::draw(&mut out.draw, state, showing, area, now);
     }
     if let Some((notice, _)) = &state.notice {
         toast(&mut out, state, assets, notice);

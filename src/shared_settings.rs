@@ -147,6 +147,7 @@ fn action(state: &mut State, setting: &Setting) -> Result<Vec<Effect>, String> {
             state.open_setup(false);
             Ok(vec![])
         }
+        "appearance.saver_preview" => state.preview_saver().map(|()| vec![]),
         _ => Err(format!("{}: this Splendid can't do it", setting.name)),
     }
 }
@@ -467,10 +468,6 @@ mod tests {
         assert_eq!(
             count("appearance.accent"),
             crate::model::ACCENT_SOLIDS.len() + crate::model::ACCENT_GRADIENTS.len()
-        );
-        assert_eq!(
-            count("appearance.screensaver"),
-            crate::state::SCREENSAVER_STEPS.len()
         );
         // The photos, and the video.
         assert_eq!(

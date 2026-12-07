@@ -7,6 +7,8 @@ mod game;
 mod privacy;
 #[path = "remote_buttons_view.rs"]
 mod remote_buttons;
+#[path = "screensaver_view.rs"]
+mod screensaver;
 #[path = "tv_status_view.rs"]
 mod tv_status;
 #[path = "widgets_settings_view.rs"]
@@ -1303,10 +1305,7 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
             partial: false,
         },
     );
-    let screensaver = match state.preferences.screensaver_minutes {
-        0 => "Off".to_owned(),
-        m => format!("After {m} min"),
-    };
+    let screensaver = crate::screensaver::row_value(state);
     cell(
         out,
         state,
@@ -1317,7 +1316,7 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
             name: "Screensaver",
             value: Some(&screensaver),
             desc: None,
-            chevron: false,
+            chevron: true,
             checked: false,
             partial: false,
         },
@@ -2668,6 +2667,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::RemotePick(row) => remote_buttons::pick(out, state, assets, row),
         SettingsLevel::Privacy => privacy::render(out, state, assets),
         SettingsLevel::Game => game::render(out, state, assets),
+        SettingsLevel::Screensaver => screensaver::render(out, state, assets),
         SettingsLevel::Playback => playback_page(out, state, assets),
         SettingsLevel::Watching => watching_page(out, state, assets),
         SettingsLevel::YouTubeLink => youtube_link(out, state, assets),

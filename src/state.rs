@@ -141,6 +141,8 @@ pub enum Target {
     PrivacyRow(usize),
     /// Settings › System › Game row (index in `game_view`'s list).
     GameRow(usize),
+    /// Settings › Appearance › Screensaver row (`screensaver::ROWS`).
+    SaverRow(usize),
     /// The apps-in-memory panel (Back on Home): close one, or all of them.
     RunningApp(usize),
     RunningAll,
@@ -305,6 +307,8 @@ pub enum SettingsLevel {
     Privacy,
     /// Settings › System › Game.
     Game,
+    /// Settings › Appearance › Screensaver.
+    Screensaver,
     /// Settings › System › Playback (player, skip segments, ratings).
     Playback,
     /// Settings › System › Continue watching.
@@ -618,6 +622,12 @@ pub struct State {
     /// Clean wallpaper mode (OK on the video caption): whether the interface
     /// is going away (true) or coming back, and when that move starts.
     pub ambient: Option<(bool, Instant)>,
+    /// Splendid's drawn screensaver, over the cleared Home (src/screensaver.rs).
+    pub saver: Option<crate::saver::Showing>,
+    /// The style shown last, so Random picks another.
+    pub saver_last: Option<crate::saver::Style>,
+    /// Splendid's window is shown (not behind an app or LG's screen saver).
+    pub on_screen: bool,
     /// Last real remote, pointer or keyboard input, for the screensaver.
     pub last_input: Instant,
     /// Stack card under focus and since when; ids already prefetched.
@@ -901,6 +911,9 @@ impl State {
             remote_status: None,
             privacy_status: None,
             game_status: None,
+            saver: None,
+            saver_last: None,
+            on_screen: true,
             telemetry_cpu: std::collections::VecDeque::new(),
             safety: None,
             tv: None,
@@ -1545,6 +1558,7 @@ impl State {
         self.album_tick();
         self.library_tick();
         self.setup_tick();
+        self.saver_tick();
         if !self.preferences.reduced_motion && self.kinetic_velocity.abs() >= 3. {
             let dt = self.kinetic_last.elapsed().as_secs_f32().min(0.05);
             self.kinetic_last = Instant::now();
@@ -2148,6 +2162,7 @@ impl State {
                 SettingsLevel::RemotePick(_) => Target::RemotePick(0),
                 SettingsLevel::Privacy => Target::PrivacyRow(0),
                 SettingsLevel::Game => Target::GameRow(0),
+                SettingsLevel::Screensaver => Target::SaverRow(0),
                 SettingsLevel::Playback => Target::PlaybackRow(0),
                 SettingsLevel::Watching => Target::WatchingRow(0),
                 SettingsLevel::YouTubeLink => Target::YouTubeCancel,
@@ -2552,6 +2567,7 @@ impl State {
             // Left and Right flip the clip, as on the caption; the rest wakes.
             if matches!(direction, Direction::Left | Direction::Right)
                 && self.preferences.background == "video"
+                && self.saver.is_none()
             {
                 self.focus = Target::VideoTitle;
             } else {
@@ -3012,6 +3028,20 @@ impl State {
                 self.focus(self.first_content(), controls);
                 return vec![];
             }
+            // Screensaver brightness: Left and Right step it, as the font sizes do.
+            if let Target::SaverRow(row) = self.focus
+                && let Some(effects) = crate::screensaver::nudge(
+                    self,
+                    row,
+                    match direction {
+                        Direction::Left => -1,
+                        Direction::Right => 1,
+                        _ => 0,
+                    },
+                )
+            {
+                return effects;
+            }
             // Settings › Stacks: every page is one vertical list.
             if self.page == Page::Settings {
                 let list = match self.focus {
@@ -3027,6 +3057,7 @@ impl State {
                     Target::RemoteRow(i) => Some((i, crate::remote_buttons::rows().len())),
                     Target::PrivacyRow(i) => Some((i, crate::privacy::ROWS)),
                     Target::GameRow(i) => Some((i, crate::game::ROWS)),
+                    Target::SaverRow(i) => Some((i, crate::screensaver::ROWS)),
                     Target::RemotePick(i) => Some((
                         i,
                         match self.settings_level {
@@ -3073,6 +3104,7 @@ impl State {
                         Target::RemotePick(_) => Target::RemotePick(n),
                         Target::PrivacyRow(_) => Target::PrivacyRow(n),
                         Target::GameRow(_) => Target::GameRow(n),
+                        Target::SaverRow(_) => Target::SaverRow(n),
                         Target::PlaybackRow(_) => Target::PlaybackRow(n),
                         Target::WatchingRow(_) => Target::WatchingRow(n),
                         Target::StackOpt(_) => Target::StackOpt(n),
@@ -3186,7 +3218,9 @@ impl State {
                         self.dirty = true;
                         return vec![Effect::Save];
                     }
-                    Target::UiResolutionOpen if matches!(direction, Direction::Right) => {
+                    Target::UiResolutionOpen | Target::Screensaver
+                        if matches!(direction, Direction::Right) =>
+                    {
                         return self.activate();
                     }
                     Target::HeadingFontOpen | Target::TextFontOpen
@@ -4183,6 +4217,7 @@ impl State {
             Target::TvStatusRow(_) => return vec![],
             Target::PrivacyRow(row) => return crate::privacy::activate(self, row),
             Target::GameRow(row) => return crate::game::activate(self, row),
+            Target::SaverRow(row) => return crate::screensaver::activate(self, row),
             Target::RemoteRow(row) => {
                 let Some(setting) = crate::remote_buttons::rows().get(row).copied() else {
                     return vec![];
@@ -4512,11 +4547,8 @@ impl State {
                 return vec![Effect::Save];
             }
             Target::Screensaver => {
-                let steps = SCREENSAVER_STEPS;
-                let now = self.preferences.screensaver_minutes;
-                let at = steps.iter().position(|&m| m == now).unwrap_or(0);
-                self.preferences.screensaver_minutes = steps[(at + 1) % steps.len()];
-                return vec![Effect::Save];
+                self.settings_push(SettingsLevel::Screensaver, Target::SaverRow(0));
+                return vec![];
             }
             Target::PhraseTitleSize | Target::PhraseSubtitleSize => {
                 let value = if self.focus == Target::PhraseTitleSize {
@@ -5453,6 +5485,9 @@ impl State {
                 SettingsLevel::Game => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(GAME_ROW))
                 }
+                SettingsLevel::Screensaver => {
+                    self.settings_pop(SettingsLevel::Section, Target::Screensaver)
+                }
                 SettingsLevel::Playback => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(14))
                 }
@@ -5684,11 +5719,9 @@ impl State {
             self.ambient = Some((false, Instant::now()));
             self.dirty = true;
         }
+        self.end_saver();
     }
 }
-
-/// Screensaver delays offered in Settings › Appearance, in minutes.
-pub const SCREENSAVER_STEPS: [u8; 6] = [0, 5, 10, 15, 20, 30];
 
 impl State {
     /// After the chosen minutes without input on a quiet Home, the interface
@@ -5713,22 +5746,29 @@ impl State {
         if quiet && self.last_input.elapsed().as_secs() >= u64::from(minutes) * 60 {
             self.ambient = Some((true, Instant::now()));
             self.dirty = true;
+            // A drawn style fades in over the cleared Home.
+            self.start_saver();
         }
     }
 
     /// Whether LG's screen saver is kept away, so Splendid's own comes first: from the last key
-    /// until Splendid's screensaver is due (whether or not a quiet Home lets it start). Then LG's
-    /// idle timer runs again and its saver follows at the TV's own Start-after time, which keeps
-    /// the panel safe from a page left open. With Splendid's screensaver off, LG's is the
-    /// screensaver and is never held; nor once the video wallpaper has handed over to LG's saver
-    /// (`rested`), should the TV have dropped that request. The root supervisor restarts LG's
-    /// timer while this holds and Splendid is in front.
+    /// until Splendid's screensaver is due (whether or not a quiet Home lets it start), and while
+    /// a drawn screensaver shows, for its chosen run time. Then LG's idle timer runs again and its
+    /// saver follows at the TV's own Start-after time, which keeps the panel safe from a page left
+    /// open. With Splendid's screensaver off, LG's is the screensaver and is never held; nor once
+    /// the video wallpaper has handed over to LG's saver (`rested`), should the TV have dropped
+    /// that request. The root supervisor restarts LG's timer while this holds and Splendid is in
+    /// front.
     pub fn holds_tv_saver(&self) -> bool {
-        let minutes = self.preferences.screensaver_minutes;
-        minutes > 0
-            && !self.rested
-            && !self.ambient.is_some_and(|(on, _)| on)
-            && self.last_input.elapsed().as_secs() < u64::from(minutes) * 60
+        let minutes = u64::from(self.preferences.screensaver_minutes);
+        if minutes == 0 || self.rested {
+            return false;
+        }
+        let idle = self.last_input.elapsed().as_secs();
+        if self.saver_showing() {
+            return idle < (minutes + u64::from(self.preferences.saver.run_minutes)) * 60;
+        }
+        !self.ambient_on() && idle < minutes * 60
     }
 }
 
