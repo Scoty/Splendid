@@ -90,10 +90,12 @@ registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregist
   at 6 s it is killed and Home launched again (counted as a start): a new window always shows.
   Another app in front ends the watch, and so does a launcher too old to say `shown` or `hidden`.
 - **A copy opened as an app.** Splendid opened from its tile before it became Home (to run the
-  setup, say) went on running behind Home once the takeover was made from it: two launchers,
-  both holding memory and writing the heartbeat. Once Splendid is Home and such a copy is not in
-  front, it is ended (SIGTERM, not counted as a crash). Opened from its tile while Splendid is
-  Home, the launcher never starts a copy: it hands over to Home and quits.
+  setup, say), or from LG's Home while Home was given back to LG, went on running behind Home
+  once Splendid was Home again: two launchers, both holding memory. Once Splendid is Home and
+  such a copy is not in front, it is ended (SIGTERM, not counted as a crash). SAM starts the copy
+  in LG's jail for the app, so its executable shows under `/var/palm/jail/uk.scoty.splendid/`.
+  Opened from its tile while Splendid is Home, the launcher never starts a copy: it hands over to
+  Home and quits.
 - **Gestures**, read from `/dev/input` (key codes 773 and 172 for Home). The devices are looked
   for every 5 s: a remote that reconnects is read again, and a device that ends is closed rather
   than read in a loop.

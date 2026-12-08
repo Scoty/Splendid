@@ -53,6 +53,9 @@ struct RelaunchWatch {
 /// registration's reader thread, taken by the supervisor's tick.
 type Relaunched = Arc<Mutex<Option<(u32, u64)>>>;
 
+/// Where LG's jailer roots the apps SAM starts: each app's files show under `<JAILS>/<app id>`.
+const JAILS: &str = "/var/palm/jail";
+
 /// After a relaunch, the launcher's window has this long to show before the launcher is asked
 /// again, once a second: webOS drops a request made while the TV is still switching on.
 pub const RELAUNCH_ASK_AGAIN_MS: u64 = 2_000;
@@ -499,9 +502,9 @@ impl<'a, S: System> Supervisor<'a, S> {
     fn end_app_copies(&mut self, front: Option<&str>) {
         let system = self.system;
         let copies: Vec<u32> = self
-            .launcher_pids()
+            .app_copy_pids()
             .into_iter()
-            .filter(|pid| !runs_as_home(system, *pid) && !self.dismissed.contains(pid))
+            .filter(|pid| !self.dismissed.contains(pid))
             .collect();
         if copies.is_empty() || !self.home().mounted() {
             return;
@@ -588,6 +591,28 @@ impl<'a, S: System> Supervisor<'a, S> {
             self.system,
             &format!("restart on the new helper failed: {error}"),
         );
+    }
+
+    /// Splendid opened as an ordinary app, not as Home. SAM starts such a copy in LG's jail for
+    /// the app, so from here its executable shows under the jail's root (seen on a G5, webOS 11:
+    /// `/var/palm/jail/uk.scoty.splendid/media/developer/apps/…/splendid`); without a jail it is
+    /// the installed one.
+    fn app_copy_pids(&self) -> Vec<u32> {
+        let exe = self.exe();
+        let paths = [
+            self.system.path(Path::new(&exe)),
+            self.system.path(Path::new(&format!("{JAILS}/{APP}{exe}"))),
+        ];
+        system::processes(self.system)
+            .into_iter()
+            .filter(|(pid, _, path)| {
+                path.as_deref().is_some_and(|p| {
+                    let p = Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)"));
+                    paths.iter().any(|path| path == p)
+                }) && !runs_as_home(self.system, *pid)
+            })
+            .map(|(pid, ..)| pid)
+            .collect()
     }
 
     /// Launcher processes: anything running the installed executable.
