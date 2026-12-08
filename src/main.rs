@@ -2645,6 +2645,8 @@ fn run() -> Result<(), String> {
     let mut last_minute = None;
     let mut frame = 0u64;
     let mut visible = true;
+    // A relaunch that found the window hidden, until it shows again (for the launcher log).
+    let mut relaunched_hidden: Option<Instant> = None;
     let mut last_ha_view: Option<HaView> = None;
     let mut last_ha_connect = false;
     // Starfish requires a fully displayed/foreground native Wayland window.
@@ -2697,6 +2699,13 @@ fn run() -> Result<(), String> {
             match event {
                 // Home pressed while Splendid is in front: that is use too.
                 lifecycle::Event::Relaunch => {
+                    // Raising is what brings a minimized window back (webOS minimizes it at
+                    // standby). A request made while the TV is still switching on can be
+                    // dropped: the supervisor then asks again while the beat says hidden.
+                    if !visible {
+                        eprintln!("Splendid relaunched while its window is hidden: raising it");
+                        relaunched_hidden.get_or_insert_with(Instant::now);
+                    }
                     window.raise();
                     state.input_seen();
                     state.dirty = true;
@@ -3517,6 +3526,12 @@ fn run() -> Result<(), String> {
                     WindowEvent::Shown | WindowEvent::Restored | WindowEvent::FocusGained => {
                         let was_hidden = !visible;
                         visible = true;
+                        if let Some(at) = relaunched_hidden.take() {
+                            eprintln!(
+                                "Splendid window shown {} ms after the relaunch",
+                                at.elapsed().as_millis()
+                            );
+                        }
                         state.on_screen = true;
                         // Back in front (from an app or the TV's screen saver) counts as use.
                         state.input_seen();
