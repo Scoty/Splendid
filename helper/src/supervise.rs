@@ -4,6 +4,8 @@
 //! - notices launcher starts (new processes of the installed executable) and applies the crash
 //!   policy: roll back an unconfirmed build, else restart degraded, else give Home back to LG;
 //! - kills a launcher whose heartbeat stalled while it was in front;
+//! - after SAM relaunched Home (the Home key, switching the TV on), asks the launcher again to
+//!   show its window while it stays hidden, and starts it again if it never shows;
 //! - confirms a build after 90 s of healthy heartbeats and keeps it as last-known-good;
 //! - honours the launcher's "open LG Home" request and the Home-key gestures;
 //! - takes Home back after a temporary escape, once another app is opened;
@@ -29,8 +31,33 @@ use crate::{
 use std::{
     path::Path,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::Duration,
 };
+
+/// A relaunch passed on to the launcher whose window has not shown since (see
+/// `Supervisor::watch_relaunch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RelaunchWatch {
+    pid: u32,
+    /// When SAM relaunched Home (uptime ms).
+    since: u64,
+    /// When the launcher was last asked to show its window.
+    asked: u64,
+    /// How many times it was asked again.
+    again: u32,
+}
+
+/// The last relaunch the Home registration passed on: (launcher pid, uptime ms). Written by the
+/// registration's reader thread, taken by the supervisor's tick.
+type Relaunched = Arc<Mutex<Option<(u32, u64)>>>;
+
+/// After a relaunch, the launcher's window has this long to show before the launcher is asked
+/// again, once a second: webOS drops a request made while the TV is still switching on.
+pub const RELAUNCH_ASK_AGAIN_MS: u64 = 2_000;
+/// Still hidden this long after the relaunch, the launcher is started again: a new window
+/// always shows.
+pub const RELAUNCH_RESTART_MS: u64 = 6_000;
 
 /// The launcher's nice value: frames came out steadier at -10 on a busy TV (native-tv on a B3:
 /// 14-19 ms apart at normal priority, 15-18 ms at -10, with LG's driver threads keeping the load
@@ -116,6 +143,9 @@ pub struct Supervisor<'a, S: System> {
     registration: Option<(u32, Child)>,
     registration_next: u64,
     registration_failures: u32,
+    /// Relaunches the registration passed on, for `watch_relaunch`.
+    relaunched: Relaunched,
+    relaunch_watch: Option<RelaunchWatch>,
     /// Next time Home's preload switch is sent.
     preload_next: u64,
     /// The preload manager accepted "don't preload Home" and has not been told otherwise yet.
@@ -181,6 +211,8 @@ impl<'a, S: System> Supervisor<'a, S> {
             registration: None,
             registration_next: 0,
             registration_failures: 0,
+            relaunched: Arc::default(),
+            relaunch_watch: None,
             youtube_next: 0,
             youtube_away: None,
             packages: None,
@@ -262,10 +294,18 @@ impl<'a, S: System> Supervisor<'a, S> {
         let system = self.system;
         let now = system.uptime_ms();
         // A long gap means the TV was suspended: stale beats are not stalls then.
-        if self
+        if let Some(last) = self
             .last_tick
-            .is_some_and(|last| now.saturating_sub(last) > 15_000)
+            .filter(|last| now.saturating_sub(*last) > 15_000)
         {
+            // A relaunch from before the TV slept is no longer waited for; one SAM sent as the
+            // TV woke is.
+            self.relaunch_watch = None;
+            if let Ok(mut pending) = self.relaunched.lock()
+                && pending.is_some_and(|(_, at)| at <= last)
+            {
+                *pending = None;
+            }
             self.stale_checks = 0;
             self.healthy_since = None;
             self.grace_until = now + 10_000;
@@ -324,6 +364,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
         self.keep_registration(now);
         self.watch_beat(now);
+        self.watch_relaunch(now);
         self.retake(now);
         self.keep_preload(now);
 
@@ -1106,6 +1147,108 @@ impl<'a, S: System> Supervisor<'a, S> {
             .ok();
     }
 
+    /// The launcher's window must come back after SAM relaunched Home (the Home key, switching
+    /// the TV on). webOS minimizes it when the TV goes to standby, and a relaunch sent while the
+    /// TV was still switching on (a G5 on webOS 11.2, with Always Ready) left it minimized: SAM
+    /// waited for it, and the screen stayed black until Home was held. So while the launcher says
+    /// its window is hidden, it is asked again once a second from `RELAUNCH_ASK_AGAIN_MS`, and
+    /// still hidden at `RELAUNCH_RESTART_MS` it is started again. Another app in front ends the
+    /// watch (the person moved on), and so does a launcher too old to say whether it shows.
+    fn watch_relaunch(&mut self, now: u64) {
+        let system = self.system;
+        let pending = self.relaunched.lock().ok().and_then(|mut p| p.take());
+        if let Some((pid, at)) = pending
+            && self.relaunch_watch.is_none_or(|w| w.pid != pid)
+        {
+            // Home pressed again while waiting: the first relaunch still sets the time.
+            self.relaunch_watch = Some(RelaunchWatch {
+                pid,
+                since: at,
+                asked: at,
+                again: 0,
+            });
+        }
+        let Some(mut watch) = self.relaunch_watch else {
+            return;
+        };
+        let pid = watch.pid;
+        // Gone (or no longer our Home launcher, which SIGUSR1 would end): nothing to ask.
+        if !runs_as_home(system, pid) || !takes_relaunch_signal(system, pid) {
+            self.relaunch_watch = None;
+            return;
+        }
+        let waited = now.saturating_sub(watch.since);
+        match safety::read_beat(system).filter(|b| b.pid == pid) {
+            Some(beat) if beat.shown == Some(true) => {
+                if watch.again > 0 {
+                    safety::log(
+                        system,
+                        &format!(
+                            "launcher {pid}'s window showed {waited} ms after Home was relaunched"
+                        ),
+                    );
+                }
+                self.relaunch_watch = None;
+                return;
+            }
+            Some(beat) if beat.shown.is_none() => {
+                self.relaunch_watch = None;
+                return;
+            }
+            Some(_) => {}
+            // Another launcher beat last (Splendid also open as an app): asked again next second.
+            None => {
+                if waited > 3 * RELAUNCH_RESTART_MS {
+                    self.relaunch_watch = None;
+                }
+                return;
+            }
+        }
+        if waited < RELAUNCH_ASK_AGAIN_MS
+            || (waited < RELAUNCH_RESTART_MS && now.saturating_sub(watch.asked) < 1_000)
+        {
+            return;
+        }
+        let front = self.home().foreground().unwrap_or_default();
+        if covers_home(&front) {
+            self.relaunch_watch = None;
+            return;
+        }
+        if waited >= RELAUNCH_RESTART_MS {
+            safety::log(
+                system,
+                &format!(
+                    "launcher {pid}'s window stayed hidden {waited} ms after Home was relaunched: \
+                     starting it again"
+                ),
+            );
+            self.relaunch_watch = None;
+            let _ = system.signal(pid, true);
+            system.nap(500);
+            let _ = self.home().launch(HOME);
+            return;
+        }
+        if watch.again == 0 {
+            safety::log(
+                system,
+                &format!(
+                    "launcher {pid}'s window is still hidden {waited} ms after Home was relaunched: \
+                     asking it again"
+                ),
+            );
+        }
+        watch.again += 1;
+        watch.asked = now;
+        self.relaunch_watch = Some(watch);
+        let _ = system.relaunch(pid);
+    }
+
+    /// For tests: SAM relaunched Home and the registration passed it on to `pid` at `at`.
+    #[cfg(test)]
+    pub(crate) fn relaunched(&self, pid: u32, at: u64) {
+        *self.relaunched.lock().unwrap() = Some((pid, at));
+    }
+
     /// SAM accepts a native app's registration only from the app it launched, by bus caller id:
     /// `com.webos.app.home`. The launcher's own calls carry its package's id (SAM answers
     /// `invalid_status`), so root registers on its behalf with `luna-send -a`, and passes each
@@ -1144,7 +1287,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         if self.registration.is_some() || now < self.registration_next {
             return;
         }
-        match register_home(pid) {
+        match register_home(pid, Arc::clone(&self.relaunched)) {
             Ok(child) => self.registration = Some((pid, child)),
             Err(e) => {
                 safety::log(system, &format!("Home registration failed: {e}"));
@@ -1292,8 +1435,9 @@ pub(crate) fn is_home_registration(args: &[String]) -> bool {
 
 /// Registers the launcher `pid` with SAM as Home and forwards relaunches to it as SIGUSR1, but
 /// only while that pid is still the launcher running as Home and beating (its handler is set by
-/// then: SIGUSR1's default action would end it).
-fn register_home(pid: u32) -> std::io::Result<Child> {
+/// then: SIGUSR1's default action would end it). Each relaunch passed on is noted in
+/// `relaunched`, so the tick can see that its window shows.
+fn register_home(pid: u32, relaunched: Relaunched) -> std::io::Result<Child> {
     let mut command = Command::new("/usr/bin/luna-send");
     command
         .args([
@@ -1343,9 +1487,10 @@ fn register_home(pid: u32) -> std::io::Result<Child> {
                 && beating
                 && runs_as_home(&system, pid)
                 && takes_relaunch_signal(&system, pid)
+                && system.relaunch(pid).is_ok()
+                && let Ok(mut pending) = relaunched.lock()
             {
-                // SAFETY: kill(2) with a pid checked just above to be our Home launcher.
-                unsafe { libc::kill(pid as libc::pid_t, libc::SIGUSR1) };
+                *pending = Some((pid, system.uptime_ms()));
             }
         }
     });

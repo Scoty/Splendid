@@ -44,6 +44,10 @@ pub trait System {
     }
     /// SIGTERM (or SIGKILL when `hard`) one validated process.
     fn signal(&self, pid: u32, hard: bool) -> Result<()>;
+    /// SIGUSR1 to the launcher running as Home: SAM relaunched it, so it raises its window
+    /// (`src/lifecycle.rs`). Only for a launcher that announced it takes the signal: SIGUSR1's
+    /// default action would end it.
+    fn relaunch(&self, pid: u32) -> Result<()>;
     /// Sets one thread's nice value (`setpriority` on its thread id).
     fn renice(&self, tid: u32, nice: i32) -> Result<()>;
     fn uid(&self) -> u32;
@@ -108,6 +112,24 @@ impl System for Tv {
         #[cfg(not(unix))]
         {
             let _ = (pid, hard);
+            Err("TV signals require Unix".into())
+        }
+    }
+    fn relaunch(&self, pid: u32) -> Result<()> {
+        #[cfg(unix)]
+        {
+            if pid <= 1 || pid > i32::MAX as u32 {
+                return Err("Invalid process id".into());
+            }
+            // SAFETY: kill(2) with SIGUSR1 to a PID the caller checked is the Home launcher.
+            if unsafe { kill(pid as i32, libc::SIGUSR1) } == 0 {
+                return Ok(());
+            }
+            Err(std::io::Error::last_os_error().to_string())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
             Err("TV signals require Unix".into())
         }
     }

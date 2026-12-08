@@ -30,7 +30,7 @@ preferences is written. webOS 9 and older lack `releaseBlockSystemApp` and are r
 | Homebrew Channel failsafe                | HBC                    | After a boot that died while running hooks, HBC skips every hook (its `webosbrew_failsafe` flag).                                                                                                                                                                                                                               |
 | Boot hook (`tv/boot.sh`)                 | root, pure POSIX shell | Releases a stale block of LG Home; removes every trace if Splendid was uninstalled; honours `SPLENDID_SAFE` on any USB stick; counts boot attempts and enters safe mode after two boots in a row without a healthy start; starts the supervisor detached (`systemd-run --scope`). Never blocks boot.                            |
 | Supervisor (`splendid-helper supervise`) | root                   | Applies the takeover (three tries, 10 s apart) and watches the launcher (below).                                                                                                                                                                                                                                                |
-| Launcher heartbeat                       | the launcher           | Writes `/var/run/splendid/inbox/beat` (uptime, pid, version, frame count) once a second from the render loop; reads `degraded` to start in safe start (add-ons off).                                                                                                                                                            |
+| Launcher heartbeat                       | the launcher           | Writes `/var/run/splendid/inbox/beat` (uptime, pid, version, frame count, `shown` or `hidden`) once a second from the render loop; reads `degraded` to start in safe start (add-ons off).                                                                                                                                       |
 | Last known good (LKG)                    | supervisor             | A build that ran healthy for 90 s is copied to `/media/developer/splendid/lkg` with a SHA-256 manifest, whose own hash is kept in root's `/var/lib/splendid/lkg.json`. Rollback copies it into a new root-only folder and checks that copy: every listed file must match, and a link, special file or unlisted file refuses it. |
 | `splendidctl`                            | root shell             | Every action by hand over SSH; `splendidctl emergency` restores LG Home in pure shell when every binary is broken.                                                                                                                                                                                                              |
 | Uninstall reaper                         | supervisor             | When the package is gone (60 s and `getAppInfo` agrees): remove the players Splendid installed, unmount, remove the hook and all state.                                                                                                                                                                                         |
@@ -82,6 +82,13 @@ registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregist
 - **Hangs.** A heartbeat older than 8 s, twice in a row, while the launcher is in front: it is
   killed and SAM starts it again (counted as a start). After the TV wakes from suspend, there is a
   10 s grace period, since the clock jumped.
+- **A window that stays hidden after a relaunch.** webOS minimizes Home's window when the TV goes
+  to standby, and switching it on relaunches Home. On a G5 (webOS 11.2, Always Ready on) that
+  relaunch came while the TV was still switching on, the launcher's window stayed minimized and
+  the screen stayed black until Home was held. So after each relaunch passed on, while the beat
+  says `hidden`, the launcher is asked again (SIGUSR1) once a second from 2 s on, and still hidden
+  at 6 s it is killed and Home launched again (counted as a start): a new window always shows.
+  Another app in front ends the watch, and so does a launcher too old to say `shown` or `hidden`.
 - **Gestures**, read from `/dev/input` (key codes 773 and 172 for Home). The devices are looked
   for every 5 s: a remote that reconnects is read again, and a device that ends is closed rather
   than read in a loop.

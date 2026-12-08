@@ -271,6 +271,10 @@ impl System for Fixture {
         let _ = fs::remove_dir_all(self.p(&format!("/proc/{pid}")));
         Ok(())
     }
+    fn relaunch(&self, pid: u32) -> crate::Result<()> {
+        self.calls.borrow_mut().push(format!("kill -USR1 {pid}"));
+        Ok(())
+    }
     fn renice(&self, tid: u32, nice: i32) -> crate::Result<()> {
         self.calls.borrow_mut().push(format!("renice {nice} {tid}"));
         Ok(())
@@ -916,6 +920,31 @@ fn a_stalled_launcher_in_front_is_killed_but_one_in_the_background_is_left_alone
     assert!(!f.alive(pid));
 }
 
+/// A Home launcher that takes SIGUSR1, in front, beating `shown` or `hidden`.
+fn relaunched_home(f: &Fixture) -> u32 {
+    *f.front.borrow_mut() = HOME.into();
+    let pid = f.launcher();
+    f.put(safety::RELAUNCH_SIGNAL, format!("{pid}\n").as_bytes());
+    pid
+}
+
+fn window_beat(f: &Fixture, pid: u32, shown: Option<bool>) {
+    let state = match shown {
+        Some(true) => " shown",
+        Some(false) => " hidden",
+        None => "",
+    };
+    f.put(
+        safety::BEAT,
+        format!("{} {pid} 0.1.0 100{state}\n", f.uptime.get()).as_bytes(),
+    );
+}
+
+fn asked_again(f: &Fixture, pid: u32) -> usize {
+    let call = format!("kill -USR1 {pid}");
+    f.calls().iter().filter(|c| **c == call).count()
+}
+
 #[test]
 fn the_beat_says_whether_the_window_shows() {
     let beat = |line: &str| safety::Beat::parse(line).unwrap().shown;
@@ -924,6 +953,192 @@ fn the_beat_says_whether_the_window_shows() {
     // Launchers before the field, and anything else, cannot tell.
     assert_eq!(beat("1 2 0.1.0 3"), None);
     assert_eq!(beat("1 2 0.1.0 3 maybe"), None);
+}
+
+#[test]
+fn a_window_still_hidden_after_a_relaunch_is_asked_again_then_started_again() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    // As at switch-on: the relaunch came while the window was minimized, and it stays so.
+    s.relaunched(pid, f.uptime.get());
+    f.advance(1_000);
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    assert_eq!(asked_again(&f, pid), 0, "it has a moment to show first");
+    for second in 2..6 {
+        f.advance(1_000);
+        window_beat(&f, pid, Some(false));
+        s.tick(&[]);
+        assert_eq!(asked_again(&f, pid), second - 1, "asked again each second");
+        assert!(f.alive(pid));
+    }
+    *f.front.borrow_mut() = String::new();
+    f.advance(1_000);
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    assert!(!f.alive(pid), "a window that never shows: started again");
+    let calls = f.calls();
+    let killed = calls
+        .iter()
+        .position(|c| *c == format!("kill -9 {pid}"))
+        .unwrap();
+    assert!(
+        calls[killed..]
+            .iter()
+            .any(|c| c.contains("/launch") && c.contains(HOME)),
+        "Home is launched again: {calls:?}"
+    );
+    let log = String::from_utf8(f.read(safety::LOG)).unwrap();
+    assert!(log.contains("is still hidden 2000 ms after Home was relaunched: asking it again"));
+    assert!(log.contains("stayed hidden 6000 ms after Home was relaunched: starting it again"));
+    // Asked once at the start of the trouble only, not each second.
+    assert_eq!(log.matches("asking it again").count(), 1);
+}
+
+#[test]
+fn a_window_that_shows_ends_the_watch() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    s.relaunched(pid, f.uptime.get());
+    f.advance(2_000);
+    s.tick(&[]);
+    assert_eq!(asked_again(&f, pid), 1);
+    f.advance(1_000);
+    window_beat(&f, pid, Some(true));
+    s.tick(&[]);
+    for _ in 0..10 {
+        f.advance(1_000);
+        window_beat(&f, pid, Some(true));
+        s.tick(&[]);
+    }
+    assert_eq!(asked_again(&f, pid), 1);
+    assert!(f.alive(pid));
+    let log = String::from_utf8(f.read(safety::LOG)).unwrap();
+    assert!(log.contains("window showed 3000 ms after Home was relaunched"));
+}
+
+#[test]
+fn a_window_shown_at_once_is_never_asked_again() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    window_beat(&f, pid, Some(true));
+    s.tick(&[]);
+    s.relaunched(pid, f.uptime.get());
+    for _ in 0..10 {
+        f.advance(1_000);
+        window_beat(&f, pid, Some(true));
+        s.tick(&[]);
+    }
+    assert_eq!(asked_again(&f, pid), 0);
+    assert!(f.alive(pid));
+    let log = fs::read_to_string(f.p(safety::LOG)).unwrap_or_default();
+    assert!(!log.contains("relaunched"), "{log}");
+}
+
+#[test]
+fn another_app_in_front_or_an_older_launcher_ends_the_watch() {
+    // The person opened an app while Home's window was still on its way: it keeps the screen.
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    s.relaunched(pid, f.uptime.get());
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    for _ in 0..10 {
+        f.advance(1_000);
+        window_beat(&f, pid, Some(false));
+        s.tick(&[]);
+    }
+    assert_eq!(asked_again(&f, pid), 0);
+    assert!(f.alive(pid));
+    assert_eq!(f.front.borrow().as_str(), "com.netflix.app");
+
+    // A launcher too old to say whether its window shows is left as before.
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    window_beat(&f, pid, None);
+    s.tick(&[]);
+    s.relaunched(pid, f.uptime.get());
+    for _ in 0..10 {
+        f.advance(1_000);
+        window_beat(&f, pid, None);
+        s.tick(&[]);
+    }
+    assert_eq!(asked_again(&f, pid), 0);
+    assert!(f.alive(pid));
+
+    // Nor is a process that never said it takes SIGUSR1, which would end it.
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    system::remove(&f, safety::RELAUNCH_SIGNAL).unwrap();
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    s.relaunched(pid, f.uptime.get());
+    for _ in 0..10 {
+        f.advance(1_000);
+        window_beat(&f, pid, Some(false));
+        s.tick(&[]);
+    }
+    assert_eq!(asked_again(&f, pid), 0);
+    assert!(f.alive(pid));
+}
+
+#[test]
+fn home_pressed_again_while_waiting_does_not_put_the_restart_off() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    s.relaunched(pid, f.uptime.get());
+    s.tick(&[]);
+    for _ in 0..8 {
+        f.advance(1_000);
+        // Each press is another relaunch passed on.
+        s.relaunched(pid, f.uptime.get());
+        window_beat(&f, pid, Some(false));
+        s.tick(&[]);
+    }
+    assert!(!f.alive(pid));
+}
+
+#[test]
+fn a_relaunch_from_before_the_tv_slept_is_not_waited_for() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    let pid = relaunched_home(&f);
+    window_beat(&f, pid, Some(true));
+    s.tick(&[]);
+    // Home pressed just before standby; the window was minimized as the TV went to sleep.
+    s.relaunched(pid, f.uptime.get());
+    f.advance(3_600_000);
+    window_beat(&f, pid, Some(false));
+    s.tick(&[]);
+    for _ in 0..10 {
+        f.advance(1_000);
+        window_beat(&f, pid, Some(false));
+        s.tick(&[]);
+    }
+    assert_eq!(asked_again(&f, pid), 0);
+    assert!(f.alive(pid));
 }
 
 #[test]
