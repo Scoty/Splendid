@@ -9,6 +9,7 @@
 //! - confirms a build after 90 s of healthy heartbeats and keeps it as last-known-good;
 //! - honours the launcher's "open LG Home" request and the Home-key gestures;
 //! - takes Home back after a temporary escape, once another app is opened;
+//! - ends a copy of Splendid opened as an app before it became Home, once it is not in front;
 //! - has the preload manager leave Home alone while Splendid holds its place (see
 //!   [`crate::webos`]);
 //! - keeps the last apps used ready in the background in place of LG's preload list, under a
@@ -374,6 +375,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             let users = self.launcher_users();
             let front = self.track_played(now, &users);
             self.retire_old_launchers(now, front.as_deref());
+            self.end_app_copies(front.as_deref());
             if self.watch.on(system) {
                 let seen = front.clone().or_else(|| self.home().foreground().ok());
                 self.watch.update(system, seen.as_deref());
@@ -484,6 +486,41 @@ impl<'a, S: System> Supervisor<'a, S> {
                 ),
             );
             // Not a crash: SIGTERM lets it say goodbye, and it is dismissed besides.
+            self.dismissed.push(pid);
+            let _ = system.signal(pid, false);
+        }
+    }
+
+    /// Splendid opened as an ordinary app before it became Home (to run the setup, say) went on
+    /// running behind Home: two launchers holding memory, and both writing the heartbeat. Once
+    /// Splendid is Home and such a copy is not in front, it is ended, cleanly (SIGTERM lets it say
+    /// goodbye, and it is dismissed besides). Opened from its tile while Splendid is Home, the
+    /// launcher never starts a copy: it hands over to Home and quits (`redirect_to_home`).
+    fn end_app_copies(&mut self, front: Option<&str>) {
+        let system = self.system;
+        let copies: Vec<u32> = self
+            .launcher_pids()
+            .into_iter()
+            .filter(|pid| !runs_as_home(system, *pid) && !self.dismissed.contains(pid))
+            .collect();
+        if copies.is_empty() || !self.home().mounted() {
+            return;
+        }
+        let front = match front {
+            Some(front) => front.to_owned(),
+            None => self.home().foreground().unwrap_or_default(),
+        };
+        if front.is_empty() || front == APP {
+            return;
+        }
+        for pid in copies {
+            safety::log(
+                system,
+                &format!(
+                    "launcher {pid} was opened as an app and Splendid is Home now: ended while \
+                     {front} is in front"
+                ),
+            );
             self.dismissed.push(pid);
             let _ = system.signal(pid, false);
         }

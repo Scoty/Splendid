@@ -1327,6 +1327,72 @@ fn home_registrations_an_earlier_supervisor_left_are_ended_at_start() {
     assert_eq!(f.calls().len(), calls);
 }
 
+/// Splendid opened from its tile as an ordinary app (not as Home).
+fn app_copy(f: &Fixture) -> u32 {
+    f.spawn(
+        &format!("{DIR}/{EXE}"),
+        &[&format!("{DIR}/{EXE}"), r#"{"nid":"uk.scoty.splendid"}"#],
+    )
+}
+
+#[test]
+fn a_copy_opened_as_an_app_before_the_takeover_ends_once_it_is_not_in_front() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    // The setup ran in Splendid opened as an app, and made Splendid Home at its last step.
+    let copy = app_copy(&f);
+    *f.front.borrow_mut() = APP.into();
+    Home::new(&f).apply(&config, true).unwrap();
+    *f.front.borrow_mut() = APP.into();
+    let mut s = supervisor(&f);
+    for _ in 0..10 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(f.alive(copy), "never while it is on screen");
+    // Home's launcher comes to the front: the copy behind it ends.
+    let home = f.launcher();
+    *f.front.borrow_mut() = HOME.into();
+    for _ in 0..10 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(!f.alive(copy));
+    assert!(f.alive(home), "Home's launcher stays");
+    let kills: Vec<String> = f
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("kill"))
+        .collect();
+    assert_eq!(kills, [format!("kill -15 {copy}")], "SIGTERM, once");
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(log.contains(&format!(
+        "launcher {copy} was opened as an app and Splendid is Home now: ended while {HOME} is in front"
+    )));
+    // Its end is not a crash.
+    for _ in 0..10 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(!system::exists(&f, safety::DEGRADED));
+}
+
+#[test]
+fn splendid_as_an_app_is_left_alone_while_lg_has_home() {
+    let f = Fixture::new();
+    enabled(&f);
+    // Not mounted: Splendid is an ordinary app here (LG's Home, or held for a moment).
+    let copy = app_copy(&f);
+    *f.front.borrow_mut() = "netflix".into();
+    let mut s = supervisor(&f);
+    for _ in 0..10 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(f.alive(copy));
+    assert!(!f.calls().iter().any(|c| c.starts_with("kill")));
+}
+
 #[test]
 fn after_an_update_the_old_launcher_ends_while_another_app_is_in_front() {
     let f = Fixture::new();
