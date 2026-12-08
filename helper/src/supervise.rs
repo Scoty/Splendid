@@ -374,6 +374,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             let users = self.launcher_users();
             let front = self.track_played(now, &users);
             self.retire_old_launchers(now, front.as_deref());
+            self.close_app_copies(front.as_deref());
             if self.watch.on(system) {
                 let seen = front.clone().or_else(|| self.home().foreground().ok());
                 self.watch.update(system, seen.as_deref());
@@ -487,6 +488,60 @@ impl<'a, S: System> Supervisor<'a, S> {
             self.dismissed.push(pid);
             let _ = system.signal(pid, false);
         }
+    }
+
+    /// Splendid opened as an ordinary app (its tile, while LG's Home was in use) is a second
+    /// launcher once Splendid is Home again: it stays in memory behind Home, drawing and holding
+    /// settings of its own. While Splendid holds Home, such a copy is closed through SAM, as any app
+    /// is; when it is the app on screen, Home is brought to the front first (as the tile opens it
+    /// while Splendid is Home) and the copy closes at the next look.
+    fn close_app_copies(&mut self, front: Option<&str>) {
+        let system = self.system;
+        if !self.home().mounted() || system::exists(system, safety::RELEASED) {
+            return;
+        }
+        let copies: Vec<u32> = self
+            .launcher_pids()
+            .into_iter()
+            .filter(|pid| !self.dismissed.contains(pid) && !runs_as_home(system, *pid))
+            .collect();
+        if copies.is_empty() {
+            return;
+        }
+        let front = match front {
+            Some(front) => front.to_owned(),
+            None => self.home().foreground().unwrap_or_default(),
+        };
+        if front == APP {
+            if self.home().launch(HOME).is_ok() {
+                safety::log(
+                    system,
+                    "Splendid was open as an app: Home brought to the front",
+                );
+            }
+            return;
+        }
+        let closed = system::luna(
+            system,
+            "com.webos.applicationManager",
+            "closeByAppId",
+            &serde_json::json!({"id": APP}),
+        )
+        .is_ok_and(|reply| reply["returnValue"] == true);
+        if !closed {
+            return;
+        }
+        let pids = copies
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        // Closed on purpose: not a crash.
+        self.dismissed.extend(copies);
+        safety::log(
+            system,
+            &format!("closed Splendid running as an app beside Home (launcher {pids})"),
+        );
     }
 
     /// A new recovery helper was installed in `bin/` (`confirm` copies a healthy update's tools

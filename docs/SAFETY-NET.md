@@ -93,6 +93,9 @@ registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregist
   for every 5 s: a remote that reconnects is read again, and a device that ends is closed rather
   than read in a loop.
   - Hold Home for 1.5 s: LG's Home now; Splendid takes Home back when you open another app.
+    Splendid opened from its tile meanwhile runs as an ordinary app: once Splendid is Home again
+    that copy is closed through SAM (Home is brought to the front first if it is on screen), so
+    only one launcher runs.
   - Press Home 5 times within 3 s: LG's Home and safe mode, until you resume.
 - **Requests** from the launcher's settings and from `splendidctl`, through
   `/var/run/splendid/inbox/request`: `lg-home`, `stock`, `resume`, `restart`, `rollback`.

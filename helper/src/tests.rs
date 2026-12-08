@@ -1187,6 +1187,89 @@ fn hold_home_opens_lg_home_and_the_slot_is_taken_back_when_another_app_opens() {
 }
 
 #[test]
+fn splendid_opened_as_an_app_during_lg_home_is_closed_once_splendid_is_home_again() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    s.tick(&[Gesture::HomeHeld]);
+    // On LG's Home, Splendid's tile starts it as an ordinary app: it is the only Splendid then.
+    let copy = f.spawn(
+        &format!("{DIR}/{EXE}"),
+        &[&format!("{DIR}/{EXE}"), r#"{"nid":"uk.scoty.splendid"}"#],
+    );
+    *f.front.borrow_mut() = HOME.into();
+    for _ in 0..10 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(
+        luna_calls(&f, "closeByAppId").is_empty(),
+        "left alone while LG holds Home"
+    );
+    // It comes to the front: Splendid takes Home back, then shows Home in its place.
+    *f.front.borrow_mut() = APP.into();
+    for _ in 0..6 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert!(Home::new(&f).mounted());
+    assert_eq!(f.front.borrow().as_str(), HOME);
+    assert!(
+        luna_calls(&f, "closeByAppId").is_empty(),
+        "never closed while on screen"
+    );
+    let home = f.launcher();
+    for _ in 0..6 {
+        f.beat(home, "0.1.0");
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    let closes = luna_calls(&f, "closeByAppId");
+    assert_eq!(closes.len(), 1);
+    assert!(closes[0].contains(APP));
+    let kills: Vec<String> = f
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("kill"))
+        .collect();
+    assert!(f.alive(home), "{kills:?}");
+    assert!(kills.is_empty(), "{kills:?}");
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(log.contains("Splendid was open as an app: Home brought to the front"));
+    assert!(log.contains(&format!(
+        "closed Splendid running as an app beside Home (launcher {copy})"
+    )));
+    // Once only.
+    for _ in 0..20 {
+        f.beat(home, "0.1.0");
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(luna_calls(&f, "closeByAppId").len(), 1);
+}
+
+#[test]
+fn another_app_in_front_closes_the_app_copy_without_taking_the_screen() {
+    let f = Fixture::new();
+    let config = enabled(&f);
+    Home::new(&f).apply(&config, true).unwrap();
+    let mut s = supervisor(&f);
+    f.launcher();
+    f.spawn(
+        &format!("{DIR}/{EXE}"),
+        &[&format!("{DIR}/{EXE}"), r#"{"nid":"uk.scoty.splendid"}"#],
+    );
+    *f.front.borrow_mut() = "netflix".into();
+    for _ in 0..6 {
+        s.tick(&[]);
+        f.advance(1_000);
+    }
+    assert_eq!(luna_calls(&f, "closeByAppId").len(), 1);
+    assert_eq!(f.front.borrow().as_str(), "netflix");
+}
+
+#[test]
 fn trips_to_lg_home_are_not_counted_as_crashes() {
     let f = Fixture::new();
     let config = enabled(&f);
