@@ -90,13 +90,16 @@ pub fn escalate(trial: bool, has_lkg: bool, degraded: bool) -> Escalation {
     }
 }
 
-/// The launcher's heartbeat line: `<uptime_ms> <pid> <version> <frames>`.
+/// The launcher's heartbeat line: `<uptime_ms> <pid> <version> <frames> <shown|hidden>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Beat {
     pub at: u64,
     pub pid: u32,
     pub version: String,
     pub frames: u64,
+    /// Whether the launcher's window is on screen (`shown`) or the TV hid or minimized it
+    /// (`hidden`); `None` from a launcher too old to say.
+    pub shown: Option<bool>,
 }
 
 impl Beat {
@@ -106,11 +109,17 @@ impl Beat {
         let pid = parts.next()?.parse().ok()?;
         let version = parts.next()?.to_owned();
         let frames = parts.next().and_then(|f| f.parse().ok()).unwrap_or(0);
+        let shown = match parts.next() {
+            Some("shown") => Some(true),
+            Some("hidden") => Some(false),
+            _ => None,
+        };
         valid_version(&version).then_some(Self {
             at,
             pid,
             version,
             frames,
+            shown,
         })
     }
 }
