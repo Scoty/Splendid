@@ -2039,7 +2039,7 @@ fn run() -> Result<(), String> {
     let mut heartbeat = safety_link::Heartbeat::new(run_dir.clone());
     // A first beat before the window and GL context: a launcher that dies while they start is
     // still named, though it may come and go between two of the supervisor's process scans.
-    heartbeat.tick(0);
+    heartbeat.tick(0, true);
     let mut telemetry_reader = safety_link::TelemetryReader::default();
     let mut remote_at: Option<Instant> = None;
     let mut privacy_at: Option<Instant> = None;
@@ -4461,7 +4461,7 @@ fn run() -> Result<(), String> {
         } else {
             100
         };
-        heartbeat.tick(frame);
+        heartbeat.tick(frame, visible);
         queued_event = events.wait_event_timeout(timeout);
     }
     if text_active {

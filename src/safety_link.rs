@@ -2,7 +2,7 @@
 //!
 //! The launcher never mounts, unmounts or rolls anything back itself. It only:
 //! - writes a heartbeat once a second from its render loop (`/var/run/splendid/beat`), so the
-//!   supervisor can tell "running" from "hung";
+//!   supervisor can tell "running" from "hung", and whether its window is on screen;
 //! - starts in safe start when the supervisor left `/var/run/splendid/degraded`;
 //! - appends its own log to `/var/run/splendid/launcher.log` for the remote agent;
 //! - reads the published status and telemetry, and hands requests (open LG Home, resume, roll
@@ -55,8 +55,9 @@ impl Heartbeat {
     }
 
     /// Called every loop iteration; writes at most once a second. Only the render loop calls it,
-    /// so a stalled loop stops the beat.
-    pub fn tick(&mut self, frames: u64) {
+    /// so a stalled loop stops the beat. `shown`: the window is on screen, not hidden or
+    /// minimized by the TV (the supervisor asks a hidden window again after Home is relaunched).
+    pub fn tick(&mut self, frames: u64, shown: bool) {
         let Some(dir) = &self.dir else { return };
         if self
             .last
@@ -66,7 +67,12 @@ impl Heartbeat {
         }
         self.last = Some(Instant::now());
         let Some(now) = uptime_ms() else { return };
-        let line = format!("{now} {} {} {frames}\n", std::process::id(), self.version);
+        let line = format!(
+            "{now} {} {} {frames} {}\n",
+            std::process::id(),
+            self.version,
+            if shown { "shown" } else { "hidden" }
+        );
         // In place, in the launcher's inbox (the run directory itself is root's): the supervisor
         // tolerates a torn read.
         let inbox = inbox(dir);
@@ -360,13 +366,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("splendid-beat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut beat = Heartbeat::new(Some(dir.clone()));
-        beat.tick(42);
+        beat.tick(42, false);
         let line = std::fs::read_to_string(dir.join("inbox/beat")).unwrap();
         let parts: Vec<_> = line.split_whitespace().collect();
-        assert_eq!(parts.len(), 4);
+        assert_eq!(parts.len(), 5);
         assert_eq!(parts[1], std::process::id().to_string());
         assert_eq!(parts[2], env!("CARGO_PKG_VERSION"));
         assert_eq!(parts[3], "42");
+        assert_eq!(parts[4], "hidden");
+        // At most once a second: a window shown again is told at the next beat.
+        beat.last = None;
+        beat.tick(43, true);
+        let line = std::fs::read_to_string(dir.join("inbox/beat")).unwrap();
+        assert!(line.ends_with(" 43 shown\n"), "{line}");
         goodbye(Some(&dir));
         assert_eq!(
             std::fs::read_to_string(dir.join("inbox/bye")).unwrap(),

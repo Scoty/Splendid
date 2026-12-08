@@ -917,6 +917,16 @@ fn a_stalled_launcher_in_front_is_killed_but_one_in_the_background_is_left_alone
 }
 
 #[test]
+fn the_beat_says_whether_the_window_shows() {
+    let beat = |line: &str| safety::Beat::parse(line).unwrap().shown;
+    assert_eq!(beat("1 2 0.1.0 3 shown"), Some(true));
+    assert_eq!(beat("1 2 0.1.0 3 hidden"), Some(false));
+    // Launchers before the field, and anything else, cannot tell.
+    assert_eq!(beat("1 2 0.1.0 3"), None);
+    assert_eq!(beat("1 2 0.1.0 3 maybe"), None);
+}
+
+#[test]
 fn suspend_gaps_are_not_stalls() {
     let f = Fixture::new();
     enabled(&f);
