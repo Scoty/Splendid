@@ -6296,6 +6296,58 @@ fn continue_watching_shows_only_the_titles_of_the_favorite_in_focus() {
 }
 
 #[test]
+fn youtube_titles_show_once_the_helper_saves_where_the_video_stopped() {
+    use crate::continue_watching::{VideoInfo, load_youtube, recheck};
+    let dir = std::env::temp_dir().join(format!("splendid-youtube-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = dir.join("youtube.json");
+    let now = crate::continue_watching::now();
+    let save = |position: f64| {
+        let videos = json!({"videos": [
+            {"id": "aaaaaaaaaaa", "position": position, "duration": 600.0, "at": now}
+        ]});
+        std::fs::write(&record, serde_json::to_vec(&videos).unwrap()).unwrap();
+    };
+    let shown = |state: &State| -> Vec<String> {
+        state
+            .continue_items
+            .iter()
+            .map(|i| i.title.clone())
+            .collect()
+    };
+    let mut state = ready();
+    state.continue_sources.youtube_info.insert(
+        "aaaaaaaaaaa".into(),
+        VideoInfo {
+            title: "A video".into(),
+            ..Default::default()
+        },
+    );
+    state.change_focus(Target::App("youtube.leanback.v4".into()));
+    // Home is back from YouTube and reads the record: the helper has saved the video only as
+    // it started.
+    save(0.);
+    load_youtube(&mut state.continue_sources, Some(&dir));
+    crate::continue_watching::rebuild(&mut state);
+    assert!(shown(&state).is_empty());
+    // Looking again finds nothing new.
+    assert!(!recheck(&mut state, Some(&dir)));
+    // A moment later the helper saves where it stopped: the row shows it.
+    save(240.);
+    assert!(recheck(&mut state, Some(&dir)));
+    assert_eq!(shown(&state), ["A video"]);
+    assert!(!recheck(&mut state, Some(&dir)));
+    // Forgotten (the helper removes the record): the row goes.
+    std::fs::remove_file(&record).unwrap();
+    assert!(recheck(&mut state, Some(&dir)));
+    assert!(shown(&state).is_empty());
+    // No record anywhere (desktop): nothing is read.
+    assert!(!recheck(&mut state, None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn continue_watching_follows_the_pointer_once_it_rests_on_a_tile() {
     let mut state = ready();
     youtube_watched(&mut state);

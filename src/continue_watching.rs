@@ -22,6 +22,8 @@ pub const STACK: usize = usize::MAX;
 pub const PER_APP: usize = 3;
 /// Videos only this TV's record knows drop out when not played for this long.
 pub const DAYS: u64 = 30;
+/// How often, while Splendid is on screen, it looks whether the helper's YouTube record changed.
+pub const RECHECK: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long the pointer rests on a Favorites tile before the row shows that app's titles.
 pub const POINTER_REST: std::time::Duration = std::time::Duration::from_millis(300);
 /// New titles fade in over this long (seconds).
@@ -156,6 +158,8 @@ pub struct Sources {
     /// The signed-in account's history.
     pub youtube_account: Vec<Video>,
     pub youtube_info: HashMap<String, VideoInfo>,
+    /// When the helper's record that `youtube_local` holds was written, and its size.
+    pub youtube_stamp: Option<(std::time::SystemTime, u64)>,
 }
 
 /// The add-on an app's titles come through, if any.
@@ -312,8 +316,33 @@ pub fn state_dir(webos: bool) -> Option<PathBuf> {
     webos.then(|| PathBuf::from("/var/lib/splendid"))
 }
 
+/// The helper's record of the TV's YouTube videos, with when it was written.
+pub fn load_youtube(sources: &mut Sources, dir: Option<&Path>) {
+    // The stamp first: a record written meanwhile is read again at the next look.
+    sources.youtube_stamp = youtube_stamp(dir);
+    sources.youtube_local = read_youtube(dir);
+}
+
+fn youtube_stamp(dir: Option<&Path>) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(dir?.join("youtube.json")).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Reads the helper's YouTube record again if it was written since it was read, and rebuilds
+/// the row. Home reads it as it comes back from YouTube, which is before the helper has saved
+/// where the video stopped (a moment after YouTube leaves the front): the first video played on
+/// a new TV never showed. Returns whether it changed (titles still unknown are to be looked up).
+pub fn recheck(state: &mut crate::state::State, dir: Option<&Path>) -> bool {
+    if youtube_stamp(dir) == state.continue_sources.youtube_stamp {
+        return false;
+    }
+    load_youtube(&mut state.continue_sources, dir);
+    rebuild(state);
+    true
+}
+
 /// The helper's record of videos the TV's YouTube app played.
-pub fn read_youtube(dir: Option<&Path>) -> Vec<Video> {
+fn read_youtube(dir: Option<&Path>) -> Vec<Video> {
     let mut videos: Vec<Video> = read_json(dir, "youtube.json")
         .and_then(|v| serde_json::from_value(v["videos"].clone()).ok())
         .unwrap_or_default();
