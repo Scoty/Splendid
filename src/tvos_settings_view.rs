@@ -104,6 +104,18 @@ fn trunc(assets: &Assets, value: &str, style: TextStyle, w: f32) -> String {
     s.push('…');
     s
 }
+/// Like `trunc`, but keeps the end: text being typed shows its last characters, beside the
+/// caret.
+pub(super) fn trunc_tail(assets: &Assets, value: &str, style: TextStyle, w: f32) -> String {
+    if assets.width(value, style) <= w {
+        return value.into();
+    }
+    let mut tail: Vec<char> = value.chars().collect();
+    while tail.len() > 1 && assets.width(&format!("…{}", String::from_iter(&tail)), style) > w {
+        tail.remove(0);
+    }
+    format!("…{}", String::from_iter(tail))
+}
 pub(super) fn ellipsis_for_smart(
     assets: &Assets,
     value: &str,
@@ -218,6 +230,17 @@ pub(super) fn cell(
         partial,
     } = content;
     let (active, t) = focus(state, &target, r, 0.04);
+    // A field being typed in shows its text, and the caret after it, as the value, or as the
+    // description of a cell without a value.
+    let typing = state.typing_target().as_ref() == Some(&target);
+    let typed_desc = typing && value.is_none() && desc.is_some();
+    let fit = |text: &str, style: TextStyle, w: f32| {
+        if typing {
+            trunc_tail(assets, text, style, w)
+        } else {
+            trunc(assets, text, style, w)
+        }
+    };
     out.shape(r, CELL_RADIUS, c(0xffffff, 0.07));
     if checked && t < 0.5 {
         crate::view::accent_outline(out, state, r, CELL_RADIUS);
@@ -270,6 +293,26 @@ pub(super) fn cell(
                 c(0x30d158, 1.),
                 false,
             );
+        } else if typed_desc {
+            let style = text(25., 500, 0.);
+            let shown = fit(desc, style, r.w - 120.);
+            let end = r.x + S32 + assets.width(&shown, style);
+            out.text(
+                shown,
+                Rect::new(r.x + S32, baseline, r.w - 120., 34.),
+                style,
+                secondary,
+                false,
+            );
+            caret(
+                out,
+                state,
+                assets,
+                end,
+                baseline,
+                style,
+                (t > 0.5).then_some(ink),
+            );
         } else {
             out.text(
                 trunc(assets, desc, text(25., 500, 0.), r.w - 120.),
@@ -280,20 +323,33 @@ pub(super) fn cell(
             );
         }
     }
+    let trailing = chevron || checked || partial;
+    let value_w = if trailing { 295. } else { 325. };
+    let value_box = Rect::new(
+        r.x + r.w - value_w - if trailing { 83. } else { 29. },
+        r.y + 19.,
+        value_w,
+        42.,
+    );
     if let Some(value) = value {
-        let trailing = chevron || checked || partial;
-        let value_w = if trailing { 295. } else { 325. };
         out.text(
-            trunc(assets, value, text(29., 500, 0.), value_w),
-            Rect::new(
-                r.x + r.w - value_w - if trailing { 83. } else { 29. },
-                r.y + 19.,
-                value_w,
-                42.,
-            ),
+            fit(value, text(29., 500, 0.), value_w),
+            value_box,
             text(29., 500, 0.).right(),
             secondary,
             false,
+        );
+    }
+    if typing && !typed_desc {
+        // Right-aligned text ends at the box's edge, empty or not.
+        caret(
+            out,
+            state,
+            assets,
+            value_box.x + value_box.w,
+            value_box.y,
+            text(29., 500, 0.),
+            (t > 0.5).then_some(ink),
         );
     }
     if checked || partial {
@@ -1789,7 +1845,10 @@ fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
         MAX_HEIGHT,
     );
     out.settings_sidebar_range = start..out.draw.len();
-    let tv_youtube = if state.root.is_none() {
+    let tv_youtube = if state.typing_target() == Some(Target::WatchingRow(row::TV_YOUTUBE)) {
+        // YouTube's Link with TV code, as it is typed.
+        state.youtube_tv_code.as_str()
+    } else if state.root.is_none() {
         "Needs root"
     } else if state.continue_sources.youtube_local.is_empty() {
         "Not seen yet"

@@ -34,9 +34,11 @@ impl Change {
     }
 }
 
-/// The TV controls rows, in order.
+/// The TV controls rows, in order. The picture mode is not one: LG's list of modes depends on
+/// the model, the input and the kind of picture, and holds the modes people save, so Home's TV
+/// settings button opens LG's own picture settings for it (the server page reads it out).
 pub fn rows() -> impl Iterator<Item = &'static Setting> {
-    settings::on_page(Page::TvControls)
+    settings::on_page(Page::TvControls).filter(|s| s.id != "tv.picture_mode")
 }
 
 /// What the TV reported. A setting missing from `values` is not read yet or not on this TV.
@@ -135,7 +137,6 @@ pub fn demo_ambient() -> TvState {
 /// Desktop preview values (no TV).
 pub fn demo() -> TvState {
     let values = [
-        ("tv.picture_mode", Value::from("filmMaker")),
         ("tv.backlight", Value::from(80)),
         ("tv.energy_saving", Value::from("off")),
         ("tv.sound_output", Value::from("external_arc")),
@@ -167,7 +168,6 @@ mod tests {
     fn rows_label_values_and_say_when_root_is_missing() {
         let tv = demo();
         let label = |id| tv.value(settings::find(id).unwrap());
-        assert_eq!(label("tv.picture_mode").unwrap(), "Filmmaker");
         assert_eq!(label("tv.sleep_timer").unwrap(), "Off");
         assert_eq!(label("tv.promotions").unwrap(), "Off");
         assert_eq!(label("tv.restart"), None);
@@ -185,10 +185,11 @@ mod tests {
     #[test]
     fn ok_cycles_choices_and_wraps() {
         let mut tv = TvState::default();
-        tv.values.insert("tv.picture_mode", json!("sports"));
+        tv.values.insert("tv.picture_mode", json!("Sports"));
         tv.values.insert("tv.backlight", json!(100));
+        // Read out only, and not a row here: nothing to step through.
         let mode = settings::find("tv.picture_mode").unwrap();
-        assert_eq!(tv.next_change(mode).unwrap().value, json!("standard"));
+        assert_eq!(tv.next_change(mode), None);
         let light = settings::find("tv.backlight").unwrap();
         assert_eq!(tv.next_change(light).unwrap().value, json!(20));
         assert_eq!(
@@ -198,6 +199,8 @@ mod tests {
         let restart = settings::find("tv.restart").unwrap();
         assert_eq!(tv.next_change(restart).unwrap().value, Value::Null);
         assert!(restart.destructive());
-        assert_eq!(rows().next().unwrap().id, "tv.picture_mode");
+        assert_eq!(rows().next().unwrap().id, "tv.backlight");
+        assert_eq!(rows().next().unwrap().group, Some("PICTURE AND SOUND"));
+        assert!(rows().all(|s| s.id != "tv.picture_mode"));
     }
 }

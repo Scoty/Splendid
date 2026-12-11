@@ -301,6 +301,7 @@ impl System for Fixture {
                 return Ok(ok(json!({})));
             }
             "/usr/bin/luna-send" => {}
+            "/bin/sync" | "/sbin/reboot" => return Ok(ok(json!({}))),
             "/bin/sh" => {
                 return Ok(Output {
                     stdout: b"root\n{\"returnValue\":true,\"panelUsageTime\":28614}\n".to_vec(),
@@ -1726,6 +1727,152 @@ fn boot_attempts_stay_counted_until_splendid_as_home_runs_healthily() {
 }
 
 #[test]
+fn a_boot_takes_over_and_shows_splendid_only_in_place_of_lg_home() {
+    // Live TV (or an input) in front at boot: the takeover is in place, and stays behind it.
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    s.boot(true);
+    assert!(Home::new(&f).mounted());
+    assert_eq!(*f.front.borrow(), "com.webos.app.livetv");
+    let log = system::text(&f, safety::LOG).unwrap();
+    assert!(log.contains("boot: com.webos.app.livetv in front"), "{log}");
+    assert!(log.contains("boot: Splendid is Home"), "{log}");
+    // LG's Home in front: Splendid's takes its place.
+    let f = Fixture::new();
+    enabled(&f);
+    let lg = f.spawn(LG_EXE, &[LG_EXE]);
+    *f.front.borrow_mut() = HOME.into();
+    supervisor(&f).boot(true);
+    assert!(Home::new(&f).mounted());
+    assert!(!f.alive(lg));
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| c.contains("/launch") && c.contains(HOME))
+    );
+}
+
+#[test]
+fn a_restart_asked_for_in_splendid_comes_back_on_splendid_home() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    // The boot hook moved the mark into the run directory.
+    system::write(&f, safety::RESTART_BOOT, b"", 0o644).unwrap();
+    s.boot(true);
+    assert!(Home::new(&f).mounted());
+    // Whatever the TV opened (here the last input), Splendid's Home comes to the front.
+    assert_eq!(*f.front.borrow(), HOME);
+    assert!(!system::exists(&f, safety::RESTART_BOOT));
+    let log = system::text(&f, safety::LOG).unwrap();
+    assert!(
+        log.contains("after a restart asked for in Splendid"),
+        "{log}"
+    );
+    // Taken once: the next boot is an ordinary one.
+    let f = Fixture::new();
+    enabled(&f);
+    supervisor(&f).boot(true);
+    assert_eq!(*f.front.borrow(), "com.webos.app.livetv");
+    // Never in safe mode: LG's Home stays, and the mark goes all the same.
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = supervisor(&f);
+    system::write(&f, safety::RESTART_BOOT, b"", 0o644).unwrap();
+    safety::enter_safe_mode(&f, "test").unwrap();
+    s.boot(true);
+    assert!(!Home::new(&f).mounted());
+    assert_eq!(*f.front.borrow(), "com.webos.app.livetv");
+    assert!(!system::exists(&f, safety::RESTART_BOOT));
+}
+
+#[test]
+fn a_boot_takeover_that_fails_is_tried_again_later_in_the_boot() {
+    let f = Fixture::new();
+    enabled(&f);
+    *f.front.borrow_mut() = HOME.into();
+    // LG's services are not ready yet: the boot's three tries fail, LG's Home stays.
+    f.refuses_bind.set(true);
+    let mut s = supervisor(&f);
+    s.boot(true);
+    assert!(!Home::new(&f).mounted());
+    let log = system::text(&f, safety::LOG).unwrap();
+    assert!(log.contains("takeover attempt 3 failed"), "{log}");
+    assert!(log.contains("boot: next try in 30 s"), "{log}");
+    // Half a minute later it takes, and Splendid replaces LG's Home in front.
+    f.refuses_bind.set(false);
+    f.advance(20_000);
+    s.tick(&[]);
+    assert!(!Home::new(&f).mounted());
+    f.advance(11_000);
+    s.tick(&[]);
+    assert!(Home::new(&f).mounted());
+    assert_eq!(*f.front.borrow(), HOME);
+    assert!(
+        f.calls()
+            .iter()
+            .rev()
+            .take_while(|c| !c.contains("/bin/mount"))
+            .any(|c| c.contains("/launch") && c.contains(HOME))
+    );
+    let log = system::text(&f, safety::LOG).unwrap();
+    assert!(log.contains("Splendid is Home (on a later try)"), "{log}");
+}
+
+#[test]
+fn later_boot_tries_back_off_give_up_and_respect_a_wish_for_lg_home() {
+    let f = Fixture::new();
+    enabled(&f);
+    f.refuses_bind.set(true);
+    let mut s = supervisor(&f);
+    s.boot(true);
+    let mounts = || {
+        f.calls()
+            .iter()
+            .filter(|c| c.starts_with("/bin/mount --bind"))
+            .count()
+    };
+    assert_eq!(mounts(), 3);
+    // 30 s, then 1, 2 and 4 minutes: four more tries, then LG's Home for this boot.
+    for (wait, total) in [(30_000, 4), (60_000, 5), (120_000, 6), (240_000, 7)] {
+        f.advance(wait - 1_000);
+        s.tick(&[]);
+        assert_eq!(mounts(), total - 1);
+        f.advance(1_000);
+        s.tick(&[]);
+        assert_eq!(mounts(), total);
+    }
+    f.advance(3_600_000);
+    s.tick(&[]);
+    assert_eq!(mounts(), 7);
+    let log = system::text(&f, safety::LOG).unwrap();
+    assert!(log.contains("LG Home for this boot"), "{log}");
+    // Holding Home for LG's (or safe mode) ends the tries at once.
+    let f = Fixture::new();
+    enabled(&f);
+    f.refuses_bind.set(true);
+    let mut s = supervisor(&f);
+    s.boot(true);
+    f.refuses_bind.set(false);
+    system::write(&f, safety::RELEASED, b"lg-home\n", 0o644).unwrap();
+    f.advance(31_000);
+    s.tick(&[]);
+    assert!(!Home::new(&f).mounted());
+}
+
+#[test]
+fn the_remote_pages_reboot_leaves_the_restart_mark_first() {
+    use splendid_protocol::Command;
+    let f = Fixture::new();
+    enabled(&f);
+    crate::agent::execute(&f, &Command::Reboot, "", "").unwrap();
+    assert!(system::exists(&f, safety::RESTARTED));
+    let calls = f.calls();
+    assert_eq!(calls[calls.len() - 2..], ["/bin/sync ", "/sbin/reboot "]);
+}
+
+#[test]
 fn status_and_telemetry_are_published_for_the_launcher() {
     let f = Fixture::new();
     enabled(&f);
@@ -2412,7 +2559,8 @@ fn settings_reach_the_page_from_preferences_and_the_tv() {
         values["general.language"], "en",
         "absent: the launcher's default"
     );
-    assert_eq!(values["tv.picture_mode"], "cinema");
+    // Read out by name for the page and Home Assistant, never offered as a list.
+    assert_eq!(values["tv.picture_mode"], "Cinema");
     assert_eq!(values["tv.backlight"], 85);
     // The game input's settings, as the TV gives them for what is on screen.
     assert_eq!(values["game.genre"], "FPS");

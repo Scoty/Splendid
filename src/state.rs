@@ -25,6 +25,8 @@ pub use movie::MovieCard;
 /// The still matches the first frame, so the fade only hides the plane's
 /// first-frame latency and stays short enough not to ghost over motion.
 pub const VIDEO_HANDOFF: Duration = Duration::from_millis(350);
+/// How long the text caret stays on, then off, while a field is typed in.
+pub const CARET_BLINK: Duration = Duration::from_millis(530);
 pub const WEATHER_SECTION: usize = 2;
 pub const INPUTS_SECTION: usize = 3;
 pub const SMARTHOME_SECTION: usize = 4;
@@ -732,6 +734,8 @@ pub struct State {
     pub weather: weather::Weather,
     pub rude_weather: weather_phrases::Engine,
     pub keyboard_field: TextField,
+    /// When the caret last restarted its blink: a key press shows it at once.
+    pub caret_at: Instant,
     pub greeting_name_draft: String,
     pub input_name: String,
     pub ha_online: bool,
@@ -975,6 +979,7 @@ impl State {
             weather: weather::Weather::default(),
             rude_weather: weather_phrases::Engine::default(),
             keyboard_field: TextField::Apps,
+            caret_at: Instant::now(),
             greeting_name_draft: String::new(),
             input_name: String::new(),
             ha_online: false,
@@ -4117,6 +4122,7 @@ impl State {
 
     pub fn text(&mut self, text: &str) {
         if self.text_input_active() {
+            self.caret_at = Instant::now();
             if self.keyboard_field == TextField::YouTubeCode {
                 let room = 16usize.saturating_sub(self.youtube_tv_code.len());
                 self.youtube_tv_code
@@ -4184,6 +4190,7 @@ impl State {
 
     pub fn delete(&mut self) {
         if self.text_input_active() {
+            self.caret_at = Instant::now();
             if self.keyboard_field == TextField::YouTubeCode {
                 self.youtube_tv_code.pop();
             } else if self.keyboard_field == TextField::HomeAddress {
@@ -4304,6 +4311,7 @@ impl State {
         if !self.text_input_active() || length <= 0 {
             return;
         }
+        self.caret_at = Instant::now();
         // SDL-webOS forwards the native text model's UTF-8 byte offsets,
         // relative to the insertion cursor (at the end of our query).
         let mut query = self.editing_text().to_owned();
@@ -4352,6 +4360,7 @@ impl State {
     }
     pub fn open_keyboard(&mut self, field: TextField) {
         self.keyboard_field = field;
+        self.caret_at = Instant::now();
         if field == TextField::Name {
             // SDL-webOS cannot pre-fill the system keyboard's text model.
             self.greeting_name_draft.clear();
@@ -4377,17 +4386,7 @@ impl State {
                 self.ha_address_draft.clear();
             }
             self.overlay = Some(Overlay::SystemKeyboard);
-            self.focus = self.setup_text_target(field).unwrap_or(match field {
-                TextField::HomeAddress => Target::SmartAddress,
-                TextField::YouTubeCode => {
-                    Target::WatchingRow(crate::continue_watching::row::TV_YOUTUBE)
-                }
-                TextField::Location => Target::WeatherQuery,
-                TextField::Name => Target::GreetingName,
-                TextField::InputName => Target::InputRename,
-                TextField::Apps => Target::Search,
-                TextField::Library => Target::LibSearch,
-            });
+            self.focus = self.field_target(field);
             self.panel_started = None;
             self.dirty = true;
             return;
@@ -4409,6 +4408,53 @@ impl State {
         }
         self.dirty = true;
     }
+    /// The control that shows a field's text, and so its caret.
+    fn field_target(&self, field: TextField) -> Target {
+        self.setup_text_target(field).unwrap_or(match field {
+            TextField::HomeAddress => Target::SmartAddress,
+            TextField::YouTubeCode => {
+                Target::WatchingRow(crate::continue_watching::row::TV_YOUTUBE)
+            }
+            TextField::Location => Target::WeatherQuery,
+            TextField::Name => Target::GreetingName,
+            TextField::InputName => Target::InputRename,
+            TextField::Apps => Target::Search,
+            TextField::Library => Target::LibSearch,
+        })
+    }
+
+    /// The control that shows the text being typed, while a keyboard is open.
+    pub fn typing_target(&self) -> Option<Target> {
+        self.text_input_active()
+            .then(|| self.field_target(self.keyboard_field))
+    }
+
+    /// Whether the caret of the field being typed in shows now, or None when no field is.
+    /// It blinks, 530 ms on and 530 ms off, from the last key press; with reduced motion it
+    /// stays on (it is drawn in the accent colour and taller than a capital, so a steady
+    /// caret still never reads as a typed "I").
+    pub fn caret_shown(&self) -> Option<bool> {
+        if !self.text_input_active() {
+            return None;
+        }
+        if self.preferences.reduced_motion {
+            return Some(true);
+        }
+        let phase = self.caret_at.elapsed().as_millis() / CARET_BLINK.as_millis();
+        Some(phase.is_multiple_of(2))
+    }
+
+    /// How long until the caret next turns on or off: the only wake a typed-in field needs.
+    /// None while nothing is typed in, or with reduced motion, so an idle screen stays still.
+    pub fn caret_wake(&self) -> Option<Duration> {
+        if !self.text_input_active() || self.preferences.reduced_motion {
+            return None;
+        }
+        let blink = CARET_BLINK.as_millis();
+        let into = self.caret_at.elapsed().as_millis() % blink;
+        Some(Duration::from_millis((blink - into) as u64))
+    }
+
     fn keyboard_return(&self) -> Target {
         if let Some(target) = self.setup_text_target(self.keyboard_field) {
             return target;

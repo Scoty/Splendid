@@ -34,7 +34,11 @@
 - **Frame loop** (`src/main.rs`): SDL events → `State` (pure state machine, `src/state.rs`) →
   `Effect`s → workers (`platform`, `jellyfin`, `plex`, `smart_home`, `weather_service`, player
   backend) → responses back into `State`. Rendering builds a `Scene` (`src/view.rs` and the
-  `*_view.rs` files) and draws it. Every network or disk call runs off the UI thread.
+  `*_view.rs` files) and draws it. Every network or disk call runs off the UI thread. Pictures
+  decode on the renderer's worker threads (clip stills, their frost and camera snapshots on the
+  still loader, covers on the poster threads); a frame waits at most 100 ms for one already
+  decoding, then goes on without it and redraws when it is in. Work that holds the UI thread for
+  250 ms or more is logged (`Splendid UI thread: …` in `launcher.log`).
 - **Calm motion.** Opacity and transform only, eased, nothing that loops while idle; the loop
   sleeps when nothing moves (`wait_event_timeout`).
 - **Add-ons** (`src/addons.rs`): see [ADDONS.md](ADDONS.md).

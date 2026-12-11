@@ -26,6 +26,10 @@ use std::{
 pub const ENABLED: &str = "/var/lib/splendid/enabled";
 pub const SAFE_MODE: &str = "/var/lib/splendid/safe-mode";
 pub const BOOT_ATTEMPTS: &str = "/var/lib/splendid/boot-attempts";
+/// Left by Splendid's Restart; the boot hook moves it to [`RESTART_BOOT`] for the supervisor.
+pub const RESTARTED: &str = splendid_protocol::settings::tv::RESTARTED;
+/// This boot followed a restart asked for in Splendid: it comes back on Splendid's Home.
+pub const RESTART_BOOT: &str = "/var/run/splendid/restarted";
 pub const TRIPS: &str = "/var/lib/splendid/trips";
 pub const CONFIRMED: &str = "/var/lib/splendid/confirmed.json";
 pub const BAD_VERSIONS: &str = "/var/lib/splendid/bad-versions";

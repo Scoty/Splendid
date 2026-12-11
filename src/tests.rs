@@ -7180,3 +7180,174 @@ fn the_unwanted_check_follows_the_helpers_board_and_keeps_focus() {
     assert_eq!(state.settings_level, crate::state::SettingsLevel::Privacy);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The text carets in a scene: 3 px rounded bars.
+fn carets(scene: &view::Scene) -> Vec<(crate::state::Rect, [f32; 4])> {
+    scene
+        .draw
+        .iter()
+        .filter_map(|draw| match draw {
+            crate::renderer::Draw::Shape(rect, radius, 0., color)
+                if rect.w == 3. && *radius == 1.5 =>
+            {
+                Some((*rect, *color))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where a drawn text starts and ends (left-aligned, or right-aligned to its box).
+fn text_span(scene: &view::Scene, wanted: &str) -> Option<(f32, f32)> {
+    scene.draw.iter().find_map(|draw| match draw {
+        crate::renderer::Draw::Text(text, rect, style, ..) if text == wanted => {
+            Some((rect.x, rect.x + rect.w)).map(|(x, end)| {
+                if style.align_right {
+                    (end, end)
+                } else {
+                    (x, x)
+                }
+            })
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn the_text_caret_blinks_only_while_a_field_is_typed_in() {
+    use std::time::{Duration, Instant};
+    let mut state = ready();
+    assert_eq!(state.caret_shown(), None);
+    assert_eq!(state.caret_wake(), None);
+    state.open(2);
+    state.focus = Target::Setting(6);
+    state.direction(Direction::Right, &controls(&state));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::GreetingName);
+    state.activate();
+    assert!(state.text_input_active());
+    state.text("Ana");
+    // A key press shows the caret at once; the loop wakes only when it next turns off.
+    assert_eq!(state.caret_shown(), Some(true));
+    let wake = state.caret_wake().unwrap();
+    assert!(wake > Duration::ZERO && wake <= crate::state::CARET_BLINK);
+    let shown = scene(&state);
+    // A bar, never a typed "|" that reads as an "I".
+    assert!(!shown.draw.iter().any(|draw| matches!(draw,
+        crate::renderer::Draw::Text(text, ..) if text.ends_with('|'))));
+    let caret = carets(&shown);
+    // The row and the on-screen keyboard's field.
+    assert_eq!(caret.len(), 2, "{caret:?}");
+    let accent = state.accent_colors().0;
+    for (rect, color) in &caret {
+        // Taller than a capital of the text it follows, in the accent colour.
+        assert!(rect.h >= 20., "{rect:?}");
+        // (The on-screen keyboard fades in, so only the hue is compared.)
+        assert_eq!(
+            color[..3],
+            [
+                ((accent >> 16) & 0xff) as f32 / 255.,
+                ((accent >> 8) & 0xff) as f32 / 255.,
+                (accent & 0xff) as f32 / 255.,
+            ]
+        );
+    }
+    // 530 ms on, then 530 ms off: off draws no caret, and the next wake turns it back on.
+    state.caret_at = Instant::now() - Duration::from_millis(600);
+    assert_eq!(state.caret_shown(), Some(false));
+    assert!(carets(&scene(&state)).is_empty());
+    assert!(state.caret_wake().unwrap() <= Duration::from_millis(460));
+    state.caret_at = Instant::now() - Duration::from_millis(1100);
+    assert_eq!(state.caret_shown(), Some(true));
+    // Typing again restarts the blink with the caret on.
+    state.caret_at = Instant::now() - Duration::from_millis(600);
+    state.delete();
+    assert_eq!(state.caret_shown(), Some(true));
+    // Reduced motion: a steady caret (still the accent bar) and no wakes for it.
+    state.preferences.reduced_motion = true;
+    state.caret_at = Instant::now() - Duration::from_millis(600);
+    assert_eq!(state.caret_shown(), Some(true));
+    assert_eq!(state.caret_wake(), None);
+    assert_eq!(carets(&scene(&state)).len(), 2);
+    // Done typing: no caret, nothing to wake for.
+    state.preferences.reduced_motion = false;
+    state.finish_text_input();
+    assert!(!state.text_input_active());
+    assert_eq!(state.caret_shown(), None);
+    assert_eq!(state.caret_wake(), None);
+    assert!(carets(&scene(&state)).is_empty());
+}
+
+#[test]
+fn every_text_field_shows_the_caret_after_what_is_typed_on_the_tv() {
+    use crate::setup::Step;
+    use crate::state::TextField;
+    let setup = |step: Step| {
+        let mut state = State::new(Preferences {
+            setup_pending: true,
+            ..Preferences::default()
+        });
+        state.set_inventory(demo_inventory(), None);
+        state.open_setup(false);
+        state.setup.as_mut().unwrap().step = step;
+        state
+    };
+    let settings = |subpage: Option<crate::state::Subpage>| {
+        let mut state = ready();
+        state.open(2);
+        state.section = crate::state::WEATHER_SECTION;
+        state.subpage = subpage;
+        state
+    };
+    let apps = || {
+        let mut state = ready();
+        state.open(1);
+        state
+    };
+    let cases: Vec<(&str, State, TextField)> = vec![
+        ("setup postcode", setup(Step::Weather), TextField::Location),
+        ("setup name", setup(Step::Greeting), TextField::Name),
+        (
+            "setup address",
+            setup(Step::HomeAssistant),
+            TextField::HomeAddress,
+        ),
+        (
+            "settings postcode",
+            settings(Some(crate::state::Subpage::WeatherLocation)),
+            TextField::Location,
+        ),
+        (
+            "settings name",
+            settings(Some(crate::state::Subpage::Greeting)),
+            TextField::Name,
+        ),
+        ("apps search", apps(), TextField::Apps),
+    ];
+    for (name, mut state, field) in cases {
+        // As on the TV: LG's keyboard is open and the field keeps focus.
+        state.open_keyboard(field);
+        state.overlay = Some(Overlay::SystemKeyboard);
+        state.focus = state.typing_target().unwrap();
+        state.text("1010");
+        let shown = scene(&state);
+        assert!(
+            !shown.draw.iter().any(|draw| matches!(draw,
+                crate::renderer::Draw::Text(text, ..) if text.ends_with('|'))),
+            "{name}"
+        );
+        let caret = carets(&shown);
+        assert_eq!(caret.len(), 1, "{name}: {caret:?}");
+        let (start, end) = text_span(&shown, "1010").unwrap_or_else(|| panic!("{name}"));
+        // Just after the typed text: right of where it starts, at most a glyph gap past
+        // where a right-aligned value ends.
+        let x = caret[0].0.x;
+        assert!(
+            x > start && x <= end.max(start + 120.) + 4.,
+            "{name}: {x} {start} {end}"
+        );
+        // Nothing typed in: no caret.
+        state.finish_text_input();
+        assert!(carets(&scene(&state)).is_empty(), "{name}");
+    }
+}

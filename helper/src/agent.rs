@@ -438,6 +438,8 @@ pub fn execute(system: &impl System, command: &Command, base: &str, token: &str)
             )?)
         }
         Command::Reboot => {
+            // The boot after it comes back on Splendid's Home (see `safety::RESTARTED`).
+            let _ = system::write(system, safety::RESTARTED, b"", 0o644);
             system::command(system, "/bin/sync", &[])?;
             system::command(system, "/sbin/reboot", &[])?;
             Ok(json!({}))

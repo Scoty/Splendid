@@ -14,12 +14,21 @@ use std::{
     ffi::{CStr, CString},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub type Color = [f32; 4];
 
 type DecodedStill = Option<(image::RgbaImage, Option<image::RgbaImage>)>;
+
+/// The longest a frame waits for a still the loader is already decoding. One next in line is in
+/// by then; one behind a queue of others (stills, their frost, camera snapshots) is not, and the
+/// frame goes on without it rather than holding the screen until the whole queue is done: it is
+/// drawn in a later frame, as soon as it is in.
+const STILL_WAIT: Duration = Duration::from_millis(100);
+/// The first frame waits longer: the wallpaper prefetched at start (see `StillLoader::prefetch`)
+/// is what it shows, and a first frame without it would flash dark.
+const FIRST_STILL_WAIT: Duration = Duration::from_secs(3);
 
 /// Decodes wallpaper-clip stills and camera snapshots off the GL thread, so a
 /// clip swap or a fresh snapshot never stalls a frame on a large JPEG; the GL
@@ -31,6 +40,10 @@ pub struct StillLoader {
     pending: HashSet<String>,
     /// Stills (and their frost) kept resident regardless of the texture budget.
     pinned: HashSet<String>,
+    /// Stills a frame went on without: their arrival redraws, and no frame waits for them again.
+    awaited: HashSet<String>,
+    /// Stills the loader could not decode: not asked for again.
+    failed: HashSet<String>,
 }
 impl StillLoader {
     pub fn new() -> Self {
@@ -56,11 +69,20 @@ impl StillLoader {
                     }
                 }
             });
+        Self::with(requests, replies)
+    }
+
+    fn with(
+        requests: mpsc::Sender<(String, bool)>,
+        replies: mpsc::Receiver<(String, DecodedStill)>,
+    ) -> Self {
         Self {
             requests,
             replies,
             pending: HashSet::new(),
             pinned: HashSet::new(),
+            awaited: HashSet::new(),
+            failed: HashSet::new(),
         }
     }
 
@@ -72,6 +94,71 @@ impl StillLoader {
             self.pending.insert(path);
         }
     }
+
+    /// A frame needs `path` (with its frost if `frost`), which is not in: it is decoded here,
+    /// off the GL thread, and the frame that went without it is redrawn once it is in. False when
+    /// it cannot be (no loader thread, or the loader could not decode it): the caller decodes it
+    /// itself, as before, which also notes a file that cannot be read.
+    fn want(&mut self, path: &str, frost: bool) -> bool {
+        if self.failed.contains(path) {
+            return false;
+        }
+        if !self.pending.contains(path) {
+            if self.requests.send((path.to_owned(), frost)).is_err() {
+                return false;
+            }
+            self.pending.insert(path.to_owned());
+        }
+        self.awaited.insert(path.to_owned());
+        true
+    }
+
+    /// The next still the loader finished, if one is in. With `wait_for`, a still the frame
+    /// needs and the loader is decoding, waits until `deadline` at most for it (and takes what
+    /// comes in before it); past that the frame goes on without it (see `STILL_WAIT`).
+    fn next(
+        &mut self,
+        wait_for: Option<&str>,
+        deadline: Instant,
+    ) -> Option<(String, DecodedStill)> {
+        let reply = match wait_for {
+            Some(path) if self.pending.contains(path) && !self.awaited.contains(path) => {
+                match self
+                    .replies
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                {
+                    Ok(reply) => Some(reply),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        // Rare (behind a queue of others): the log shows when it happens.
+                        eprintln!("Splendid still {path}: still decoding, shown when it is in");
+                        self.awaited.insert(path.to_owned());
+                        None
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        // The loader is gone: nothing pending will come, so it decodes inline.
+                        self.pending.clear();
+                        None
+                    }
+                }
+            }
+            _ => self.replies.try_recv().ok(),
+        }?;
+        self.pending.remove(&reply.0);
+        if reply.1.is_none() && camera_key(&reply.0).is_none() {
+            self.failed.insert(reply.0.clone());
+        }
+        Some(reply)
+    }
+}
+
+/// A clip's still (`video-stills/`), a full-screen JPEG: decoded on the stills loader, never on
+/// the GL thread (the wallpaper and Stacks previews in Settings show stills that are not the
+/// clips next to the playing one, which the loader already keeps decoded).
+fn is_clip_still(path: &str) -> bool {
+    Path::new(path)
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|folder| folder == "video-stills")
 }
 /// Covers drawn as `path#async` decode on two worker threads: the image
 /// draws nothing until its pixels are in, so a screen of new covers (a
@@ -1339,6 +1426,13 @@ impl Renderer {
         if !self.textures.contains_key(&path) && self.stills.pending.contains(&path) {
             self.upload_stills(Some(&path));
         }
+        if !self.textures.contains_key(&path)
+            && (self.stills.pending.contains(&path) || is_clip_still(&path))
+            && self.stills.want(&path, false)
+        {
+            // Still decoding: drawn in the frame after it is in.
+            return;
+        }
         let tint = match self.appeared.get(&path) {
             Some(at) => {
                 let k = (at.elapsed().as_secs_f32() / IMAGE_FADE).min(1.);
@@ -1355,7 +1449,7 @@ impl Renderer {
         let entry = self
             .textures
             .entry(path.clone())
-            .or_insert_with(|| match open_image(&path) {
+            .or_insert_with(|| match ui_decode(&path) {
                 Ok(image) => {
                     let image = image.into_rgba8();
                     Some(texture(image.width(), image.height(), image.as_raw()))
@@ -1434,18 +1528,19 @@ impl Renderer {
         }
     }
 
-    /// Upload stills the loader has finished; with `wait_for`, block until
-    /// that one is in (it is already decoding, so this beats decoding again).
+    /// Upload stills the loader has finished; with `wait_for`, wait a moment for that one (it
+    /// is already decoding, so this beats decoding it again), never longer than `STILL_WAIT`.
     fn upload_stills(&mut self, wait_for: Option<&str>) {
-        loop {
-            let reply = match wait_for {
-                Some(path) if self.stills.pending.contains(path) => self.stills.replies.recv().ok(),
-                _ => self.stills.replies.try_recv().ok(),
+        let deadline = Instant::now()
+            + if self.frame <= 1 {
+                FIRST_STILL_WAIT
+            } else {
+                STILL_WAIT
             };
-            let Some((path, decoded)) = reply else {
-                break;
-            };
-            self.stills.pending.remove(&path);
+        while let Some((path, decoded)) = self.stills.next(wait_for, deadline) {
+            if self.stills.awaited.remove(&path) {
+                self.fresh = true;
+            }
             let Some((full, frost)) = decoded else {
                 continue;
             };
@@ -1522,11 +1617,16 @@ impl Renderer {
         if !self.textures.contains_key(&key) && self.stills.pending.contains(source) {
             self.upload_stills(Some(source));
         }
+        // Not in (still decoding, or let go under the texture budget): the loader blurs it, and
+        // until then the plate goes without its frost rather than the screen waiting for it.
+        if !self.textures.contains_key(&key) && self.stills.want(source, true) {
+            return;
+        }
         let frame = self.frame;
         let plain = self
             .textures
             .entry(key)
-            .or_insert_with(|| match open_image(source) {
+            .or_insert_with(|| match ui_decode(source) {
                 Ok(image) => {
                     let blurred = frost_pixels(&image);
                     let uploaded = texture(blurred.width(), blurred.height(), blurred.as_raw());
@@ -3181,6 +3281,21 @@ impl Fnv {
     }
 }
 
+/// `open_image` on the GL thread, for what has no loader: a decode slow enough to hold the screen
+/// still says so in the launcher log, with what it was.
+fn ui_decode(path: &str) -> image::ImageResult<image::DynamicImage> {
+    let started = Instant::now();
+    let decoded = open_image(path);
+    let took = started.elapsed();
+    if took >= Duration::from_millis(100) {
+        eprintln!(
+            "Splendid image {path}: decoded on the UI thread in {} ms",
+            took.as_millis()
+        );
+    }
+    decoded
+}
+
 /// Opens a picture by its content, not its extension: media serves some
 /// wide art as WebP under a .jpg name.
 /// Pictures come from media servers and the web, so decoding is bounded well below the image
@@ -3198,4 +3313,104 @@ pub(crate) fn image_limits() -> image::Limits {
     limits.max_image_height = Some(10_000);
     limits.max_alloc = Some(160 * 1024 * 1024);
     limits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A loader with no thread: the test asks and answers for it.
+    type Loader = (
+        StillLoader,
+        mpsc::Receiver<(String, bool)>,
+        mpsc::Sender<(String, DecodedStill)>,
+    );
+
+    fn loader() -> Loader {
+        let (requests, jobs) = mpsc::channel();
+        let (done, replies) = mpsc::channel();
+        (StillLoader::with(requests, replies), jobs, done)
+    }
+
+    fn decoded() -> DecodedStill {
+        Some((image::RgbaImage::new(2, 2), None))
+    }
+
+    #[test]
+    fn a_frame_waits_a_moment_for_a_still_being_decoded_never_longer() {
+        let (mut stills, jobs, done) = loader();
+        assert!(stills.want("video-stills/3.jpg", true));
+        assert_eq!(
+            jobs.try_recv().unwrap(),
+            ("video-stills/3.jpg".into(), true)
+        );
+        // Asked for once, however many frames want it.
+        assert!(stills.want("video-stills/3.jpg", true));
+        assert!(jobs.try_recv().is_err());
+        // A frame that needs a still the loader is still busy with goes on without it ...
+        stills.awaited.clear();
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(40);
+        assert!(stills.next(Some("video-stills/3.jpg"), deadline).is_none());
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(40) && waited < Duration::from_secs(2));
+        // ... and the frames after it do not wait for it again.
+        let started = Instant::now();
+        let later = started + Duration::from_secs(5);
+        assert!(stills.next(Some("video-stills/3.jpg"), later).is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // When it is in, it comes with whatever arrived before it; a frame redraws for it.
+        done.send(("video-stills/3.jpg".into(), decoded())).unwrap();
+        let (path, still) = stills.next(None, Instant::now()).unwrap();
+        assert_eq!(path, "video-stills/3.jpg");
+        assert!(still.is_some());
+        assert!(!stills.pending.contains("video-stills/3.jpg"));
+        assert!(stills.awaited.contains("video-stills/3.jpg"));
+    }
+
+    #[test]
+    fn a_still_in_time_is_waited_for_and_one_that_fails_is_not_asked_for_again() {
+        let (mut stills, _jobs, done) = loader();
+        assert!(stills.want("wallpapers/dunes.jpg", true));
+        stills.awaited.clear();
+        done.send(("video-stills/1.jpg".into(), decoded())).unwrap();
+        done.send(("wallpapers/dunes.jpg".into(), None)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // What came first is taken on the way.
+        let first = stills.next(Some("wallpapers/dunes.jpg"), deadline).unwrap();
+        assert_eq!(first.0, "video-stills/1.jpg");
+        let second = stills.next(Some("wallpapers/dunes.jpg"), deadline).unwrap();
+        assert_eq!(second.0, "wallpapers/dunes.jpg");
+        assert!(second.1.is_none());
+        // The frame decodes it itself (and notes the file cannot be read): no endless retries.
+        assert!(!stills.want("wallpapers/dunes.jpg", true));
+        // A camera snapshot that fails is not remembered: the next one has another name.
+        done.send(("/tmp/ha-camera-cache/front-1.jpg".into(), None))
+            .unwrap();
+        stills
+            .pending
+            .insert("/tmp/ha-camera-cache/front-1.jpg".into());
+        stills.next(None, Instant::now()).unwrap();
+        assert!(stills.failed.len() == 1);
+    }
+
+    #[test]
+    fn without_a_loader_stills_decode_inline() {
+        let (mut stills, jobs, done) = loader();
+        assert!(stills.want("video-stills/2.jpg", false));
+        stills.awaited.clear();
+        drop(done);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        assert!(stills.next(Some("video-stills/2.jpg"), deadline).is_none());
+        assert!(stills.pending.is_empty());
+        drop(jobs);
+        assert!(!stills.want("video-stills/2.jpg", false));
+    }
+
+    #[test]
+    fn clip_stills_are_known_by_their_folder() {
+        assert!(is_clip_still("/media/assets/video-stills/12.jpg"));
+        assert!(!is_clip_still("/media/assets/wallpapers/dunes.jpg"));
+        assert!(!is_clip_still("/media/assets/video-thumbnails/12.jpg"));
+    }
 }

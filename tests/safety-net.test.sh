@@ -68,6 +68,34 @@ check "no takeover" 'grep -qx "supervise --boot --no-takeover" "$T/helper.args"'
 check "toast shown" 'grep -q createToast "$T/luna.log"'
 teardown
 
+# 2b. A restart asked for in Splendid: not a failed start, and the supervisor is told.
+setup
+touch "$T/var/lib/splendid/enabled" "$T/var/lib/splendid/restarted"
+echo 1 >"$T/var/lib/splendid/boot-attempts"
+boot
+check "a restart is no failed start" '[ "$(cat "$T/var/lib/splendid/boot-attempts")" = 1 ]'
+check "no safe mode after a restart" '[ ! -f "$T/var/lib/splendid/safe-mode" ]'
+check "takeover after a restart" 'grep -qx "supervise --boot" "$T/helper.args"'
+check "the mark is taken" '[ ! -f "$T/var/lib/splendid/restarted" ]'
+check "the supervisor is told" '[ -f "$T/var/run/splendid/restarted" ]'
+check "restart logged" 'grep -q "restart asked for in Splendid" "$T/var/lib/webosbrew/splendid-boot.log"'
+rm -f "$T/helper.args" "$T/var/run/splendid/restarted"
+# The boot after it counts as usual.
+boot
+check "the next boot counts again" '[ "$(cat "$T/var/lib/splendid/boot-attempts")" = 2 ]'
+check "the next boot is an ordinary one" '[ ! -f "$T/var/run/splendid/restarted" ]'
+teardown
+
+# 2c. A restart in safe mode: LG Home stays, the mark goes, the counter is not touched.
+setup
+touch "$T/var/lib/splendid/enabled" "$T/var/lib/splendid/restarted"
+echo '{"reason":"test"}' >"$T/var/lib/splendid/safe-mode"
+boot
+check "safe mode kept after a restart" 'grep -qx "supervise --boot --no-takeover" "$T/helper.args"'
+check "the mark goes in safe mode too" '[ ! -f "$T/var/lib/splendid/restarted" ]'
+check "the supervisor is not told in safe mode" '[ ! -f "$T/var/run/splendid/restarted" ]'
+teardown
+
 # 3. Safe mode and the USB escape keep LG Home without touching the counter.
 setup
 touch "$T/var/lib/splendid/enabled"

@@ -223,7 +223,8 @@ impl Assets {
             * style.size
             * base
     }
-    fn char_width(&self, c: char, style: TextStyle, digit_max: f32) -> f32 {
+    /// The size the renderer draws `style` at, after the family's scale and Text size.
+    fn font_px(&self, style: TextStyle) -> f32 {
         let display = style.display.unwrap_or(false);
         let base = if display {
             style
@@ -240,11 +241,14 @@ impl Assets {
                 * self.text_pct.get() as f32
                 / 100.
         };
+        style.size * base
+    }
+    fn char_width(&self, c: char, style: TextStyle, digit_max: f32) -> f32 {
         (if style.tabular_nums && c.is_ascii_digit() {
             digit_max
         } else {
             self.glyph_advance(c, style)
-        }) + style.tracking * style.size * base
+        }) + style.tracking * self.font_px(style)
     }
     fn max_digit(&self, style: TextStyle) -> f32 {
         if !style.tabular_nums {
@@ -1291,6 +1295,37 @@ fn nav_label_style() -> TextStyle {
 fn line_box(rect: Rect, style: TextStyle) -> Rect {
     let line = style.size * style.line_height;
     Rect::new(rect.x, rect.y + (rect.h - line) / 2., rect.w, line + 1.)
+}
+
+/// The text caret's width, a little bolder than a letter's stem.
+const CARET_W: f32 = 3.;
+
+/// The caret of the field being typed in, after text that ends at `x` on the line that
+/// `out.text` lays out from `line_top` in `style`. A rounded bar in the accent colour that
+/// reaches above a capital and below the baseline, so even when it holds still (reduced
+/// motion) it never reads as a typed "I". `fill` is the ink of a focus fill under the field,
+/// which the accent could vanish into. Drawn only while the caret is on: see
+/// `State::caret_shown`.
+fn caret(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    x: f32,
+    line_top: f32,
+    style: TextStyle,
+    fill: Option<Color>,
+) {
+    if state.caret_shown() != Some(true) {
+        return;
+    }
+    let line = style.size * style.line_height;
+    let h = assets.font_px(style).max(style.size).min(line);
+    let ink = fill.unwrap_or_else(|| c(state.accent_colors().0, 1.));
+    out.shape(
+        Rect::new(x + 2., line_top + (line - h) / 2., CARET_W, h),
+        CARET_W / 2.,
+        ink,
+    );
 }
 
 /// Header circles, right to left: TV settings first, then the visible inputs from the highest
@@ -2524,25 +2559,40 @@ fn library(out: &mut Scene, state: &State, assets: &Assets) {
         Rect::new(search.x + 21., search.y + (search.h - 20.) / 2., 20., 20.),
         c(0xeeeeee, 0.73),
     );
-    out.text(
-        if state.query.is_empty() {
-            language.t("findApp")
-        } else {
-            &state.query
-        },
-        line_box(
-            Rect::new(
-                search.x + 52.,
-                search.y,
-                if state.query.is_empty() { 234. } else { 202. },
-                search.h,
-            ),
-            nav_label_style(),
+    let line = line_box(
+        Rect::new(
+            search.x + 52.,
+            search.y,
+            if state.query.is_empty() { 234. } else { 202. },
+            search.h,
         ),
         nav_label_style(),
-        c(0xeeeeee, if state.query.is_empty() { 0.73 } else { 1. }),
-        false,
     );
+    if state.typing_target() == Some(Target::Search) {
+        let shown = tvos_settings_view::trunc_tail(assets, &state.query, nav_label_style(), line.w);
+        caret(
+            out,
+            state,
+            assets,
+            line.x + assets.width(&shown, nav_label_style()),
+            line.y,
+            nav_label_style(),
+            None,
+        );
+        out.text(shown, line, nav_label_style(), c(0xeeeeee, 1.), false);
+    } else {
+        out.text(
+            if state.query.is_empty() {
+                language.t("findApp")
+            } else {
+                &state.query
+            },
+            line,
+            nav_label_style(),
+            c(0xeeeeee, if state.query.is_empty() { 0.73 } else { 1. }),
+            false,
+        );
+    }
     out.control(Target::Search, search, true);
     if !state.query.is_empty() {
         let clear = Rect::new(search.x + search.w - 45.8, search.y + 14.8, 26.4, 26.4);
@@ -2818,20 +2868,33 @@ fn location_settings(out: &mut Scene, state: &State, assets: &Assets) {
         radius,
         c(0xffffff, if query_focus > 0. { query_focus } else { 0.07 }),
     );
-    let query_text = if state.weather.query.is_empty() {
+    let typing = state.typing_target() == Some(Target::WeatherQuery);
+    let query_text = if state.weather.query.is_empty() && !typing {
         language.t("cityPostcode")
     } else {
         state.weather.query.as_str()
     };
-    out.text(
-        tvos_settings_view::ellipsis_for_smart(
+    let style = text(31., 500, 0.);
+    let shown = if typing {
+        tvos_settings_view::trunc_tail(assets, query_text, style, width - 150.)
+    } else {
+        tvos_settings_view::ellipsis_for_smart(assets, query_text, style, width - 150.)
+    };
+    if typing {
+        caret(
+            out,
+            state,
             assets,
-            query_text,
-            text(31., 500, 0.),
-            width - 150.,
-        ),
+            x + 24. + assets.width(&shown, style),
+            y + 19.,
+            style,
+            (query_focus > 0.5).then_some(c(0x15171b, 1.)),
+        );
+    }
+    out.text(
+        shown,
         Rect::new(x + 24., y + 19., width - 150., 44.),
-        text(31., 500, 0.),
+        style,
         if query_focus > 0.5 {
             c(0x15171b, 1.)
         } else {
@@ -3779,7 +3842,7 @@ fn greeting_settings(out: &mut Scene, state: &State, assets: &Assets) {
         },
     );
     let description = if state.text_input_active() && state.keyboard_field == TextField::Name {
-        format!("{}|", state.greeting_name_draft)
+        state.greeting_name_draft.clone()
     } else if state.preferences.greeting_name.is_empty() {
         language.t("stateOff").into()
     } else {
@@ -3961,7 +4024,7 @@ fn input_name_rows(out: &mut Scene, state: &State, assets: &Assets, id: &str, y:
     let custom = state.preferences.input_names.get(id);
     let editing = state.text_input_active() && state.keyboard_field == TextField::InputName;
     let description = if editing {
-        format!("{}|", state.input_name)
+        state.input_name.clone()
     } else {
         custom
             .cloned()
@@ -4423,10 +4486,21 @@ fn keyboard(out: &mut Scene, state: &State, assets: &Assets) {
         Rect::new(409., 408., 20., 20.),
         c(0xeeeeee, 0.73),
     );
+    let style = text(20.8, 400, -0.02);
+    let shown = tvos_settings_view::trunc_tail(assets, state.editing_text(), style, 1040.);
+    caret(
+        out,
+        state,
+        assets,
+        446. + assets.width(&shown, style),
+        406.,
+        style,
+        None,
+    );
     out.text(
-        format!("{}|", state.editing_text()),
+        shown,
         Rect::new(446., 406., 1058., 25.),
-        text(20.8, 400, -0.02),
+        style,
         WHITE,
         false,
     );

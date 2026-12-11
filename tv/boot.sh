@@ -14,6 +14,10 @@
 #   - two boots in a row without a confirmed healthy start: safe mode;
 #   - the Homebrew Channel's own failsafe skips every hook after a boot that
 #     died during them.
+#
+# A restart asked for in Splendid (Settings › TV controls › Restart TV, the
+# remote page's Reboot) leaves $S/restarted: that boot is no failed start,
+# and the supervisor brings Splendid's Home to the front once it takes over.
 R="${SPLENDID_ROOT:-}"
 S="$R/var/lib/splendid"
 RUN="$R/var/run/splendid"
@@ -73,6 +77,15 @@ fi
 
 mkdir -p "$RUN/inbox" && chmod 0755 "$RUN" && chmod 1777 "$RUN/inbox"
 
+# Taken once, whatever happens next: a mark left behind must never keep the
+# boot-loop guard from counting.
+RESTARTED=0
+if [ -f "$S/restarted" ]; then
+  rm -f "$S/restarted"
+  RESTARTED=1
+  echo "restart asked for in Splendid"
+fi
+
 TAKEOVER=1
 [ -f "$S/enabled" ] || TAKEOVER=0
 if [ -f "$S/safe-mode" ]; then
@@ -89,6 +102,8 @@ done
 if [ "$TAKEOVER" = 1 ]; then
   attempts=$(cat "$S/boot-attempts" 2>/dev/null)
   case "$attempts" in '' | *[!0-9]*) attempts=0 ;; esac
+  # The boot before ended in a restart Splendid was asked for: it was running.
+  [ "$RESTARTED" = 1 ] && attempts=0
   if [ "$attempts" -ge 2 ]; then
     echo "boot-loop guard: $attempts unconfirmed boots, entering safe mode"
     printf '{"reason":"%s unconfirmed boots in a row","at":"boot hook"}\n' "$attempts" >"$S/safe-mode"
@@ -109,6 +124,7 @@ if [ ! -x "$HELPER" ]; then
   exit 0
 fi
 if [ "$TAKEOVER" = 1 ]; then
+  [ "$RESTARTED" = 1 ] && true >"$RUN/restarted"
   set -- supervise --boot
 else
   set -- supervise --boot --no-takeover

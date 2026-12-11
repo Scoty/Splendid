@@ -97,9 +97,9 @@ Each TV's page has three tabs: **Control** (below), **Metrics** and **Settings**
   while the tab is open. A TV with an older Splendid shows the live numbers only.
 
 - **Settings**: every setting of Splendid's own Settings on the TV, and the TV controls
-  (picture mode, OLED light, energy saving, sound output, sleep timer, screen shift, logo
-  luminance, LG's ads and promotions, Quick Start+, blocking TV updates, screen off, restart,
-  power off), what the remote's buttons open (any app on the TV, by name) and what LG collects
+  (OLED light, energy saving, sound output, sleep timer, screen shift, logo luminance, LG's ads
+  and promotions, Quick Start+, blocking TV updates, screen off, restart, power off, and the
+  picture mode in use, read out only), what the remote's buttons open (any app on the TV, by name) and what LG collects
   (kept off, and what is on now), page by page as on the TV. A change is sent at once and shows on the TV at once,
   without restarting Splendid. The pages and their settings come from the TV itself, so a TV
   with a newer Splendid shows its new settings here too. Settings that need root say so on a TV
@@ -129,9 +129,9 @@ per TV, with nothing to install in Home Assistant. The TVs still talk only to th
 Each TV offers:
 
 - **Its settings**, as the Settings tab has them: switches, lists, numbers, text and buttons
-  (picture mode, OLED light, energy saving, sound output, screen off, LG's ads, Quick Start+,
-  ambient light, screen time limits, the ad blocker, Moonlight's Game mode, restart, power off,
-  and Splendid's own settings). The TV controls and Ambient light are on from the start; the rest
+  (OLED light, energy saving, sound output, screen off, LG's ads, Quick Start+, ambient light,
+  screen time limits, the ad blocker, Moonlight's Game mode, restart, power off, and Splendid's
+  own settings), and the picture mode in use as a sensor. The TV controls and Ambient light are on from the start; the rest
   are listed on the device, disabled, to turn on when you want them. So are Restart and Power off,
   which don't ask first there.
 - **What is on screen** (the app, or the input by name), an **Open app** list of the TV's apps,

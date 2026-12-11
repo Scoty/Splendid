@@ -63,9 +63,11 @@ HDMI preview are add-ons: switch off what you do not use and Splendid stops star
 
 **TV controls** (from GlassHouse, in Splendid's style)
 
-Picture mode, OLED light, energy saving, sound output, sleep timer, screen shift and logo luminance
-(OLED care), panel hours, Quick Start+, LG's ads and promotions, Smart Tips, blocking firmware updates, screen
-off, the screen saver, restart and power off, under Settings › System › TV controls.
+OLED light, energy saving, sound output, sleep timer, screen shift and logo luminance (OLED care),
+panel hours, Quick Start+, LG's ads and promotions, Smart Tips, blocking firmware updates, screen
+off, the screen saver, restart and power off, under Settings › System › TV controls. The picture
+mode is LG's own: Home's TV settings button opens LG's picture settings, which know this TV's modes
+and the ones you saved; the server page and Home Assistant only read out the mode in use.
 
 Its **Service menu** page opens LG's own service menus, In Start (diagnostics, power-on hours,
 error logs, OLED panel care) and EZ Adjust (hardware and Tool Options), and switches LG's lock that
