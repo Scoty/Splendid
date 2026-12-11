@@ -39,12 +39,24 @@ fn controls(state: &State) -> Vec<crate::state::Control> {
     scene(state).controls
 }
 
+/// Every line of text on screen.
+fn texts(state: &State) -> Vec<String> {
+    scene(state)
+        .draw
+        .iter()
+        .filter_map(|d| match d {
+            crate::renderer::Draw::Text(text, ..) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Opens Settings on the menu that holds a row, with that row focused, as the remote reaches it.
 fn open_menu_row(state: &mut State, row: usize) {
     state.open(2);
     let section = crate::state::SECTION_ORDER
         .into_iter()
-        .find(|&section| crate::settings_hub::ids(state, section).contains(&row))
+        .find(|&section| crate::settings_hub::ids(section).contains(&row))
         .expect("the row is in a section's menu");
     state.focus = Target::Sidebar(section);
     state.activate();
@@ -781,8 +793,7 @@ fn wallpaper_plays_its_videos_full_screen_from_its_own_page() {
     state.direction(Direction::Up, &controls(&state));
     assert_eq!(state.focus, Target::VideoNext);
     assert!(
-        !crate::settings_hub::ids(&state, crate::state::SYSTEM_SECTION)
-            .contains(&FULL_SCREEN_VIDEOS_ROW)
+        !crate::settings_hub::ids(crate::state::SYSTEM_SECTION).contains(&FULL_SCREEN_VIDEOS_ROW)
     );
 }
 
@@ -1263,10 +1274,8 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
         assert_eq!(state.focus, Target::Setting(target));
     }
     assert_eq!(state.activate(), vec![Effect::Reload]);
-    for target in [7, 5] {
-        state.direction(Direction::Down, &controls(&state));
-        assert_eq!(state.focus, Target::Setting(target));
-    }
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(5));
     assert_eq!(state.activate(), vec![Effect::Quit]);
     state.back();
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
@@ -5987,7 +5996,7 @@ fn appearance_groups_its_rows_and_holds_reduced_motion() {
     state.focus = Target::Setting(REDUCED_MOTION_ROW);
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(state.preferences.reduced_motion);
-    assert!(!crate::settings_hub::ids(&state, 0).contains(&REDUCED_MOTION_ROW));
+    assert!(!crate::settings_hub::ids(0).contains(&REDUCED_MOTION_ROW));
     let setting = splendid_protocol::settings::find("general.reduced_motion").unwrap();
     assert_eq!(setting.page, splendid_protocol::settings::Page::Appearance);
 }
@@ -5997,7 +6006,7 @@ fn a_section_menu_scrolls_inside_its_panel_and_names_the_focused_row() {
     use crate::renderer::Draw;
     let mut state = ready();
     open_menu_row(&mut state, 11);
-    let rows = crate::settings_hub::ids(&state, crate::state::SYSTEM_SECTION);
+    let rows = crate::settings_hub::ids(crate::state::SYSTEM_SECTION);
     // The caption beside the list says what the focused row holds.
     let captions = |state: &State| -> Vec<String> {
         scene(state)
@@ -6060,29 +6069,88 @@ fn a_section_menu_scrolls_inside_its_panel_and_names_the_focused_row() {
 }
 
 #[test]
-fn system_rows_never_overlap_the_root_features() {
+fn splendid_as_home_holds_the_power_on_rows_when_the_tv_has_root() {
+    use crate::state::{HOME_AUTO_LAUNCH_ROW, HOME_WAKE_ROW, SettingsLevel};
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(11);
-    state.root = Some(Default::default());
-    let rows: Vec<_> = controls(&state)
-        .into_iter()
-        .filter(|c| matches!(c.target, Target::Setting(_)))
-        .collect();
-    assert!(rows.iter().any(|c| c.target == Target::Setting(9)));
-    for (i, a) in rows.iter().enumerate() {
-        for b in &rows[i + 1..] {
-            let apart = a.rect.y + a.rect.h <= b.rect.y || b.rect.y + b.rect.h <= a.rect.y;
-            assert!(apart, "{:?} and {:?} overlap", a.target, b.target);
-        }
-    }
-    // The last row is reachable with the remote.
-    for _ in 0..19 {
+    open_menu_row(&mut state, 12);
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::HomeTakeover);
+    // Without root there is nothing to switch: the page has its five rows.
+    assert_eq!(state.home_rows(), vec![0, 1, 2, 3, 4]);
+    let shown = |state: &State, row: usize| {
+        controls(state)
+            .iter()
+            .any(|c| c.target == Target::HomeRow(row))
+    };
+    for _ in 0..8 {
         state.direction(Direction::Down, &controls(&state));
     }
-    assert_eq!(state.focus, Target::Setting(10));
+    assert_eq!(state.focus, Target::HomeRow(4));
+    assert!(!shown(&state, HOME_WAKE_ROW));
+
+    // With root they sit above the server row, under their own heading, and no rows overlap.
+    state.root = Some(Default::default());
+    state.focus = Target::HomeRow(0);
+    let mut order = vec![];
+    for _ in 0..8 {
+        if let Target::HomeRow(row) = state.focus {
+            order.push(row);
+        }
+        let rows: Vec<_> = controls(&state)
+            .into_iter()
+            .filter(|c| matches!(c.target, Target::HomeRow(_)))
+            .collect();
+        for (i, a) in rows.iter().enumerate() {
+            for b in &rows[i + 1..] {
+                let apart = a.rect.y + a.rect.h <= b.rect.y || b.rect.y + b.rect.h <= a.rect.y;
+                assert!(apart, "{:?} and {:?} overlap", a.target, b.target);
+            }
+        }
+        state.direction(Direction::Down, &controls(&state));
+        state.scroll = state.scroll_goal;
+    }
+    order.dedup();
+    assert_eq!(
+        order,
+        vec![0, 1, 2, 3, HOME_WAKE_ROW, HOME_AUTO_LAUNCH_ROW, 4]
+    );
+    let on_screen = texts(&state);
+    assert!(on_screen.iter().any(|t| t == "AT POWER ON"));
+    assert!(on_screen.iter().any(|t| t == "Open Splendid at power on"));
+
+    // OK switches them through the root helper.
+    state.focus = Target::HomeRow(HOME_WAKE_ROW);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Root(Some(crate::platform::RootSet::Wake(true)))]
+    );
+    state.focus = Target::HomeRow(HOME_AUTO_LAUNCH_ROW);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Root(Some(
+            crate::platform::RootSet::HomeAutoLaunch(false)
+        ))]
+    );
+    // System no longer repeats them, nor a second way to LG's Home.
+    let system = crate::settings_hub::ids(crate::state::SYSTEM_SECTION);
+    assert!(!system.iter().any(|row| [7, 9, 10].contains(row)));
+}
+
+#[test]
+fn open_lg_home_now_works_as_an_app_and_as_home() {
+    let mut state = ready();
+    // Opened as an app: LG's Home is an app like any other.
+    state.focus = Target::HomeRow(3);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch("com.webos.app.home".into())]
+    );
+    // As Home, LG's Home is under Splendid: the supervisor lets it through for now.
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        mounted: true,
+        ..Default::default()
+    });
+    assert_eq!(state.activate(), vec![Effect::Safety("lg-home")]);
 }
 
 #[test]

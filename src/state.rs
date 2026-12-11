@@ -55,8 +55,10 @@ pub const GAME_ROW: usize = 20;
 pub const AMBIENT_ROW: usize = 21;
 /// Settings › System › Screen time.
 pub const SCREEN_TIME_ROW: usize = 22;
-/// Rows of Settings › System › Splendid as Home.
-pub const HOME_ROWS: usize = 5;
+/// Splendid as Home › Open Splendid at power on (a `Target::HomeRow`).
+pub const HOME_WAKE_ROW: usize = 5;
+/// Splendid as Home › LG Home Auto Launch (a `Target::HomeRow`).
+pub const HOME_AUTO_LAUNCH_ROW: usize = 6;
 pub const APPEARANCE_SECTION: usize = 6;
 pub const SECTION_COUNT: usize = 8;
 /// Settings › Stacks (rows of media on Home).
@@ -1690,8 +1692,19 @@ impl State {
             .unwrap_or(0)
     }
 
+    /// The rows of Settings › System › Splendid as Home, in the order shown. The two power-on
+    /// rows need the Homebrew Channel's root, and are left out without it.
+    pub fn home_rows(&self) -> Vec<usize> {
+        let mut rows = vec![0, 1, 2, 3];
+        if self.root.is_some() {
+            rows.extend([HOME_WAKE_ROW, HOME_AUTO_LAUNCH_ROW]);
+        }
+        rows.push(4);
+        rows
+    }
+
     /// Settings › System › Splendid as Home: 0 takeover, 1 safe mode, 2 version/rollback,
-    /// 3 open LG Home now, 4 remote debugging.
+    /// 3 open LG Home now, 4 remote debugging, 5 and 6 what the TV opens at power on.
     fn home_row_activate(&mut self, index: usize) -> Vec<Effect> {
         let status = self.safety.clone().unwrap_or_default();
         match index {
@@ -1743,7 +1756,25 @@ impl State {
                     vec![]
                 }
             },
-            3 => vec![Effect::Safety("lg-home")],
+            // With Splendid as Home, LG's Home is under the mount: ask the supervisor for a
+            // temporary escape instead of launching it ourselves.
+            3 if status.mounted => vec![Effect::Safety("lg-home")],
+            3 => vec![Effect::Launch("com.webos.app.home".into())],
+            HOME_WAKE_ROW | HOME_AUTO_LAUNCH_ROW => {
+                let Some(root) = self.root.as_mut() else {
+                    return vec![];
+                };
+                let change = if index == HOME_WAKE_ROW {
+                    root.wake = !root.wake;
+                    crate::platform::RootSet::Wake(root.wake)
+                } else {
+                    let on = !root.home_auto_launch.unwrap_or(true);
+                    root.home_auto_launch = Some(on);
+                    crate::platform::RootSet::HomeAutoLaunch(on)
+                };
+                self.dirty = true;
+                vec![Effect::Root(Some(change))]
+            }
             _ => self.server_open(),
         }
     }
@@ -2964,7 +2995,7 @@ impl State {
                 .unwrap_or(Target::Setting(3)),
             // A menu opens on its first row.
             section => Target::Setting(
-                crate::settings_hub::ids(self, section)
+                crate::settings_hub::ids(section)
                     .first()
                     .copied()
                     .unwrap_or(0),
@@ -3584,7 +3615,7 @@ impl State {
                 && self.on_hub()
                 && let Some(at) = crate::settings_hub::position(self, id)
             {
-                let ids = crate::settings_hub::ids(self, self.section);
+                let ids = crate::settings_hub::ids(self.section);
                 let next = match direction {
                     // Up from the first row reaches the Back arrow, as in every section.
                     Direction::Up if at == 0 => Target::SettingsBack,
@@ -3599,6 +3630,22 @@ impl State {
                 self.focus(next, controls);
                 return vec![];
             }
+            // Splendid as Home: one list, whose power-on rows are there only with root.
+            if self.page == Page::Settings
+                && let Target::HomeRow(id) = self.focus
+            {
+                let rows = self.home_rows();
+                let at = rows.iter().position(|&row| row == id).unwrap_or(0);
+                let next = match direction {
+                    Direction::Up if at == 0 => Target::SettingsBack,
+                    Direction::Up => Target::HomeRow(rows[at - 1]),
+                    Direction::Down => Target::HomeRow(rows[(at + 1).min(rows.len() - 1)]),
+                    Direction::Left => Target::SettingsBack,
+                    Direction::Right => return self.activate(),
+                };
+                self.focus(next, controls);
+                return vec![];
+            }
             // Settings › Stacks: every page is one vertical list.
             if self.page == Page::Settings {
                 let list = match self.focus {
@@ -3608,7 +3655,6 @@ impl State {
                         i,
                         crate::addons::Addon::ALL.len() + self.packages.catalog.len(),
                     )),
-                    Target::HomeRow(i) => Some((i, HOME_ROWS)),
                     Target::TvRow(i) => Some((i, crate::home_care::tv_page_rows())),
                     Target::TvStatusRow(i) => Some((i, crate::tv_status::ROWS)),
                     Target::RemoteRow(i) => Some((i, crate::remote_buttons::rows().len())),
@@ -3656,7 +3702,6 @@ impl State {
                         Target::StackRow(_) => Target::StackRow(n),
                         Target::StackSource(_) => Target::StackSource(n),
                         Target::AddonRow(_) => Target::AddonRow(n),
-                        Target::HomeRow(_) => Target::HomeRow(n),
                         Target::TvRow(_) => Target::TvRow(n),
                         Target::TvStatusRow(_) => Target::TvStatusRow(n),
                         Target::RemoteRow(_) => Target::RemoteRow(n),
@@ -5589,29 +5634,6 @@ impl State {
                         return vec![];
                     }
                     5 => return vec![Effect::Quit],
-                    9 | 10 => {
-                        let Some(root) = self.root.as_mut() else {
-                            return vec![];
-                        };
-                        let change = if index == 9 {
-                            root.wake = !root.wake;
-                            crate::platform::RootSet::Wake(root.wake)
-                        } else {
-                            let on = !root.home_auto_launch.unwrap_or(true);
-                            root.home_auto_launch = Some(on);
-                            crate::platform::RootSet::HomeAutoLaunch(on)
-                        };
-                        self.dirty = true;
-                        return vec![Effect::Root(Some(change))];
-                    }
-                    7 => {
-                        // With Splendid as Home, LG's Home is under the mount: ask the
-                        // supervisor for a temporary escape instead of launching ourselves.
-                        if self.safety.as_ref().is_some_and(|s| s.mounted) {
-                            return vec![Effect::Safety("lg-home")];
-                        }
-                        return vec![Effect::Launch("com.webos.app.home".into())];
-                    }
                     11 => {
                         self.settings_push(SettingsLevel::Addons, Target::AddonRow(0));
                         return vec![];

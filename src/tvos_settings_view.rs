@@ -1660,7 +1660,6 @@ fn hub(out: &mut Scene, state: &State, assets: &Assets) {
     panels(out, h);
     let (title, detail) = match state.section {
         0 => ("General", "Personalize Splendid"),
-        _ if state.root.is_some() => ("System", "Launcher and root features"),
         _ => ("System", "Device and launcher controls"),
     };
     let focused = match state.focus {
@@ -1814,7 +1813,13 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
         Some(true) => "Connected",
         _ => "Off",
     };
-    let entries = vec![
+    let language = state.preferences.language;
+    let on_off = |on: bool| language.t(if on { "stateOn" } else { "stateOff" });
+    let wake = state.root.map_or("", |root| on_off(root.wake));
+    let auto_launch = state
+        .root
+        .map_or("", |root| root.home_auto_launch.map_or("?", on_off));
+    let mut entries = vec![
         Entry {
             heading: None,
             target: Target::HomeRow(0),
@@ -1861,7 +1866,11 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
             content: CellContent {
                 name: "Open LG Home now",
                 value: None,
-                desc: Some("Splendid takes Home back when you open another app"),
+                desc: Some(if status.mounted {
+                    "Splendid takes Home back when you open another app"
+                } else {
+                    "LG's own Home, as it was before Splendid"
+                }),
                 chevron: false,
                 checked: false,
                 partial: false,
@@ -1880,6 +1889,42 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
             },
         },
     ];
+    // What the TV opens when it turns on: the Homebrew Channel's root does this, so the rows
+    // are there only with it. They sit above the server row, as `State::home_rows` has them.
+    if state.root.is_some() {
+        let at = entries.len() - 1;
+        entries.splice(
+            at..at,
+            [
+                Entry {
+                    heading: Some("AT POWER ON"),
+                    target: Target::HomeRow(crate::state::HOME_WAKE_ROW),
+                    content: CellContent {
+                        name: "Open Splendid at power on",
+                        value: Some(wake),
+                        desc: Some("Instead of the last input or LG Home"),
+                        chevron: false,
+                        checked: false,
+                        partial: false,
+                    },
+                },
+                Entry {
+                    heading: None,
+                    target: Target::HomeRow(crate::state::HOME_AUTO_LAUNCH_ROW),
+                    content: CellContent {
+                        name: "LG Home Auto Launch",
+                        value: Some(auto_launch),
+                        desc: Some(
+                            "Keep Off · LG: General › System › Additional Settings › Home Settings",
+                        ),
+                        chevron: false,
+                        checked: false,
+                        partial: false,
+                    },
+                },
+            ],
+        );
+    }
     described_list(out, state, assets, entries);
 }
 

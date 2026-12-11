@@ -29,11 +29,11 @@ pub fn is_hub(section: usize) -> bool {
 }
 
 /// A section's rows, in order. Empty for a section that is not a menu.
-pub fn ids(state: &State, section: usize) -> Vec<usize> {
+pub fn ids(section: usize) -> Vec<usize> {
     match section {
         0 => vec![0, 1, 4, 6, RUN_SETUP_ROW],
         SYSTEM_SECTION => {
-            let mut ids = vec![
+            vec![
                 11,
                 12,
                 13,
@@ -46,14 +46,8 @@ pub fn ids(state: &State, section: usize) -> Vec<usize> {
                 14,
                 15,
                 3,
-                7,
                 5,
-            ];
-            // Shown only when the Homebrew Channel has root.
-            if state.root.is_some() {
-                ids.extend([9, 10]);
-            }
-            ids
+            ]
         }
         _ => vec![],
     }
@@ -61,12 +55,12 @@ pub fn ids(state: &State, section: usize) -> Vec<usize> {
 
 /// Where a row is in its section's menu.
 pub fn position(state: &State, id: usize) -> Option<usize> {
-    ids(state, state.section).iter().position(|&row| row == id)
+    ids(state.section).iter().position(|&row| row == id)
 }
 
 /// The open section's rows as shown.
 pub fn rows(state: &State) -> Vec<Row> {
-    ids(state, state.section)
+    ids(state.section)
         .into_iter()
         .map(|id| row(state, id))
         .collect()
@@ -79,11 +73,6 @@ pub fn opens(state: &State, id: usize) -> bool {
 
 fn row(state: &State, id: usize) -> Row {
     let language = state.preferences.language;
-    let on_off = |on: bool| {
-        language
-            .t(if on { "stateOn" } else { "stateOff" })
-            .to_owned()
-    };
     let page = |name: &str, value: Option<String>, hint: &'static str| Row {
         id,
         heading: None,
@@ -132,27 +121,6 @@ fn row(state: &State, id: usize) -> Row {
             }),
             "The line under the clock, and your name",
         ),
-        7 => plain("Original LG Home", None, "Opens LG's own Home"),
-        9 => Row {
-            heading: Some("ROOT FEATURES"),
-            desc: Some("Instead of the last input or LG Home"),
-            ..plain(
-                "Open Splendid at power on",
-                state.root.map(|root| on_off(root.wake)),
-                "What the TV shows when it turns on",
-            )
-        },
-        10 => Row {
-            desc: Some("Keep Off · LG: General › System › Additional Settings › Home Settings"),
-            ..plain(
-                "LG Home Auto Launch",
-                state.root.map(|root| match root.home_auto_launch {
-                    Some(on) => on_off(on),
-                    None => "?".to_owned(),
-                }),
-                "LG's own switch for its Home at power on",
-            )
-        },
         11 => page(
             "Add-ons",
             Some(crate::addons::summary(&state.preferences.addons)),
