@@ -1,5 +1,103 @@
 # splendid
 
+## 0.3.0
+
+Fixes for the problems found using Splendid on two TVs. None of them has been tried on a TV yet:
+they pass Splendid's tests, and a TV is the last check.
+
+### When you update
+
+- **Splendid server:** pull the new image and recreate the container (`docker compose pull` then
+  `docker compose up -d`, or redeploy the stack with its images pulled). Until then the old
+  server keeps holding a CPU core.
+- **Picture mode** is gone from Settings › System › TV controls (see below). Home's TV settings
+  button opens LG's own picture settings.
+- **Litefin in Continue watching:** Litefin's titles come from your Jellyfin server, so each TV
+  needs Splendid's own Jellyfin sign-in once: Settings › System › Continue watching › Your
+  Jellyfin server.
+
+### Home
+
+- Coming back to Home from an app (Back from YouTube, say) no longer shows Splendid's screensaver:
+  its idle time no longer runs out behind the app, and Home comes back as it was left.
+- Continue watching shows a YouTube video played on the TV as soon as Splendid has noted where
+  it stopped, not only the next time you come back to Home. Home used to read that note before it
+  was written, so the first video played on a new TV did not show.
+- An HDMI input keeps the name (and icon) its device last gave while that device is off or
+  asleep: an A1 set-top box no longer turns into "HDMI 4" until it is switched on. LG's own
+  label for a port names it too when HDMI-CEC says nothing; a name you give it still comes first.
+- Splendid opened as an app and then made Home (as the setup does), or opened from LG's Home
+  while Home was given back to LG, no longer keeps a second copy running behind Home: the copy
+  ends once Home is in front.
+
+### Setup and Home Assistant
+
+- Choosing Splendid as Home in the setup no longer starts the setup again from the language: every
+  answer is kept, and the setup carries on in Home after that step. A setup left unfinished opens
+  again where it was.
+- The setup's privacy step (unwanted apps, what LG collects, LG's ad servers) now comes after
+  Splendid as Home, so a first setup asks it once Splendid is Home and the root helper runs.
+- Splendid made Home from Splendid opened as an app hands its settings over to Home, even where
+  the TV keeps the app's files apart (LG's jail); Home's own older settings are kept beside them.
+- The Home Assistant setup step and the Smart Home Connect page show "Searching for Home
+  Assistant…" with a spinner while they look, and say so when nothing was found, pointing to
+  the address field. The search starts as the setup opens, asks often for its first seconds and
+  also tries homeassistant.local:8123 directly, so a server is usually listed within seconds. It
+  runs only while one of these pages needs it.
+- A server announced under a name the TV can't look up (such as a NAS's .local name) is listed
+  by its IP address instead, so the TV can finish the sign-in.
+- The phone sign-in QR code keeps answering for as long as it shows (now 10 minutes), keeps its
+  port when you select New QR code, and a phone back from an earlier QR code is told to scan the
+  new one.
+- A failed sign-in says why on the TV and the phone (Home Assistant's own reason, the TV can't
+  find or reach the server, or the code was from an earlier QR code), and launcher.log records
+  it without codes or tokens.
+
+### Wallpaper
+
+- Settings › Wallpaper has a Photo row again: it lists the nine photos, shows the focused one in
+  the preview, and OK makes it the wallpaper (from a video too). Before, Type › Photo always went
+  back to Yosemite.
+- A video wallpaper no longer turns black when its clip stops: the clip's picture stays until the
+  video really plays (frames keep coming, not one), and comes back at once when the frames stop,
+  the TV's decoder fails or takes the video back, or the stream ends early. A failed clip is
+  tried again after 12 s, then a minute; after a third failure its picture stays until the clip
+  changes or Splendid comes back to the front. Each clip's failure is said once in the launcher
+  log.
+- As Home, the video wallpaper opens the TV's decoder for the app on screen (LG Home's id, which
+  Splendid uses as Home) rather than for Splendid's own id, and tries the other id when the video
+  fails. Which one webOS 11 needs is in the launcher log.
+
+### Settings and the TV
+
+- Settings › System › TV controls no longer offers a picture mode: it stepped through a fixed list
+  of LG's mode ids that missed the modes your TV has for the picture on screen (HDR and Dolby
+  Vision have their own) and the ones you saved. Home's TV settings button opens LG's own picture
+  settings, which know them. The server page and Home Assistant read out the mode in use by name
+  (a sensor in Home Assistant; the old picture mode list goes away).
+- The text caret blinks while you type (postcode, greeting name, input names, Home Assistant
+  address, YouTube's TV code, Apps and Library search), and the fields without one get it. It is
+  a thin bar in your accent colour, taller than the letters, so it never looks like a typed "I";
+  with Reduced motion it stays on. Nothing redraws for it once you are done typing.
+- Settings no longer freezes for a moment while a wallpaper picture is still being prepared: the
+  screen waits a tenth of a second for it at most, then goes on and shows the picture as soon as
+  it is ready. The frosted glass and the clip pictures in the Wallpaper and Stacks previews are
+  prepared in the background too, never while the screen waits. Anything that still holds the
+  screen for a quarter of a second or more is noted in the launcher log, with the page it was on.
+- Restart TV (Settings › System › TV controls, and the remote page's Reboot) comes back on
+  Splendid's Home, whatever the TV opens first after a restart, and a restart no longer counts as
+  a failed start (two in a row could put Splendid in safe mode with LG Home). If taking over Home
+  fails while the TV is still starting up, Splendid tries again 30 seconds, then 1, 2 and 4
+  minutes later instead of leaving LG Home for the whole day; holding Home, safe mode and the
+  other ways back to LG Home stop those tries. The supervisor log now says what was in front at
+  boot. The update notice LG may show after a restart is LG's own.
+
+### Splendid server
+
+- Splendid server no longer holds a CPU core on a NAS: it announces itself only on the IPv4
+  network TVs look on, not on Docker's bridges or IPv6, and no longer probes its own name, which
+  with several addresses on one port could rename it in an endless loop.
+
 ## 0.2.0
 
 - Switching the TV on no longer leaves a black screen where Home should be. webOS hides Home's
