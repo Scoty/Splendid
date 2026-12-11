@@ -72,6 +72,11 @@ impl Detector {
         }
     }
 
+    /// Home is down and its hold has not fired yet: only then does the clock matter.
+    pub fn holding(&self) -> bool {
+        self.down_at.is_some() && !self.held_fired
+    }
+
     /// Called on repeats and periodically: a held key fires once, without waiting for release.
     pub fn check_hold(&mut self, now_ms: u64) -> Option<Gesture> {
         let down = self.down_at?;
@@ -178,7 +183,16 @@ pub(crate) fn watch_every(devices: PathBuf, every: Duration) -> mpsc::Receiver<G
         let start = Instant::now();
         let mut detector = Detector::default();
         loop {
-            let event = raw_rx.recv_timeout(Duration::from_millis(250));
+            // A hold fires without a release, so while Home is down the clock is looked at four
+            // times a second; otherwise the thread sleeps until the next key (it used to wake
+            // four times a second all day for nothing).
+            let event = if detector.holding() {
+                raw_rx.recv_timeout(Duration::from_millis(250))
+            } else {
+                raw_rx
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
             let now = start.elapsed().as_millis() as u64;
             let gesture = match event {
                 Ok((code, value)) => detector.feed(code, value, now),
@@ -240,6 +254,35 @@ mod tests {
         assert_eq!(d.check_hold(1_500), Some(Gesture::HomeHeld));
         assert_eq!(d.feed(773, 2, 2_000), None);
         assert_eq!(d.feed(773, 0, 2_100), None);
+    }
+
+    #[test]
+    fn the_clock_matters_only_while_home_is_down_and_not_yet_held() {
+        let mut d = Detector::default();
+        assert!(!d.holding());
+        d.feed(28, 1, 0);
+        assert!(!d.holding(), "other keys never");
+        d.feed(773, 1, 100);
+        assert!(d.holding());
+        d.feed(773, 0, 300);
+        assert!(!d.holding(), "released");
+        d.feed(773, 1, 5_000);
+        assert_eq!(d.check_hold(6_500), Some(Gesture::HomeHeld));
+        assert!(!d.holding(), "the hold fired");
+    }
+
+    /// Held down with no repeats coming (some remotes send none), the hold still fires: the
+    /// watcher looks at the clock while Home is down.
+    #[test]
+    fn a_hold_fires_without_repeats_or_release() {
+        let dir = std::env::temp_dir().join(format!("splendid-hold-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // Home pressed, never released; the device then ends.
+        fs::write(dir.join("event0"), event(773, 1)).unwrap();
+        let gestures = watch_every(dir.clone(), Duration::from_secs(60));
+        let gesture = gestures.recv_timeout(Duration::from_secs(5));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(gesture, Ok(Gesture::HomeHeld));
     }
 
     #[test]
