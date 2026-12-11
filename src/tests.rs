@@ -4450,12 +4450,56 @@ fn the_weather_sky_rests_a_minute_after_the_last_key() {
     assert!(state.weather_sky_shown() && !state.weather_sky_moving());
     state.input_seen();
     assert!(state.weather_sky_moving());
-    // With the video handed over to LG's screen saver, it rests too.
+    // Under LG's screen saver, or with the video handed over to it, it rests too.
+    state.tv_power(Some("Screen Saver"));
+    assert!(!state.weather_sky_moving());
+    state.input_seen();
     state.rested = true;
     assert!(!state.weather_sky_moving());
     state.input_seen();
     assert!(state.weather_sky_moving());
     assert!(state.last_input.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn lg_screen_saver_over_splendid_stops_its_drawing_until_the_next_key() {
+    use std::time::{Duration, Instant};
+    let mut state = ready();
+    state.preferences.saver.style = "starfield".into();
+    state.saver_minutes = Some(5);
+    // Splendid's starfield at 2 minutes, before LG's time: nothing to ask the TV yet.
+    state.last_input = Instant::now() - Duration::from_secs(2 * 60);
+    state.tick();
+    assert!(state.saver_showing());
+    assert!(!state.past_tv_saver_time());
+    // LG's time has gone by with the starfield still drawn: Splendid asks the TV.
+    state.last_input = Instant::now() - Duration::from_secs(5 * 60);
+    assert!(state.past_tv_saver_time());
+    // The TV still shows Splendid (LG's saver off, or held back): nothing changes.
+    state.tv_power(Some("Active"));
+    state.tv_power(None);
+    assert!(state.saver_showing() && !state.tv_covered);
+    // LG's saver is over it (its window is not hidden): Splendid's saver ends, Home is back as
+    // it was for when LG's goes, and none starts again under it.
+    state.tv_power(Some("Screen Saver"));
+    assert!(state.tv_covered && state.saver.is_none() && !state.ambient_on());
+    assert!(!state.past_tv_saver_time(), "no more questions to the TV");
+    state.tick();
+    assert!(state.saver.is_none() && !state.ambient_on());
+    // The next key: Home as usual, and the idle time counts from now.
+    state.input_seen();
+    assert!(!state.tv_covered);
+    state.last_input = Instant::now() - Duration::from_secs(2 * 60);
+    state.tick();
+    assert!(state.saver_showing());
+    // The screen switched off counts the same.
+    state.tv_power(Some("Screen Off"));
+    assert!(state.tv_covered && state.saver.is_none());
+    // LG's saver off on the TV: Splendid never asks.
+    state.input_seen();
+    state.saver_minutes = None;
+    state.last_input = Instant::now() - Duration::from_secs(60 * 60);
+    assert!(!state.past_tv_saver_time());
 }
 
 #[cfg(unix)]

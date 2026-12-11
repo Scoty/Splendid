@@ -175,6 +175,7 @@ impl State {
         // Keys only reach the window that has the remote.
         self.focused = true;
         self.idle_warned = false;
+        self.tv_covered = false;
         if self.rested {
             self.rested = false;
             self.dirty = true;
