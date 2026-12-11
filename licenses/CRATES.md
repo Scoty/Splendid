@@ -92,7 +92,7 @@ crates' own sources.
 | lyon_path | 1.0.19 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/nical/lyon |
 | lyon_tessellation | 1.0.23 | MIT OR Apache-2.0 | Launcher (TV) | https://github.com/nical/lyon |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause | Server (Docker) | https://github.com/ibraheemdev/matchit |
-| mdns-sd | 0.21.6 | Apache-2.0 OR MIT | Launcher (TV), Server (Docker) | https://github.com/keepsimple1/mdns-sd |
+| mdns-sd | 0.22.1 | Apache-2.0 OR MIT | Launcher (TV), Server (Docker) | https://github.com/keepsimple1/mdns-sd |
 | memchr | 2.8.3 | Unlicense OR MIT | Launcher (TV), Helper and safety net (TV), Server (Docker) | https://github.com/BurntSushi/memchr |
 | mime | 0.3.18 | MIT OR Apache-2.0 | Server (Docker) | https://github.com/hyperium/mime |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | Launcher (TV) | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
