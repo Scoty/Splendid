@@ -748,7 +748,15 @@ pub struct State {
     pub ha_qr: Vec<Vec<bool>>,
     pub ha_fallback_qr: Vec<Vec<bool>>,
     pub ha_auth_status: String,
-    pub ha_discovery_since: Instant,
+    /// The search for Home Assistant on the network: `Some(true)` while it runs, `Some(false)`
+    /// once it is over, `None` when one was just asked for (shown as running).
+    pub ha_searching: Option<bool>,
+    /// Whether discovery was last asked to run (see `ha_discovery_change`).
+    ha_discovery_on: bool,
+    /// The phone sign-in whose QR code shows: updates from an older one are left out.
+    pub ha_pairing: u64,
+    /// That sign-in has not said yet whether it has a QR code.
+    pub ha_preparing: bool,
     pub ha_detail: Option<String>,
     /// The camera whose long-press menu (Hide/Show camera) is open.
     pub ha_camera_menu: Option<String>,
@@ -980,7 +988,10 @@ impl State {
             ha_qr: Vec::new(),
             ha_fallback_qr: Vec::new(),
             ha_auth_status: String::new(),
-            ha_discovery_since: Instant::now(),
+            ha_searching: None,
+            ha_discovery_on: false,
+            ha_pairing: 0,
+            ha_preparing: false,
             ha_detail: None,
             ha_camera_menu: None,
             ha_scene_fired: None,
@@ -1266,6 +1277,80 @@ impl State {
             .map(|e| e.id.clone())
             .collect()
     }
+    /// Starts the phone sign-in for `ha_address_draft` with a QR code of its own. The QR code
+    /// shown goes at once (its sign-in ends), and only the new one's QR code and messages are
+    /// taken from here on.
+    pub(crate) fn ha_begin_pairing(&mut self) -> Effect {
+        self.ha_pairing += 1;
+        self.ha_preparing = true;
+        self.ha_auth_status = "Starting phone sign-in…".into();
+        self.ha_qr.clear();
+        self.ha_fallback_qr.clear();
+        self.dirty = true;
+        Effect::HomeAssistant(crate::smart_home::Command::BeginPairing {
+            server: self.ha_address_draft.clone(),
+            session: self.ha_pairing,
+        })
+    }
+
+    /// Home Assistant is looked for on the network only while a page needs it: the setup, from
+    /// its start until its Home Assistant step is passed (so a server is usually found before
+    /// the step shows), and Settings › Smart Home › Connect. Not once signed in.
+    pub fn ha_discovery_wanted(&self) -> bool {
+        if !self.addon_on(crate::addons::Addon::SmartHome)
+            || !self.preferences.smart_home.server_url.trim().is_empty()
+        {
+            return false;
+        }
+        if let Some(setup) = self.setup.as_ref() {
+            let steps = self.setup_steps();
+            let at = |step| steps.iter().position(|s| *s == step);
+            return match (at(crate::setup::Step::HomeAssistant), at(setup.step)) {
+                (Some(ha), Some(now)) => now <= ha,
+                _ => false,
+            };
+        }
+        self.page == Page::Settings && self.subpage == Some(Subpage::SmartConnect)
+    }
+
+    /// The search for Home Assistant is on screen (the setup's step, or the Connect page) with
+    /// nothing found yet: it says so, with a spinner while it runs.
+    pub fn ha_search_shown(&self) -> bool {
+        let on_page = match self.setup.as_ref() {
+            Some(setup) => {
+                setup.step == crate::setup::Step::HomeAssistant && !self.setup_ha_connected()
+            }
+            None => {
+                self.page == Page::Settings
+                    && self.subpage == Some(Subpage::SmartConnect)
+                    && self.preferences.smart_home.server_url.is_empty()
+            }
+        };
+        on_page && self.ha_servers.is_empty()
+    }
+
+    /// The search's spinner turns: redrawn by `tick` at the idle loop's pace (ten times a
+    /// second), only while the search runs; still with reduced motion.
+    pub fn ha_spinner(&self) -> Option<Instant> {
+        (self.ha_search_shown() && self.ha_searching != Some(false))
+            .then_some(self.page_started)
+            .filter(|_| !self.preferences.reduced_motion)
+    }
+
+    /// Called every frame: `Some(on)` when discovery is to start or stop.
+    pub fn ha_discovery_change(&mut self) -> Option<bool> {
+        let wanted = self.ha_discovery_wanted();
+        if wanted == self.ha_discovery_on {
+            return None;
+        }
+        self.ha_discovery_on = wanted;
+        if wanted {
+            self.ha_searching = None;
+            self.dirty = true;
+        }
+        Some(wanted)
+    }
+
     pub fn accept_ha(&mut self, update: crate::smart_home::Update) {
         match update {
             crate::smart_home::Update::States(entities) => {
@@ -1273,10 +1358,18 @@ impl State {
                 self.ha_entities = entities;
             }
             crate::smart_home::Update::Connected => self.ha_online = true,
+            // A QR code that was replaced (or whose page closed) is not shown again: its
+            // listener is gone, and a phone that scanned it would find nothing.
+            crate::smart_home::Update::QrReady { session, .. }
+            | crate::smart_home::Update::PairingError { session, .. }
+            | crate::smart_home::Update::PairingEnded { session, .. }
+                if session != self.ha_pairing => {}
             crate::smart_home::Update::QrReady {
                 authorize,
                 fallback,
+                ..
             } => {
+                self.ha_preparing = false;
                 self.ha_qr = authorize
                     .as_deref()
                     .map(crate::smart_home::qr_matrix)
@@ -1288,13 +1381,14 @@ impl State {
                     "Waiting for sign-in…".into()
                 };
             }
-            crate::smart_home::Update::QrExpired => {
-                self.ha_auth_status = "QR expired. Select Show new QR.".into();
+            crate::smart_home::Update::PairingEnded { message, .. } => {
+                self.ha_preparing = false;
+                self.ha_auth_status = message;
                 self.ha_qr.clear();
                 self.ha_fallback_qr.clear();
             }
-            crate::smart_home::Update::PairingError(reason) => {
-                self.ha_auth_status = reason;
+            crate::smart_home::Update::PairingError { message, .. } => {
+                self.ha_auth_status = message;
             }
             crate::smart_home::Update::Authorized { server } => {
                 self.preferences.smart_home.server_url = server;
@@ -1311,10 +1405,23 @@ impl State {
                 }
             }
             crate::smart_home::Update::Discovered(server) => {
-                if !self.ha_servers.iter().any(|item| item.url == server.url) {
-                    self.ha_servers.push(server);
+                let same = |item: &crate::smart_home::DiscoveredServer| {
+                    item.url == server.url
+                        || item.addresses.iter().any(|a| server.addresses.contains(a))
+                };
+                match self.ha_servers.iter().position(same) {
+                    // mDNS knows the server's own name and version: it takes the place of the
+                    // same server found by its usual name.
+                    Some(at)
+                        if self.ha_servers[at].version.is_empty() && !server.version.is_empty() =>
+                    {
+                        self.ha_servers[at] = server;
+                    }
+                    Some(_) => {}
+                    None => self.ha_servers.push(server),
                 }
             }
+            crate::smart_home::Update::Searching(on) => self.ha_searching = Some(on),
             crate::smart_home::Update::Snapshot { id, path } => {
                 self.ha_snapshot_failed.remove(&id);
                 // A hidden camera is blurred on its tile, sharp full screen; a
@@ -1830,7 +1937,7 @@ impl State {
                 self.accent_transition = None;
             }
         }
-        if self.ambient_animating() {
+        if self.ambient_animating() || self.ha_spinner().is_some() {
             self.dirty = true;
         }
         self.movie_tick();
@@ -4141,11 +4248,7 @@ impl State {
                 self.ha_address_draft = self.preferences.smart_home.server_url.clone();
                 return vec![];
             }
-            return vec![Effect::HomeAssistant(
-                crate::smart_home::Command::BeginPairing {
-                    server: self.ha_address_draft.clone(),
-                },
-            )];
+            return vec![self.ha_begin_pairing()];
         }
         if self.keyboard_field == TextField::Name {
             let name = std::mem::take(&mut self.greeting_name_draft);
@@ -5001,42 +5104,20 @@ impl State {
                 self.section = SMARTHOME_SECTION;
                 self.subpage = Some(Subpage::SmartConnect);
                 self.ha_address_draft = self.preferences.smart_home.server_url.clone();
-                self.ha_discovery_since = Instant::now();
                 self.ha_token_qr = false;
-                self.ha_auth_status = "Starting phone sign-in…".into();
-                self.ha_qr.clear();
-                self.ha_fallback_qr.clear();
                 self.focus = Target::SmartAddress;
-                return vec![Effect::HomeAssistant(
-                    crate::smart_home::Command::BeginPairing {
-                        server: self.ha_address_draft.clone(),
-                    },
-                )];
+                return vec![self.ha_begin_pairing()];
             }
             Target::SmartServer(index) => {
                 if let Some(server) = self.ha_servers.get(index) {
                     self.ha_address_draft = server.url.clone();
                     self.focus = Target::SmartRetry;
-                    self.ha_auth_status = "Starting phone sign-in…".into();
-                    return vec![Effect::HomeAssistant(
-                        crate::smart_home::Command::BeginPairing {
-                            server: self.ha_address_draft.clone(),
-                        },
-                    )];
+                    return vec![self.ha_begin_pairing()];
                 }
             }
             Target::SmartAddress => self.open_keyboard(TextField::HomeAddress),
             Target::SmartFallback => self.ha_token_qr = !self.ha_token_qr,
-            Target::SmartRetry => {
-                self.ha_auth_status = "Starting phone sign-in…".into();
-                self.ha_qr.clear();
-                self.ha_fallback_qr.clear();
-                return vec![Effect::HomeAssistant(
-                    crate::smart_home::Command::BeginPairing {
-                        server: self.ha_address_draft.clone(),
-                    },
-                )];
-            }
+            Target::SmartRetry => return vec![self.ha_begin_pairing()],
             Target::SmartSignOut => {
                 if !self.ha_signout_armed {
                     self.ha_signout_armed = true;

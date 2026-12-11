@@ -5099,16 +5099,19 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
         }
         effects
     }
-    let pairing = |server: &str| {
+    // The sign-in just started, with the QR code's session number.
+    let pairing = |state: &State, server: &str| {
         Effect::HomeAssistant(Command::BeginPairing {
             server: server.into(),
+            session: state.ha_pairing,
         })
     };
     let mut state = ready();
     state.preferences.smart_home.server_url.clear();
     state.open_setup(false);
     // After the weather: the phone sign-in starts, waiting for a server.
-    assert_eq!(go_to(&mut state, Step::HomeAssistant), vec![pairing("")]);
+    let effects = go_to(&mut state, Step::HomeAssistant);
+    assert_eq!(effects, vec![pairing(&state, "")]);
     assert_eq!(state.focus, Target::SetupHaAddress);
     assert_eq!(state.setup_position(Step::HomeAssistant), (5, 6));
     // An address typed on the keyboard; focus comes back to its row. on the keyboard, which comes back to its row.
@@ -5116,10 +5119,8 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
     assert!(state.activate().is_empty());
     assert!(state.text_input_active());
     state.text("http://192.0.2.20:8123");
-    assert_eq!(
-        state.finish_text_input(),
-        vec![pairing("http://192.0.2.20:8123")]
-    );
+    let effects = state.finish_text_input();
+    assert_eq!(effects, vec![pairing(&state, "http://192.0.2.20:8123")]);
     assert_eq!(state.focus, Target::SetupHaAddress);
     // Or a server found on the network: OK on it signs in to that one.
     let url = "http://192.0.2.10:8123";
@@ -5127,6 +5128,7 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
         name: "Home".into(),
         url: url.into(),
         version: "2026.11.1".into(),
+        ..Default::default()
     }));
     assert!(
         controls(&state)
@@ -5134,7 +5136,8 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
             .any(|c| c.target == Target::SetupHaServer(0))
     );
     state.focus = Target::SetupHaServer(0);
-    assert_eq!(state.activate(), vec![pairing(url)]);
+    let effects = state.activate();
+    assert_eq!(effects, vec![pairing(&state, url)]);
     assert_eq!(state.ha_address_draft, url);
     state.focus = Target::SetupHaToken;
     assert!(state.activate().is_empty());
@@ -5172,6 +5175,337 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
     state.activate();
     assert_eq!(state.setup.as_ref().map(|s| s.step), Some(Step::Favorites));
     assert_eq!(state.setup_position(Step::Favorites), (5, 5));
+}
+
+#[test]
+fn home_assistant_is_looked_for_only_while_the_setup_or_the_connect_page_needs_it() {
+    use crate::setup::Step;
+    use crate::smart_home::{Command, Update};
+    fn go_to(state: &mut State, step: Step) -> Vec<Effect> {
+        let mut effects = vec![];
+        assert!(state.setup_steps().contains(&step));
+        while state.setup.as_ref().map(|s| s.step) != Some(step) {
+            let forward = state.setup_steps().iter().position(|s| *s == step)
+                > state
+                    .setup
+                    .as_ref()
+                    .and_then(|setup| state.setup_steps().iter().position(|s| *s == setup.step));
+            state.focus = if forward {
+                Target::SetupNext
+            } else {
+                Target::SetupBack
+            };
+            effects = state.activate();
+        }
+        effects
+    }
+    let search_again = Effect::HomeAssistant(Command::Discover(true));
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    // Home: no search, no mDNS daemon.
+    assert!(!state.ha_discovery_wanted());
+    assert_eq!(state.ha_discovery_change(), None);
+    // The setup searches from its first step, so a server is usually listed by the time the
+    // Home Assistant step shows.
+    state.open_setup(false);
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    assert_eq!(state.ha_searching, None);
+    assert_eq!(state.ha_discovery_change(), None);
+    state.accept_ha(Update::Searching(true));
+    state.accept_ha(Update::Searching(false));
+    // Nothing found by then: the step searches again, and shows it is searching.
+    assert!(go_to(&mut state, Step::HomeAssistant).contains(&search_again));
+    assert_eq!(state.ha_searching, None);
+    assert_eq!(state.ha_discovery_change(), None);
+    // Past the step the search stops; back on it, it starts again.
+    go_to(&mut state, Step::Favorites);
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    go_to(&mut state, Step::HomeAssistant);
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    // A server found: the step doesn't search again when it opens.
+    state.accept_ha(Update::Discovered(crate::smart_home::DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        version: "2026.12.0".into(),
+        addresses: vec!["192.0.2.10:8123".into()],
+    }));
+    state.accept_ha(Update::Searching(false));
+    go_to(&mut state, Step::Weather);
+    assert!(!go_to(&mut state, Step::HomeAssistant).contains(&search_again));
+    // Signed in: no search.
+    state.accept_ha(Update::Authorized {
+        server: "http://192.0.2.10:8123".into(),
+    });
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    // Closing the setup ends it too.
+    state.preferences.smart_home.server_url.clear();
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    state.focus = Target::SetupSkip;
+    state.activate();
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    // Settings › Smart Home › Connect searches while it is open.
+    state.focus = Target::SmartConnect;
+    state.activate();
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    state.back();
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    // With the add-on off, never.
+    state
+        .preferences
+        .addons
+        .insert(crate::addons::Addon::SmartHome.id().into(), false);
+    state.open_setup(false);
+    assert_eq!(state.ha_discovery_change(), None);
+}
+
+#[test]
+fn the_home_assistant_step_says_it_is_searching_and_when_it_found_nothing() {
+    use crate::renderer::Draw;
+    use crate::setup::Step;
+    use crate::smart_home::{DiscoveredServer, Update};
+    let says = |state: &State, words: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, Draw::Text(t, ..) if t.as_str() == words))
+    };
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.open_setup(false);
+    while state.setup.as_ref().map(|s| s.step) != Some(Step::HomeAssistant) {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Asked for, then running: it says so, and its spinner turns (redrawn by the idle loop).
+    assert!(state.ha_search_shown());
+    assert!(says(&state, "Searching for Home Assistant…"));
+    assert!(says(&state, "Searching…"));
+    assert!(state.ha_spinner().is_some());
+    state.accept_ha(Update::Searching(true));
+    assert!(state.ha_spinner().is_some());
+    // Over with nothing found: it says so and points at the address; the spinner is gone.
+    state.accept_ha(Update::Searching(false));
+    assert!(says(
+        &state,
+        "No Home Assistant found. Enter its address below."
+    ));
+    assert!(says(&state, "Enter its address"));
+    assert!(!says(&state, "Searching for Home Assistant…"));
+    assert!(state.ha_spinner().is_none());
+    // Found: the server's row, no search line.
+    state.accept_ha(Update::Discovered(DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        version: "2026.12.0".into(),
+        ..Default::default()
+    }));
+    assert!(!state.ha_search_shown());
+    assert!(says(&state, "Home"));
+    assert!(says(&state, "Choose a server"));
+    // With reduced motion the spinner stands still: no redraws while searching.
+    state.ha_servers.clear();
+    state.accept_ha(Update::Searching(true));
+    state.preferences.reduced_motion = true;
+    assert!(says(&state, "Searching for Home Assistant…"));
+    assert!(state.ha_spinner().is_none());
+}
+
+#[test]
+fn only_the_qr_code_of_the_latest_sign_in_shows() {
+    use crate::smart_home::{Command, Update};
+    let qr = |session| Update::QrReady {
+        session,
+        authorize: Some("http://192.0.2.10:8123/auth/authorize?state=s".into()),
+        fallback: "http://192.0.2.92:47821/token?n=x".into(),
+    };
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.focus = Target::SmartConnect;
+    state.activate();
+    let first = state.ha_pairing;
+    state.accept_ha(qr(first));
+    assert!(!state.ha_qr.is_empty());
+    // A server chosen: the QR code shown goes at once, and the old sign-in's late QR code,
+    // errors or end are not taken (its listener is gone).
+    state.ha_servers.push(crate::smart_home::DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        ..Default::default()
+    });
+    state.focus = Target::SmartServer(0);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::HomeAssistant(Command::BeginPairing {
+            server: "http://192.0.2.10:8123".into(),
+            session: first + 1,
+        })]
+    );
+    assert!(state.ha_qr.is_empty());
+    state.accept_ha(qr(first));
+    state.accept_ha(Update::PairingEnded {
+        session: first,
+        message: "QR code expired. Select New QR code.".into(),
+    });
+    assert!(state.ha_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "Starting phone sign-in…");
+    // The new one's QR code shows; a failed attempt keeps it (it still answers)…
+    state.accept_ha(qr(first + 1));
+    assert!(!state.ha_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "Waiting for sign-in…");
+    state.accept_ha(Update::PairingError {
+        session: first + 1,
+        message: "Home Assistant refused the sign-in".into(),
+    });
+    assert!(!state.ha_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "Home Assistant refused the sign-in");
+    // …and its end takes it off the screen.
+    state.accept_ha(Update::PairingEnded {
+        session: first + 1,
+        message: "QR code expired. Select New QR code.".into(),
+    });
+    assert!(state.ha_qr.is_empty() && state.ha_fallback_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "QR code expired. Select New QR code.");
+    // New QR code: a new sign-in for the same server.
+    state.focus = Target::SmartRetry;
+    assert_eq!(
+        state.activate(),
+        vec![Effect::HomeAssistant(Command::BeginPairing {
+            server: "http://192.0.2.10:8123".into(),
+            session: first + 2,
+        })]
+    );
+}
+
+#[test]
+fn the_home_assistant_step_says_why_a_sign_in_failed() {
+    use crate::renderer::Draw;
+    use crate::setup::Step;
+    use crate::smart_home::Update;
+    let shows = |state: &State, words: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, Draw::Text(t, ..) if t.contains(words)))
+    };
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.open_setup(false);
+    while state.setup.as_ref().map(|s| s.step) != Some(Step::HomeAssistant) {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    state.ha_address_draft = "http://nas.local:8123".into();
+    state.focus = Target::SetupHaRetry;
+    state.activate();
+    assert!(shows(&state, "Preparing…"));
+    // The TV can't resolve the name: no sign-in QR code, and the step says why.
+    state.accept_ha(Update::QrReady {
+        session: state.ha_pairing,
+        authorize: None,
+        fallback: "http://192.0.2.92:47821/token?n=x".into(),
+    });
+    state.accept_ha(Update::PairingError {
+        session: state.ha_pairing,
+        message: "The TV can't find nas.local. Enter Home Assistant's IP address instead.".into(),
+    });
+    assert!(shows(&state, "No QR code"));
+    assert!(shows(&state, "The TV can't find nas.local."));
+    assert!(shows(&state, "address instead."));
+    // An expired QR code leaves the screen, with what to do.
+    state.focus = Target::SetupHaRetry;
+    state.activate();
+    state.accept_ha(Update::QrReady {
+        session: state.ha_pairing,
+        authorize: Some("http://192.0.2.10:8123/auth/authorize?state=s".into()),
+        fallback: "http://192.0.2.92:47821/token?n=x".into(),
+    });
+    assert!(!state.ha_qr.is_empty());
+    state.accept_ha(Update::PairingEnded {
+        session: state.ha_pairing,
+        message: "QR code expired. Select New QR code.".into(),
+    });
+    assert!(state.ha_qr.is_empty());
+    assert!(shows(&state, "No QR code"));
+    assert!(shows(&state, "QR code expired. Select New QR code."));
+}
+
+#[test]
+fn back_on_the_home_assistant_step_the_chosen_server_gets_its_qr_code_again() {
+    use crate::setup::Step;
+    use crate::smart_home::Command;
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.open_setup(false);
+    while state.setup.as_ref().map(|s| s.step) != Some(Step::HomeAssistant) {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    state.ha_servers.push(crate::smart_home::DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        ..Default::default()
+    });
+    state.focus = Target::SetupHaServer(0);
+    state.activate();
+    state.focus = Target::SetupNext;
+    assert!(
+        state
+            .activate()
+            .contains(&Effect::HomeAssistant(Command::EndPairing))
+    );
+    state.focus = Target::SetupBack;
+    let effects = state.activate();
+    assert_eq!(
+        effects,
+        vec![Effect::HomeAssistant(Command::BeginPairing {
+            server: "http://192.0.2.10:8123".into(),
+            session: state.ha_pairing,
+        })]
+    );
+}
+
+#[test]
+fn a_home_assistant_found_two_ways_is_listed_once() {
+    use crate::smart_home::{DiscoveredServer, Update};
+    let mut state = ready();
+    let found = |name: &str, url: &str, version: &str, address: &str| {
+        Update::Discovered(DiscoveredServer {
+            name: name.into(),
+            url: url.into(),
+            version: version.into(),
+            addresses: vec![address.into()],
+        })
+    };
+    // By its usual name first, then by mDNS: one row, with the server's own name and version.
+    state.accept_ha(found(
+        "Home Assistant",
+        "http://homeassistant.local:8123",
+        "",
+        "192.0.2.10:8123",
+    ));
+    state.accept_ha(found(
+        "Home",
+        "http://192.0.2.10:8123",
+        "2026.12.0",
+        "192.0.2.10:8123",
+    ));
+    state.accept_ha(found(
+        "Home Assistant",
+        "http://homeassistant:8123",
+        "",
+        "192.0.2.10:8123",
+    ));
+    assert_eq!(state.ha_servers.len(), 1);
+    assert_eq!(state.ha_servers[0].name, "Home");
+    assert_eq!(state.ha_servers[0].version, "2026.12.0");
+    // Another server is another row.
+    state.accept_ha(found(
+        "Cabin",
+        "http://192.0.2.11:8123",
+        "2026.11.0",
+        "192.0.2.11:8123",
+    ));
+    assert_eq!(state.ha_servers.len(), 2);
 }
 
 #[test]

@@ -304,16 +304,21 @@ fn connect(out: &mut Scene, state: &State, assets: &Assets) {
     caption(out, "Server", y);
     y += 46.;
     if state.ha_servers.is_empty() {
-        let label = if state.ha_discovery_since.elapsed().as_secs() >= 10 {
-            "Not found on this network. Enter the address below."
-        } else {
-            "Searching your network…"
-        };
+        let searching = state.ha_searching != Some(false);
+        let mut x = LEFT + 21.;
+        if searching {
+            super::tvos_settings_view::spinner(out, x, y + 28., state.ha_spinner(), c(INK, 0.78));
+            x += 40.;
+        }
         line(
             out,
             assets,
-            label,
-            Rect::new(LEFT + 21., y + 20., ROW_W - 42., 40.),
+            if searching {
+                "Searching for Home Assistant…"
+            } else {
+                "No Home Assistant found. Enter its address below."
+            },
+            Rect::new(x, y + 20., LEFT + ROW_W - 21. - x, 40.),
             0.78,
             500,
         );
@@ -375,10 +380,18 @@ fn connect(out: &mut Scene, state: &State, assets: &Assets) {
     if modules.is_empty() {
         out.shape(qr, 18., c(0xffffff, 0.07));
         out.text(
-            if state.ha_address_draft.is_empty() {
+            if !state.ha_address_draft.is_empty() || state.ha_token_qr {
+                if state.ha_preparing {
+                    "Preparing…"
+                } else {
+                    "No QR code"
+                }
+            } else if !state.ha_servers.is_empty() {
                 "Choose a server"
+            } else if state.ha_searching != Some(false) {
+                "Searching…"
             } else {
-                "Preparing…"
+                "Enter its address"
             },
             Rect::new(qr.x, qr.y + QR / 2. - 20., QR, 40.),
             text(25., 600, 0.),
@@ -413,14 +426,20 @@ fn connect(out: &mut Scene, state: &State, assets: &Assets) {
             500,
         );
     }
-    line(
-        out,
-        assets,
-        &state.ha_auth_status,
-        Rect::new(text_x, qr.y + QR - 48., text_w, 40.),
-        0.62,
-        500,
-    );
+    // The sign-in's status, which can say what went wrong: up to two lines at the card's foot.
+    let status =
+        super::setup_view::wrap(assets, &state.ha_auth_status, text(25., 500, 0.), text_w, 2);
+    let top = qr.y + QR - 48. - (status.len().max(1) - 1) as f32 * 34.;
+    for (n, part) in status.iter().enumerate() {
+        line(
+            out,
+            assets,
+            part,
+            Rect::new(text_x, top + n as f32 * 34., text_w, 40.),
+            0.62,
+            500,
+        );
+    }
     y += CARD_H + S16;
     let half = (ROW_W - S16) / 2.;
     cell(

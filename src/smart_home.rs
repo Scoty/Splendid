@@ -172,10 +172,16 @@ impl Entity {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    /// A new phone sign-in: a QR code of its own, which replaces the one shown.
     BeginPairing {
         server: String,
+        /// Tags its updates, so ones from the QR code it replaced are left out.
+        session: u64,
     },
     EndPairing,
+    /// Look for Home Assistant on the network (again), or stop looking: only while a page needs
+    /// it (see `State::ha_discovery_wanted`).
+    Discover(bool),
     CredentialsReady {
         server: String,
     },
@@ -196,27 +202,41 @@ pub enum Command {
         data: Value,
     },
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DiscoveredServer {
     pub name: String,
     pub url: String,
     pub version: String,
+    /// Where it answers (`ip:port`), to tell one server found two ways from two servers.
+    pub addresses: Vec<String>,
 }
-fn discovered_server(
-    name: &str,
-    preferred: Option<&str>,
-    fallback_ip: &str,
-    port: u16,
-    version: &str,
-) -> Option<DiscoveredServer> {
-    let url = preferred
-        .and_then(normalize_url)
-        .or_else(|| normalize_url(&format!("http://{fallback_ip}:{port}")))?;
-    Some(DiscoveredServer {
-        name: name.into(),
-        url,
-        version: version.into(),
-    })
+
+/// A URL's host and port.
+pub(crate) fn host_port(url: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(url).ok()?;
+    Some((url.host_str()?.to_owned(), url.port_or_known_default()?))
+}
+
+/// Whether the TV's own resolver finds `host`, waiting at most `wait` (`None`: no answer in
+/// time). A `.local` name resolves only where the TV's resolver speaks mDNS; a phone's does.
+pub(crate) fn resolves(host: &str, port: u16, wait: Duration) -> Option<bool> {
+    use std::net::ToSocketAddrs;
+    if host
+        .trim_matches(['[', ']'])
+        .parse::<std::net::IpAddr>()
+        .is_ok()
+    {
+        return Some(true);
+    }
+    let (sender, receiver) = mpsc::channel();
+    let target = format!("{host}:{port}");
+    thread::spawn(move || {
+        let found = target
+            .to_socket_addrs()
+            .is_ok_and(|mut found| found.next().is_some());
+        let _ = sender.send(found);
+    });
+    receiver.recv_timeout(wait).ok()
 }
 
 #[derive(Clone, Debug)]
@@ -234,13 +254,25 @@ pub enum Update {
         id: String,
     },
     Error(String),
+    /// A search for Home Assistant on the network started (true) or is over (false).
+    Searching(bool),
     SignedOut,
     QrReady {
+        session: u64,
         authorize: Option<String>,
         fallback: String,
     },
-    QrExpired,
-    PairingError(String),
+    /// The sign-in goes on (the QR code still answers); this is what went wrong.
+    PairingError {
+        session: u64,
+        message: String,
+    },
+    /// The sign-in is over without signing in (expired, or its listener failed): its QR code no
+    /// longer answers and must not stay on screen.
+    PairingEnded {
+        session: u64,
+        message: String,
+    },
     Authorized {
         server: String,
     },
@@ -258,50 +290,17 @@ pub(crate) struct Secrets {
 pub struct Service {
     sender: Sender<Command>,
     receiver: Receiver<Update>,
+    updates: Sender<Update>,
+    /// Started and stopped from the UI thread, so a page's search begins at once even while
+    /// the worker waits on Home Assistant; nothing in it blocks.
+    discovery: std::cell::RefCell<crate::smart_home_discovery::Discovery>,
 }
 impl Service {
     pub fn new(path: PathBuf, server: String, enabled: bool) -> Self {
         let (sender, commands) = mpsc::channel();
         let pair_commands = sender.clone();
         let (updates, receiver) = mpsc::channel();
-        let discovery_updates = updates.clone();
-        // A disabled add-on browses nothing; discovery starts with the next launch.
-        thread::spawn(move || {
-            if !enabled {
-                return;
-            }
-            use mdns_sd::{ServiceDaemon, ServiceEvent};
-            let Ok(discovery) = ServiceDaemon::new() else {
-                return;
-            };
-            let Ok(events) = discovery.browse("_home-assistant._tcp.local.") else {
-                return;
-            };
-            while let Ok(event) = events.recv() {
-                if let ServiceEvent::ServiceResolved(info) = event {
-                    let props = info.get_properties();
-                    let name = info
-                        .get_property_val_str("location_name")
-                        .unwrap_or(info.get_fullname());
-                    let preferred = info
-                        .get_property_val_str("internal_url")
-                        .or_else(|| info.get_property_val_str("base_url"));
-                    let ip = info
-                        .get_addresses_v4()
-                        .iter()
-                        .next()
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| info.get_hostname().trim_end_matches('.').into());
-                    let version = info.get_property_val_str("version").unwrap_or("");
-                    if let Some(server) =
-                        discovered_server(name, preferred, &ip, info.get_port(), version)
-                    {
-                        let _ = discovery_updates.send(Update::Discovered(server));
-                    }
-                    let _ = props;
-                }
-            }
-        });
+        let service_updates = updates.clone();
         thread::spawn(move || {
             let mut secrets = read_auth(&path);
             let mut url = normalize_url(&server).unwrap_or_default();
@@ -324,7 +323,7 @@ impl Service {
             {
                 websocket.connect(url.clone(), secret.access_token.clone(), updates.clone());
             }
-            let mut pairing_canceled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>> = None;
+            let mut pairing: Option<Pairing> = None;
             loop {
                 let wait = if visible && secrets.is_some() {
                     next.min(next_snapshot)
@@ -333,20 +332,21 @@ impl Service {
                     next.saturating_duration_since(Instant::now())
                 };
                 match commands.recv_timeout(wait) {
-                    Ok(Command::BeginPairing { server }) => {
-                        if let Some(old) = pairing_canceled.take() {
-                            old.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
+                    Ok(Command::BeginPairing { server, session }) => {
+                        // The old listener closes first, so the new QR code gets the same port
+                        // and a phone holding the old one is told it is old, not refused.
+                        end_pairing(&mut pairing, Duration::from_millis(500));
                         let canceled =
                             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                        crate::smart_home_pairing::start(
+                        let thread = crate::smart_home_pairing::start(
                             server,
+                            session,
                             path.clone(),
                             updates.clone(),
                             pair_commands.clone(),
                             canceled.clone(),
                         );
-                        pairing_canceled = Some(canceled);
+                        pairing = Some((canceled, thread));
                     }
                     Ok(Command::Pause(true)) => {
                         websocket.stop();
@@ -364,15 +364,11 @@ impl Service {
                             );
                         }
                     }
-                    Ok(Command::EndPairing) => {
-                        if let Some(old) = pairing_canceled.take() {
-                            old.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    }
+                    // Handled by `Service::send` on the UI thread.
+                    Ok(Command::Discover(_)) => {}
+                    Ok(Command::EndPairing) => end_pairing(&mut pairing, Duration::ZERO),
                     Ok(Command::CredentialsReady { server }) => {
-                        if let Some(old) = pairing_canceled.take() {
-                            old.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
+                        end_pairing(&mut pairing, Duration::ZERO);
                         url = server.clone();
                         secrets = read_auth(&path);
                         if let Some(secret) = &secrets {
@@ -400,9 +396,7 @@ impl Service {
                     Ok(Command::Disconnect) => {
                         // Long-lived access tokens are not revocable using /auth/revoke;
                         // delete local credentials rather than falsely claiming server revocation.
-                        if let Some(old) = pairing_canceled.take() {
-                            old.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
+                        end_pairing(&mut pairing, Duration::ZERO);
                         if let Some(ref old) = secrets
                             && let Some(ref refresh) = old.refresh_token
                         {
@@ -583,15 +577,42 @@ impl Service {
                 }
             }
         });
-        Self { sender, receiver }
+        Self {
+            sender,
+            receiver,
+            updates: service_updates,
+            discovery: Default::default(),
+        }
     }
     pub fn send(&self, action: Command) {
+        if let Command::Discover(on) = action {
+            self.discovery.borrow_mut().set(on, &self.updates);
+            return;
+        }
         let _ = self.sender.send(action);
     }
     pub fn try_recv(&self) -> Option<Update> {
         self.receiver.try_recv().ok()
     }
 }
+/// The phone sign-in in progress: its cancel flag and its thread.
+type Pairing = (
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread::JoinHandle<()>,
+);
+
+/// Ends the phone sign-in in progress, waiting up to `wait` for its listener to close.
+fn end_pairing(pairing: &mut Option<Pairing>, wait: Duration) {
+    let Some((canceled, thread)) = pairing.take() else {
+        return;
+    };
+    canceled.store(true, std::sync::atomic::Ordering::Relaxed);
+    let until = Instant::now() + wait;
+    while !thread.is_finished() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// The only service calls Splendid makes: switching things, scenes and scripts, covers, the
 /// heating's target and mode, purifier and humidifier modes, the vacuum, and buttons.
 pub fn callable(domain: &str, service: &str) -> bool {
@@ -923,20 +944,97 @@ mod tests {
         assert!(entities[0].actionable());
         assert!(!entities[1].actionable());
     }
+    /// A phone's request to the TV's listener, and the answer's first line and page.
+    pub(crate) fn get(port: u16, path: &str) -> std::io::Result<String> {
+        use std::io::{Read, Write};
+        let ip = crate::phone_link::lan_ip().unwrap();
+        let mut stream = std::net::TcpStream::connect((ip.as_str(), port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: tv\r\n\r\n")?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    }
+
+    /// The QR codes the sign-in shows: its session, the port in it, and the state it carries.
+    pub(crate) fn qr(updates: &Receiver<Update>) -> (u64, u16, Option<String>) {
+        loop {
+            match updates
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a QR code")
+            {
+                Update::QrReady {
+                    session,
+                    authorize,
+                    fallback,
+                } => {
+                    let port = url::Url::parse(&fallback).unwrap().port().unwrap();
+                    let state = authorize.map(|url| {
+                        let query = url.split_once('?').unwrap().1;
+                        crate::phone_link::parse_form(query)["state"].clone()
+                    });
+                    return (session, port, state);
+                }
+                Update::PairingError { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
     #[test]
-    fn discovery_prefers_internal_url() {
-        let server = discovered_server(
-            "Living room",
-            Some("http://192.168.1.80:8123/"),
-            "192.168.1.45",
-            8123,
-            "2026.10",
+    fn a_new_qr_code_replaces_the_old_one_on_the_same_port_and_closes_when_its_page_goes() {
+        if crate::phone_link::lan_ip().is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("splendid-pairing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (updates, receiver) = mpsc::channel();
+        let (commands, _) = mpsc::channel();
+        let mut pairing: Option<Pairing> = None;
+        let begin = |pairing: &mut Option<Pairing>, session| {
+            end_pairing(pairing, Duration::from_millis(500));
+            let canceled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let thread = crate::smart_home_pairing::start(
+                "http://192.0.2.10:8123".into(),
+                session,
+                dir.join("ha-auth.json"),
+                updates.clone(),
+                commands.clone(),
+                canceled.clone(),
+            );
+            *pairing = Some((canceled, thread));
+        };
+        begin(&mut pairing, 1);
+        let (session, first, old_state) = qr(&receiver);
+        assert_eq!(session, 1);
+        assert!(get(first, "/").unwrap().starts_with("HTTP/1.1 200"));
+        // New QR code: the old listener is closed first, so the new one answers on its port.
+        begin(&mut pairing, 2);
+        let (session, second, _) = qr(&receiver);
+        assert_eq!((session, second), (2, first));
+        assert!(get(second, "/").unwrap().starts_with("HTTP/1.1 200"));
+        // A phone back from the old QR code is told it is an earlier one, and so is the TV.
+        let answer = get(
+            second,
+            &format!("/auth/callback?code=c&state={}", old_state.unwrap()),
         )
         .unwrap();
-        assert_eq!(server.url, "http://192.168.1.80:8123");
-        assert_eq!(server.name, "Living room");
-        assert_eq!(server.version, "2026.10");
+        assert!(answer.starts_with("HTTP/1.1 400"));
+        assert!(answer.contains("That QR code is from an earlier sign-in"));
+        match receiver.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Update::PairingError { session, message } => {
+                assert_eq!(session, 2);
+                assert!(message.contains("earlier sign-in"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // Its page closed: nothing answers any more, and the TV is not told it expired.
+        end_pairing(&mut pairing, Duration::from_millis(500));
+        assert!(get(second, "/").is_err());
+        assert!(receiver.recv_timeout(Duration::from_millis(200)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
+
     #[test]
     fn url_validation() {
         assert_eq!(

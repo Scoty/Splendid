@@ -1294,12 +1294,19 @@
     "zh": "在主页上控制灯光、场景和摄像头。不使用？直接继续即可。",
     "pt": "Luzes, cenas e câmeras no Início. Não usa? É só continuar."
   },
-  "setupHaLooking": {
-    "en": "Looking on your network… You can also enter its address.",
-    "de": "Suche im Netzwerk… Du kannst auch die Adresse eingeben.",
-    "es": "Buscando en tu red… También puedes escribir su dirección.",
-    "zh": "正在网络中查找…也可以输入它的地址。",
-    "pt": "Procurando na sua rede… Você também pode digitar o endereço."
+  "setupHaSearching": {
+    "en": "Searching for Home Assistant…",
+    "de": "Suche nach Home Assistant…",
+    "es": "Buscando Home Assistant…",
+    "zh": "正在查找 Home Assistant…",
+    "pt": "Procurando o Home Assistant…"
+  },
+  "setupHaNotFound": {
+    "en": "No Home Assistant found. Enter its address below.",
+    "de": "Kein Home Assistant gefunden. Gib unten die Adresse ein.",
+    "es": "No se encontró Home Assistant. Escribe su dirección abajo.",
+    "zh": "未找到 Home Assistant。请在下方输入它的地址。",
+    "pt": "Nenhum Home Assistant encontrado. Digite o endereço abaixo."
   },
   "setupHaAddress": {
     "en": "Enter address",
@@ -1350,12 +1357,26 @@
     "zh": "选择服务器",
     "pt": "Escolha um servidor"
   },
+  "setupHaEnter": {
+    "en": "Enter its address",
+    "de": "Adresse eingeben",
+    "es": "Escribe su dirección",
+    "zh": "输入它的地址",
+    "pt": "Digite o endereço"
+  },
   "setupHaPreparing": {
     "en": "Preparing…",
     "de": "Wird vorbereitet…",
     "es": "Preparando…",
     "zh": "正在准备…",
     "pt": "Preparando…"
+  },
+  "setupHaNoQr": {
+    "en": "No QR code",
+    "de": "Kein QR-Code",
+    "es": "Sin código QR",
+    "zh": "没有二维码",
+    "pt": "Sem QR code"
   },
   "setupHaShowTab": {
     "en": "Show Smart Home tab",

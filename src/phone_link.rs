@@ -79,7 +79,7 @@ pub fn encode_form(pairs: &[(&str, &str)]) -> String {
     }
     s.finish()
 }
-fn escape_html(input: &str) -> String {
+pub(crate) fn escape_html(input: &str) -> String {
     input
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -258,8 +258,11 @@ pub fn lan_ip() -> Option<String> {
             None
         })
 }
+/// The first of the ports a phone link listens on; the next nine are tried when it is taken.
+pub const FIRST_PORT: u16 = 47821;
+
 pub fn bind_listener(ip: &str) -> Result<(TcpListener, u16), String> {
-    for port in 47821..=47830 {
+    for port in FIRST_PORT..=FIRST_PORT + 9 {
         if let Ok(listener) = TcpListener::bind((ip, port)) {
             listener
                 .set_nonblocking(true)
@@ -276,6 +279,9 @@ pub type Request = (String, String, String);
 const REQUEST_TIME: Duration = Duration::from_secs(5);
 /// Requests being read at once; more connections are closed at once.
 const READING_MAX: usize = 32;
+/// Failed accepts in a row before the listener counts as broken. One alone (a connection given
+/// up before it was taken, no descriptor free for a moment) leaves the page answering.
+const BROKEN_AFTER: u32 = 40;
 
 /// Accepts connections and reads each request on a short-lived thread of its own, so a slow or
 /// silent client cannot hold the page while a phone waits. The caller answers finished requests
@@ -285,6 +291,7 @@ pub struct Incoming {
     done: Sender<(TcpStream, Result<Request, &'static str>)>,
     ready: Receiver<(TcpStream, Result<Request, &'static str>)>,
     reading: Arc<std::sync::atomic::AtomicUsize>,
+    failed: u32,
 }
 
 impl Incoming {
@@ -295,6 +302,7 @@ impl Incoming {
             done,
             ready,
             reading: Arc::default(),
+            failed: 0,
         }
     }
 
@@ -303,9 +311,19 @@ impl Incoming {
         loop {
             let stream = match self.listener.accept() {
                 Ok((stream, _)) => stream,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(e) => return Err(e),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    self.failed = 0;
+                    break;
+                }
+                Err(e) => {
+                    self.failed += 1;
+                    if self.failed >= BROKEN_AFTER {
+                        return Err(e);
+                    }
+                    break;
+                }
             };
+            self.failed = 0;
             if self.reading.load(Ordering::Relaxed) >= READING_MAX {
                 continue;
             }

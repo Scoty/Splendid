@@ -295,7 +295,13 @@ fn label_width(assets: &Assets, label: &str, style: TextStyle) -> f32 {
 }
 
 /// Words of `value` in at most `lines` lines of `width`; the last one cut with an ellipsis.
-fn wrap(assets: &Assets, value: &str, style: TextStyle, width: f32, lines: usize) -> Vec<String> {
+pub(super) fn wrap(
+    assets: &Assets,
+    value: &str,
+    style: TextStyle,
+    width: f32,
+    lines: usize,
+) -> Vec<String> {
     let mut out: Vec<String> = vec![String::new()];
     let mut words = value.split_whitespace().peekable();
     while let Some(word) = words.next() {
@@ -632,11 +638,23 @@ fn home_assistant(out: &mut Scene, state: &State, assets: &Assets) {
     }
     let mut y = ROW_TOP;
     if state.ha_servers.is_empty() {
+        // Searching (with a spinner), or found nothing: then the address row below.
+        let searching = state.ha_searching != Some(false);
+        let ink = c(0xffffff, 0.7);
+        let mut x = ROW_X + 4.;
+        if searching {
+            tvos_settings_view::spinner(out, x, y + 26., state.ha_spinner(), ink);
+            x += 40.;
+        }
         out.text(
-            language.t("setupHaLooking"),
-            Rect::new(ROW_X + 4., y + 16., ROW_W - 8., 44.),
+            language.t(if searching {
+                "setupHaSearching"
+            } else {
+                "setupHaNotFound"
+            }),
+            Rect::new(x, y + 16., ROW_X + ROW_W - 4. - x, 44.),
             text(28., 500, 0.),
-            c(0xffffff, 0.7),
+            ink,
             false,
         );
         y += ROW_STEP;
@@ -1401,13 +1419,26 @@ fn preview(out: &mut Scene, state: &State, assets: &Assets, step: Step, now: Off
         WHITE,
         true,
     );
-    out.text(
-        detail,
-        Rect::new(LEFT + 24., CAPTION_Y + 52., LEFT_W - 48., 40.),
-        text(25., 500, 0.),
-        c(0xffffff, 0.68),
-        true,
-    );
+    // The sign-in's status can say what went wrong: two lines.
+    let style = text(25., 500, 0.);
+    let lines = if step == Step::HomeAssistant { 2 } else { 1 };
+    for (n, line) in wrap(assets, detail, style, LEFT_W - 48., lines)
+        .iter()
+        .enumerate()
+    {
+        out.text(
+            line.as_str(),
+            Rect::new(
+                LEFT + 24.,
+                CAPTION_Y + 52. + n as f32 * 34.,
+                LEFT_W - 48.,
+                40.,
+            ),
+            style,
+            c(0xffffff, 0.68),
+            true,
+        );
+    }
 }
 
 /// The language in focus: the date and greeting in it, and Home's tabs.
@@ -1507,10 +1538,20 @@ fn ha_preview(out: &mut Scene, state: &State, assets: &Assets) {
     };
     if modules.is_empty() {
         out.shape(qr, 18., c(0xffffff, 0.07));
-        let waiting = if state.ha_address_draft.is_empty() && !state.ha_token_qr {
+        // A QR code on its way; none (the sign-in ended, or the TV can't use the address: the
+        // caption says why); or no server chosen yet.
+        let waiting = if !state.ha_address_draft.is_empty() || state.ha_token_qr {
+            if state.ha_preparing {
+                "setupHaPreparing"
+            } else {
+                "setupHaNoQr"
+            }
+        } else if !state.ha_servers.is_empty() {
             "setupHaChoose"
+        } else if state.ha_searching != Some(false) {
+            "searching"
         } else {
-            "setupHaPreparing"
+            "setupHaEnter"
         };
         out.text(
             language.t(waiting),
