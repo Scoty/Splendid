@@ -5734,6 +5734,45 @@ fn a_drawn_screensaver_starts_on_a_quiet_home_and_lgs_takes_over_at_the_tvs_time
 }
 
 #[test]
+fn no_screensaver_behind_an_app_or_on_the_way_back_from_one() {
+    use std::time::{Duration, Instant};
+    let mut state = State::new(Preferences::default());
+    state.preferences.background = "video".into();
+    state.saver_minutes = Some(30);
+    // YouTube in front for ten minutes: Splendid's window is hidden, nobody presses its keys.
+    state.on_screen = false;
+    state.last_input = Instant::now() - Duration::from_secs(10 * 60);
+    state.tick();
+    assert!(
+        !state.ambient_on() && state.saver.is_none(),
+        "nothing starts behind an app"
+    );
+    // On webOS an app may only take the focus, not hide the window.
+    state.on_screen = true;
+    state.focused = false;
+    state.tick();
+    assert!(
+        !state.ambient_on() && state.saver.is_none(),
+        "nor behind an app with the remote"
+    );
+    // Back from it: Home as it was, and the idle time counts from now.
+    state.back_in_front();
+    assert!(state.focused);
+    state.tick();
+    assert!(!state.ambient_on() && state.saver.is_none());
+    // A saver that was showing when an app came over (a streaming button) is gone on return.
+    state.last_input = Instant::now() - Duration::from_secs(10 * 60);
+    state.tick();
+    assert!(state.ambient_on() && state.saver_showing());
+    state.on_screen = false;
+    state.saver = None;
+    state.on_screen = true;
+    state.back_in_front();
+    assert!(state.ambient.is_none() && state.saver.is_none());
+    assert!(state.last_input.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
 fn any_key_ends_a_drawn_screensaver_and_random_changes_each_time() {
     use std::time::{Duration, Instant};
     let mut state = ready();

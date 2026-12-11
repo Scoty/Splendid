@@ -172,6 +172,8 @@ impl State {
     /// A key, click or Splendid coming back to front.
     pub fn input_seen(&mut self) {
         self.last_input = Instant::now();
+        // Keys only reach the window that has the remote.
+        self.focused = true;
         self.idle_warned = false;
         if self.rested {
             self.rested = false;

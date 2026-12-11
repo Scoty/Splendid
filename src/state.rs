@@ -685,6 +685,9 @@ pub struct State {
     pub saver_last: Option<crate::saver::Style>,
     /// Splendid's window is shown (not behind an app or LG's screen saver).
     pub on_screen: bool,
+    /// Splendid's window has the remote: false from losing focus (an app or an LG panel in
+    /// front, on webOS not always with the window hidden) until it is back or a key comes.
+    pub focused: bool,
     /// Last real remote, pointer or keyboard input, for the screensaver.
     pub last_input: Instant,
     /// Stack card under focus and since when; ids already prefetched.
@@ -996,6 +999,7 @@ impl State {
             saver: None,
             saver_last: None,
             on_screen: true,
+            focused: true,
             telemetry_cpu: std::collections::VecDeque::new(),
             safety: None,
             tv: None,
@@ -6138,7 +6142,13 @@ impl State {
     /// clears away exactly as OK on the video caption does.
     fn screensaver_tick(&mut self) {
         let minutes = self.preferences.screensaver_minutes;
-        if minutes == 0 || self.ambient.is_some_and(|(on, _)| on) {
+        // Behind an app (YouTube, an input) nobody presses Splendid's keys, so the idle time
+        // runs on: starting the saver there would greet the person with it on their way back.
+        if minutes == 0
+            || !self.on_screen
+            || !self.focused
+            || self.ambient.is_some_and(|(on, _)| on)
+        {
             return;
         }
         let quiet = self.page == Page::Home
