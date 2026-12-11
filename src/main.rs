@@ -2703,6 +2703,8 @@ fn run() -> Result<(), String> {
     let mut signals_pending = false;
     // The remote's battery and the TV's screen-saver time: at start, then every 10 minutes.
     let mut glance_at: Option<Instant> = None;
+    // The TV's power state: every 30 s while Splendid draws past LG's screen-saver time.
+    let mut power_at: Option<Instant> = None;
     let mut removed_refresh: Option<Instant> = None;
     let mut shift_slot = None;
     // Players: read on Settings › System › Add-ons and every second while one installs.
@@ -2906,6 +2908,8 @@ fn run() -> Result<(), String> {
                 && state.playback.is_none()
                 // Handed over to the TV's screen saver until the next key.
                 && !state.rested
+                // LG's screen saver came over it on its own: nothing of it shows.
+                && !state.tv_covered
                 // Under a drawn screensaver nothing of it would show.
                 && !state.saver.as_ref().is_some_and(saver::Showing::covers);
             let requested = enabled.then_some(state.preferences.video_index);
@@ -3182,6 +3186,7 @@ fn run() -> Result<(), String> {
                         state.dirty = true;
                     }
                 }
+                Response::PowerState(power) => state.tv_power(power.as_deref()),
                 Response::PlayerMissing(id) => {
                     state.launching = false;
                     if state.packages.get(id).is_some() {
@@ -4268,7 +4273,9 @@ fn run() -> Result<(), String> {
         }
         // NOPE sky animates at up to 30fps, only on a visible Home.
         // Prefer video decoding and remote navigation over decorative weather.
-        let sky_running = visible && state.page == state::Page::Home && state.weather_sky_shown();
+        // It rests a minute after the last key: its clock stops with it, so it stays still.
+        let sky_running = visible && state.page == state::Page::Home && state.weather_sky_moving();
+        state.sky_clock.set(sky_running);
         // Settings illustrations redraw at display rate (VSync paces them).
         // They never count as transient animation, so they cannot trigger
         // the Auto resolution downgrade.
@@ -4276,7 +4283,8 @@ fn run() -> Result<(), String> {
             && state.page == state::Page::Settings
             && state.settings_art_live
             && !state.preferences.reduced_motion
-            && state.saver.is_none();
+            && state.saver.is_none()
+            && !state.tv_covered;
         // A drawn screensaver: 30 frames a second is enough (GlassHouse measured more costing
         // more CPU than the motion gained).
         let saver_running = visible && state.saver.is_some();
@@ -4291,6 +4299,21 @@ fn run() -> Result<(), String> {
         if sky_running && last_sky_frame.elapsed() >= Duration::from_millis(33) {
             last_sky_frame = Instant::now();
             state.dirty = true;
+        }
+        // LG's screen saver comes over Splendid without hiding its window, so Splendid would go
+        // on drawing under it. Once LG's time has passed with Splendid still drawing on its own,
+        // ask the TV every 30 s; `tv_power` stops it until the next key.
+        let video_running = state.effective_background() == "video"
+            && state.playback.is_none()
+            && !state.rested
+            && !state.tv_covered;
+        if visible
+            && (saver_running || art_running || video_running)
+            && state.past_tv_saver_time()
+            && power_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+        {
+            power_at = Some(Instant::now());
+            platform.send(Request::PowerState);
         }
         // A typed-in field's caret blinks: one redraw when it turns on or off, none between.
         let caret = state.caret_shown().filter(|_| visible);

@@ -84,6 +84,8 @@ pub enum Request {
     Uninstall(String),
     /// The remote's battery and the TV's screen-saver time.
     Glance,
+    /// What the TV shows now (`tvpower`): LG's screen saver does not hide Splendid's window.
+    PowerState,
     /// Idle for the chosen hours: turn the TV off if Splendid or a screen saver is in front.
     IdleOff,
 }
@@ -131,6 +133,8 @@ pub enum Response {
         battery: Option<crate::tv_apps::Battery>,
         saver_minutes: Option<u32>,
     },
+    /// The TV's power state (`Active`, `Screen Saver`, `Screen Off` ...); `None` when unknown.
+    PowerState(Option<String>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -306,10 +310,20 @@ impl Platform {
                                     .ok()
                                     .and_then(|v| v.parse().ok())
                                     .map(crate::tv_apps::Battery::Percent),
-                                saver_minutes: None,
+                                // With SPLENDID_TV_POWER, to try LG's saver coming over Splendid.
+                                saver_minutes: std::env::var("SPLENDID_TV_SAVER_MINUTES")
+                                    .ok()
+                                    .and_then(|v| v.parse().ok())
+                                    .filter(|m| *m > 0),
                             }
                         }
                     }
+                    Request::PowerState => Response::PowerState(if webos {
+                        crate::tv_apps::power_state(&TvLuna)
+                    } else {
+                        // Desktop preview: SPLENDID_TV_POWER="Screen Saver" plays LG's saver.
+                        std::env::var("SPLENDID_TV_POWER").ok()
+                    }),
                     Request::IdleOff => {
                         if webos {
                             match crate::tv_apps::idle_off(&TvLuna) {

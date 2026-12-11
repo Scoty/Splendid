@@ -316,7 +316,7 @@ fn hero(
             + if state.preferences.reduced_motion {
                 0.
             } else {
-                0.06 * (state.page_started.elapsed().as_secs_f32() * 1.2).sin()
+                0.06 * (state.sky_clock.seconds() * 1.2).sin()
             };
         let g = d * 1.45 * pulse;
         out.draw.push(Draw::TintedImage(
@@ -362,7 +362,7 @@ fn sky_plate(out: &mut Scene, state: &State, assets: &Assets, r: Rect, radius: f
         r,
         radius,
         mood,
-        state.page_started.elapsed().as_secs_f32(),
+        state.sky_clock.seconds(),
         state.preferences.reduced_motion,
     );
     out.border(r, radius, 1., c(0xffffff, 0.14));

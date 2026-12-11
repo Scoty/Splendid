@@ -822,6 +822,11 @@ pub struct State {
     pub saver_minutes: Option<u32>,
     /// The video wallpaper stopped and the TV's screen saver was started; the next key undoes it.
     pub rested: bool,
+    /// LG's screen saver (or the screen off) was seen over Splendid since the last key: it does
+    /// not hide Splendid's window, so Splendid stops drawing on its own until the next key.
+    pub tv_covered: bool,
+    /// The weather sky's time, which runs only while the sky moves (`weather_sky::Clock`).
+    pub sky_clock: crate::weather_sky::Clock,
     /// The one-minute warning before the idle power-off was given.
     pub idle_warned: bool,
     /// Full-screen page opened from a widget.
@@ -1036,6 +1041,8 @@ impl State {
             remote: None,
             saver_minutes: None,
             rested: false,
+            tv_covered: false,
+            sky_clock: crate::weather_sky::Clock::default(),
             idle_warned: false,
             confirm: None,
             widget_detail: None,
@@ -6280,6 +6287,40 @@ impl State {
                 .any(|b| b.kind == Kind::Weather)
     }
 
+    /// Whether the weather sky moves now: shown, a key in the last minute
+    /// (`weather_sky::AWAKE`), and nothing of LG's over Splendid. Otherwise it rests, still.
+    pub fn weather_sky_moving(&self) -> bool {
+        self.weather_sky_shown()
+            && !self.tv_covered
+            && !self.rested
+            && self.last_input.elapsed() < crate::weather_sky::AWAKE
+    }
+
+    /// The TV's power state, read while Splendid draws on its own past LG's screen-saver time.
+    /// LG's screen saver (or the screen switched off) does not hide Splendid's window, so
+    /// Splendid would go on drawing under it: its own saver ends, Home is back as it was for when
+    /// LG's goes, and nothing is drawn until the next key.
+    pub fn tv_power(&mut self, power: Option<&str>) {
+        if !matches!(power, Some("Screen Saver" | "Screen Off")) || self.tv_covered {
+            return;
+        }
+        self.tv_covered = true;
+        if self.ambient.is_some() || self.saver.is_some() {
+            self.ambient = None;
+            self.saver = None;
+            self.dirty = true;
+        }
+    }
+
+    /// LG's screen-saver time has gone by with no key, and LG's saver has not been seen over
+    /// Splendid yet: while Splendid still draws on its own, it asks the TV ([`Self::tv_power`]).
+    pub fn past_tv_saver_time(&self) -> bool {
+        !self.tv_covered
+            && self.saver_minutes.is_some_and(|minutes| {
+                self.last_input.elapsed() >= Duration::from_secs(u64::from(minutes) * 60)
+            })
+    }
+
     /// The interface is away or on its way out.
     pub fn ambient_on(&self) -> bool {
         self.ambient.is_some_and(|(on, _)| on)
@@ -6339,6 +6380,7 @@ impl State {
         if minutes == 0
             || !self.on_screen
             || !self.focused
+            || self.tv_covered
             || self.ambient.is_some_and(|(on, _)| on)
         {
             return;

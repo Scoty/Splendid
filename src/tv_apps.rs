@@ -354,6 +354,17 @@ pub fn screen_saver_minutes(luna: &impl Luna) -> Option<u32> {
     digits.parse().ok().filter(|m| *m > 0)
 }
 
+/// The TV's power state: `Active`, `Screen Saver`, `Screen Off`, `Active Standby`...
+pub fn power_state(luna: &impl Luna) -> Option<String> {
+    luna.call(
+        "luna://com.webos.service.tvpower/power/getPowerState",
+        json!({}),
+    )
+    .ok()?["state"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 /// What may be in front for the idle power-off: Splendid (or LG's Home slot it holds), a
 /// screen saver, or nothing.
 pub fn idle_front(id: &str) -> bool {
