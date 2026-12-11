@@ -668,10 +668,15 @@ fn gallery_and_grid_navigation_scroll_to_keep_focus_visible() {
         state.settings_level,
         crate::state::SettingsLevel::WallpaperPhotos
     );
-    state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Background(4));
-    state.direction(Direction::Down, &controls(&state));
+    // Dunes, the default photo, is the fourth.
+    assert_eq!(state.focus, Target::Background(3));
+    for _ in 0..5 {
+        state.direction(Direction::Down, &controls(&state));
+    }
     assert_eq!(state.focus, Target::Background(8));
+    // The last photo is below the panel's fold: the list scrolls to it.
+    state.reveal_focus(&controls(&state));
+    assert!(state.scroll_goal > 0.);
     state.back();
     assert_eq!(state.focus, Target::WallpaperMenu(1));
     state.back();
@@ -709,13 +714,134 @@ fn pointer_focus_does_not_scroll_the_clicked_control() {
 }
 
 #[test]
-fn gallery_right_crosses_rows_in_gallery_order() {
+fn photo_list_moves_by_row_and_left_goes_back() {
+    let mut state = ready();
+    state.open(2);
+    state.focus = Target::Sidebar(1);
+    state.activate();
+    state.focus = Target::WallpaperMenu(1);
+    state.activate();
+    state.focus = Target::Background(2);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Background(3));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::Background(2));
+    // A list, not a grid: Right chooses, like OK; Left and Up from the top reach Back.
+    assert_eq!(
+        state.direction(Direction::Right, &controls(&state)),
+        vec![Effect::Save]
+    );
+    assert_eq!(state.focus, Target::Background(2));
+    assert_eq!(state.preferences.background, "prism");
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::SettingsBack);
+    state.focus = Target::Background(0);
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::SettingsBack);
+    state.back();
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Section);
+    assert_eq!(state.focus, Target::WallpaperMenu(1));
+}
+
+#[test]
+fn wallpaper_menu_reaches_the_photo_list_from_the_remote() {
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.open(2);
+    state.focus = Target::Sidebar(1);
+    state.activate();
+    assert_eq!(state.focus, Target::WallpaperMenu(0));
+    // Down from Type lands on Photo, then Videos: every row is on screen and reachable.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperMenu(1));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperMenu(2));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperMenu(1));
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::WallpaperPhotos);
+    let rendered = scene(&state);
+    for (i, _) in crate::model::BACKGROUNDS.iter().enumerate() {
+        assert!(
+            rendered
+                .controls
+                .iter()
+                .any(|c| c.target == Target::Background(i)),
+            "photo {i} has a row"
+        );
+    }
+}
+
+#[test]
+fn choosing_a_photo_makes_it_the_wallpaper_even_from_video() {
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.preferences.background = "video".into();
+    state.photo_background_backup = "yosemite".into();
+    state.open(2);
+    state.focus = Target::Sidebar(1);
+    state.activate();
+    state.focus = Target::WallpaperMenu(1);
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::WallpaperPhotos);
+    // It opens on the photo Type › Photo would use.
+    let yosemite = crate::model::BACKGROUNDS
+        .iter()
+        .position(|(id, _)| *id == "yosemite")
+        .unwrap();
+    assert_eq!(state.focus, Target::Background(yosemite));
+    let forest = crate::model::BACKGROUNDS
+        .iter()
+        .position(|(id, _)| *id == "forest")
+        .unwrap();
+    state.focus = Target::Background(forest);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.background, "forest");
+    assert_eq!(state.effective_background(), "forest");
+    // OK keeps the page open on the chosen photo, ticked.
+    assert_eq!(state.settings_level, SettingsLevel::WallpaperPhotos);
+    assert_eq!(state.photo_choice(), forest);
+    // Type › Video and back to Photo keeps the chosen photo.
+    state.back();
+    state.focus = Target::WallpaperMenu(0);
+    state.activate();
+    state.focus = Target::WallpaperTab(1);
+    state.activate();
+    assert_eq!(state.preferences.background, "video");
+    assert_eq!(state.photo_choice(), forest);
+    state.focus = Target::WallpaperMenu(0);
+    state.activate();
+    state.focus = Target::WallpaperTab(0);
+    state.activate();
+    assert_eq!(state.preferences.background, "forest");
+}
+
+#[test]
+fn photo_preview_follows_focus() {
+    use crate::state::SettingsLevel;
     let mut state = ready();
     state.open(2);
     state.section = 1;
-    state.focus = Target::Background(2);
-    state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::Background(3));
+    state.settings_level = SettingsLevel::WallpaperPhotos;
+    let preview = |state: &State| {
+        let rendered = scene(state);
+        rendered.draw[rendered.settings_sidebar_range.clone()]
+            .iter()
+            .find_map(|draw| match draw {
+                crate::renderer::Draw::Image(path, ..) => Some(path.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    state.focus = Target::Background(0);
+    assert!(preview(&state).ends_with("thumbnails/slate.jpg"));
+    state.focus = Target::Background(8);
+    assert!(preview(&state).ends_with("thumbnails/northern-lights.jpg"));
+    // On the Wallpaper menu, the Photo row shows the chosen photo.
+    state.settings_level = SettingsLevel::Section;
+    state.preferences.background = "summit".into();
+    state.focus = Target::WallpaperMenu(1);
+    assert!(preview(&state).ends_with("thumbnails/summit.jpg"));
 }
 
 #[test]
@@ -2555,7 +2681,7 @@ fn settings_preview_illustrations_stay_in_panel_with_centered_copy() {
     let mut keys = Vec::new();
     for (section, name, summary) in [
         (0, "General", "Language, clock and motion"),
-        (1, "Wallpaper", "Video wallpaper collection"),
+        (1, "Wallpaper", "Photo or video behind Home"),
         (2, "Widgets", "Weather, crypto, HDMI and Smart Home on Home"),
         (3, "Inputs", "Connected HDMI devices"),
         (4, "Smart Home", "Home Assistant devices"),

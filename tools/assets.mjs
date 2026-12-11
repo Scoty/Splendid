@@ -118,8 +118,9 @@ for (const file of await fs.readdir(path.join(source, 'wallpapers'))) {
       .jpeg({ quality: 96 })
       .toFile(path.join(out, 'wallpapers', `${id}${scale === 2 ? '@2x' : ''}.jpg`));
   }
+  // Settings › Wallpaper › Photo previews it 636 px wide: no upscaling on a 1080p interface.
   await sharp(input)
-    .resize(480, 270, { fit: 'cover' })
+    .resize(640, 360, { fit: 'cover' })
     .jpeg({ quality: 82 })
     .toFile(path.join(out, 'thumbnails', `${id}.jpg`));
 }
