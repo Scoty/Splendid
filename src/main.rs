@@ -2641,6 +2641,8 @@ fn run() -> Result<(), String> {
     let mut last_frame = Instant::now();
     let mut last_sky_frame = Instant::now();
     let mut last_art_frame = Instant::now();
+    // The caret of a field being typed in, as last drawn: on, off, or no field.
+    let mut last_caret: Option<bool> = None;
     let mut last_saver_frame = Instant::now();
     let mut last_minute = None;
     let mut frame = 0u64;
@@ -4184,6 +4186,12 @@ fn run() -> Result<(), String> {
             last_sky_frame = Instant::now();
             state.dirty = true;
         }
+        // A typed-in field's caret blinks: one redraw when it turns on or off, none between.
+        let caret = state.caret_shown().filter(|_| visible);
+        if caret != last_caret {
+            last_caret = caret;
+            state.dirty = true;
+        }
         // Apply explicit Settings › Appearance › UI resolution immediately.
         // Resizing the same borderless SDL window avoids tearing down the GL context.
         // Desktop diagnostic --resolution owns its surface, so it cannot be overridden.
@@ -4473,6 +4481,9 @@ fn run() -> Result<(), String> {
             || video_swap_pending
         {
             8
+        } else if let Some(flip) = state.caret_wake().filter(|_| visible) {
+            // Wake when the caret next turns on or off, and no sooner.
+            (flip.as_millis() as u32 + 1).min(100)
         } else {
             100
         };

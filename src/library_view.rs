@@ -128,21 +128,36 @@ fn header(out: &mut Scene, state: &State, assets: &Assets, library: &Library) {
         "Find a title"
     };
     let has_text = !library.query.is_empty();
-    out.text(
-        if shown.is_empty() { placeholder } else { shown },
-        line_box(
-            Rect::new(
-                search.x + 52.,
-                search.y,
-                if has_text { 196. } else { 230. },
-                search.h,
-            ),
-            style,
+    let line = line_box(
+        Rect::new(
+            search.x + 52.,
+            search.y,
+            if has_text { 196. } else { 230. },
+            search.h,
         ),
         style,
-        c(0xeeeeee, if shown.is_empty() { 0.73 } else { 1. }),
-        false,
     );
+    if typing {
+        let shown = super::tvos_settings_view::trunc_tail(assets, shown, style, line.w);
+        caret(
+            out,
+            state,
+            assets,
+            line.x + assets.width(&shown, style),
+            line.y,
+            style,
+            None,
+        );
+        out.text(shown, line, style, c(0xeeeeee, 1.), false);
+    } else {
+        out.text(
+            if shown.is_empty() { placeholder } else { shown },
+            line,
+            style,
+            c(0xeeeeee, if shown.is_empty() { 0.73 } else { 1. }),
+            false,
+        );
+    }
     out.control(Target::LibSearch, search, true);
     if has_text {
         let clear = Rect::new(search.x + search.w - 46., search.y + 14.8, 26.4, 26.4);

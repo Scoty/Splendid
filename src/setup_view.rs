@@ -394,7 +394,7 @@ fn greeting(out: &mut Scene, state: &State, assets: &Assets) {
     // The name the greeting adds ("Good evening, Ana.").
     let typing = state.text_input_active() && state.keyboard_field == TextField::Name;
     let value = if typing {
-        format!("{}|", state.greeting_name_draft)
+        state.greeting_name_draft.clone()
     } else if state.preferences.greeting_name.trim().is_empty() {
         language.t("setupNameHint").to_owned()
     } else {
@@ -459,7 +459,7 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
     let field = Rect::new(ROW_X, ROW_TOP, ROW_W - ROW_H - 16., ROW_H);
     let typing = state.text_input_active() && state.keyboard_field == TextField::Location;
     let query = if typing {
-        format!("{}|", state.weather.query)
+        state.weather.query.clone()
     } else if state.weather.query.is_empty() {
         language.t("cityPostcode").to_owned()
     } else {
@@ -475,12 +475,29 @@ fn weather(out: &mut Scene, state: &State, assets: &Assets) {
     );
     let style = text(31., 500, 0.);
     let placeholder = !typing && state.weather.query.is_empty();
-    out.text(
-        tvos_settings_view::ellipsis_for_smart(assets, &query, style, field.w - 110.),
-        line_box(
-            Rect::new(field.x + 76., field.y, field.w - 110., ROW_H),
+    let shown = if typing {
+        tvos_settings_view::trunc_tail(assets, &query, style, field.w - 110.)
+    } else {
+        tvos_settings_view::ellipsis_for_smart(assets, &query, style, field.w - 110.)
+    };
+    let line = line_box(
+        Rect::new(field.x + 76., field.y, field.w - 110., ROW_H),
+        style,
+    );
+    if typing {
+        caret(
+            out,
+            state,
+            assets,
+            line.x + assets.width(&shown, style),
+            line.y,
             style,
-        ),
+            (level > 0.5).then_some(ink),
+        );
+    }
+    out.text(
+        shown,
+        line,
         style,
         [
             ink[0],
@@ -660,12 +677,7 @@ fn home_assistant(out: &mut Scene, state: &State, assets: &Assets) {
         );
         y += ROW_STEP;
     }
-    let typing = state.text_input_active() && state.keyboard_field == TextField::HomeAddress;
-    let address = if typing {
-        format!("{}|", state.ha_address_draft)
-    } else {
-        state.ha_address_draft.clone()
-    };
+    let address = state.ha_address_draft.as_str();
     row(
         out,
         state,
@@ -675,7 +687,7 @@ fn home_assistant(out: &mut Scene, state: &State, assets: &Assets) {
         ROW_H,
         CellContent {
             name: language.t("setupHaAddress"),
-            value: (!address.is_empty()).then_some(address.as_str()),
+            value: (!address.is_empty()).then_some(address),
             desc: None,
             chevron: true,
             checked: false,
