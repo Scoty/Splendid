@@ -289,70 +289,99 @@ fn own_address() -> Option<IpAddr> {
 }
 
 /// The YouTube screen id this TV's DIAL server reports while the app runs. Only answers from
-/// this TV itself are used, so another TV on the network is never followed.
-fn screen_from_dial() -> Option<String> {
+/// this TV itself are used, so another TV on the network is never followed. Otherwise, why not,
+/// for the log (never an id).
+fn screen_from_dial() -> Result<String> {
     let own = own_address();
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("DIAL search: {e}"))?;
     socket
         .set_read_timeout(Some(Duration::from_millis(400)))
-        .ok()?;
+        .map_err(|e| format!("DIAL search: {e}"))?;
     let search = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n\
                   MX: 1\r\nST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n";
     socket
         .send_to(search.as_bytes(), "239.255.255.250:1900")
-        .ok()?;
+        .map_err(|e| format!("DIAL search: {e}"))?;
     let local = agent(Duration::from_secs(5));
     let until = Instant::now() + Duration::from_secs(3);
     let mut buffer = [0u8; 2048];
+    let mut others = 0u32;
+    let mut why: Option<String> = None;
     while Instant::now() < until {
         let Ok((n, from)) = socket.recv_from(&mut buffer) else {
             continue;
         };
         if !(from.ip().is_loopback() || Some(from.ip()) == own) {
+            others += 1;
             continue;
         }
         let reply = String::from_utf8_lossy(&buffer[..n]);
-        let Some(location) = reply.lines().find_map(|l| {
+        let location = reply.lines().find_map(|l| {
             let (key, value) = l.split_once(':')?;
             key.trim()
                 .eq_ignore_ascii_case("location")
                 .then(|| value.trim().to_owned())
-        }) else {
-            continue;
-        };
-        if !location.starts_with("http://") {
-            continue;
-        }
-        let Ok(description) = local.get(&location).call() else {
-            continue;
-        };
-        let Some(app_url) = description
-            .headers()
-            .get("application-url")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-            .filter(|u| u.starts_with("http://"))
-        else {
-            continue;
-        };
-        if let Some(screen) = screen_from_app_url(&local, &app_url) {
-            return Some(screen);
+        });
+        match location
+            .filter(|l| l.starts_with("http://"))
+            .ok_or_else(|| "DIAL answer without a location".to_owned())
+            .and_then(|location| app_url(&local, &location))
+            .and_then(|app_url| screen_from_app_url(&local, &app_url))
+        {
+            Ok(screen) => return Ok(screen),
+            Err(e) => why = Some(e),
         }
     }
-    None
+    // Said the same way each time, so the log has it once while it lasts.
+    Err(why.unwrap_or_else(|| {
+        format!(
+            "no DIAL answer from this TV ({}{})",
+            if others > 0 {
+                "other devices answered"
+            } else {
+                "no device answered"
+            },
+            if own.is_some() {
+                ""
+            } else {
+                ", its own address is unknown"
+            }
+        )
+    }))
+}
+
+/// The DIAL server's Application-URL, from its description at `location`.
+fn app_url(agent: &ureq::Agent, location: &str) -> Result<String> {
+    let description = agent
+        .get(location)
+        .call()
+        .map_err(|e| format!("DIAL description: {e}"))?;
+    description
+        .headers()
+        .get("application-url")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .filter(|u| u.starts_with("http://"))
+        .ok_or_else(|| {
+            format!(
+                "DIAL description (HTTP {}) has no Application-URL",
+                description.status().as_u16()
+            )
+        })
 }
 
 /// The YouTube screen id in the DIAL server's state of the YouTube app (`<app_url>/YouTube`).
-pub fn screen_from_app_url(agent: &ureq::Agent, app_url: &str) -> Option<String> {
+pub fn screen_from_app_url(agent: &ureq::Agent, app_url: &str) -> Result<String> {
     // LG's DIAL server answers 403, with nothing, to a request without an Origin header
     // (C4, webOS 11.2); any YouTube origin gets the app's state with its screen id.
     let mut app = agent
         .get(&format!("{}/YouTube", app_url.trim_end_matches('/')))
         .header("Origin", DIAL_ORIGIN)
         .call()
-        .ok()?;
-    if app.status().as_u16() != 200 {
-        return None;
+        .map_err(|e| format!("DIAL YouTube state: {e}"))?;
+    let status = app.status().as_u16();
+    if status != 200 {
+        return Err(format!("DIAL YouTube state: HTTP {status}"));
     }
     let text = app
         .body_mut()
@@ -363,6 +392,16 @@ pub fn screen_from_app_url(agent: &ureq::Agent, app_url: &str) -> Option<String>
     between(&text, "<screenId>", "</screenId>")
         .filter(|s| valid_screen(s))
         .map(str::to_owned)
+        .ok_or_else(|| {
+            let running = between(&text, "<state>", "</state>").unwrap_or("unknown");
+            // The state is a word of LG's ("running", "stopped"), never an id.
+            let running: String = running
+                .chars()
+                .filter(char::is_ascii_alphabetic)
+                .take(16)
+                .collect();
+            format!("DIAL YouTube state ({running}) has no screen id yet")
+        })
 }
 
 fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
@@ -528,16 +567,17 @@ pub fn run(system: &impl System) -> Result<()> {
                 }
             }
         }
-        let screen = system::text(system, SCREEN)
+        let saved = system::text(system, SCREEN)
             .map(|s| s.trim().to_owned())
-            .filter(|s| valid_screen(s))
-            .or_else(|| {
-                let found = screen_from_dial()?;
-                let _ = system::write(system, SCREEN, found.as_bytes(), 0o600);
-                Some(found)
-            });
+            .filter(|s| valid_screen(s));
+        let screen = saved.map(Ok).unwrap_or_else(|| {
+            let found =
+                screen_from_dial().map_err(|why| format!("YouTube screen not found: {why}"))?;
+            let _ = system::write(system, SCREEN, found.as_bytes(), 0o600);
+            Ok(found)
+        });
+        let local = screen.is_err();
         let outcome = screen
-            .ok_or_else(|| "YouTube screen not found".to_owned())
             .and_then(|screen| lounge_token(&http, &screen))
             .and_then(|token| {
                 note("youtube: following this TV's YouTube app".into());
@@ -554,8 +594,12 @@ pub fn run(system: &impl System) -> Result<()> {
             Ok(()) => backoff = Duration::from_secs(5),
             Err(e) => {
                 note(format!("youtube: {e}"));
+                // Looking for the screen asks only this TV: soon again, so a first video is not
+                // missed while YouTube starts. YouTube's own servers get more time.
+                let most = Duration::from_secs(if local { 20 } else { 120 });
+                backoff = backoff.min(most);
                 std::thread::sleep(backoff);
-                backoff = (backoff * 2).min(Duration::from_secs(120));
+                backoff = (backoff * 2).min(most);
             }
         }
     }

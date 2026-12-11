@@ -4841,8 +4841,8 @@ fn youtube_log_lines_never_carry_lounge_tokens() {
 }
 
 /// A DIAL server like LG's (C4, webOS 11.2): the YouTube app's state only for a request with an
-/// Origin header, 403 with no body otherwise.
-fn lg_dial_server() -> String {
+/// Origin header, 403 with no body otherwise. Without `screen`, YouTube has no screen id yet.
+fn lg_dial_server(screen: bool) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -4859,11 +4859,15 @@ fn lg_dial_server() -> String {
                     .to_ascii_lowercase()
                     .starts_with("origin: https://www.youtube.com");
             }
-            let screen = "a".repeat(64);
+            let screen = if screen {
+                format!("<screenId>{}</screenId>", "a".repeat(64))
+            } else {
+                String::new()
+            };
             let body = format!(
                 "<?xml version=\"1.0\"?><service xmlns=\"urn:dial-multiscreen-org:schemas:dial\" \
                  dialVer=\"2.2\"><name>YouTube</name><state>running</state><additionalData>\
-                 <brand>LG</brand><screenId>{screen}</screenId></additionalData></service>"
+                 <brand>LG</brand>{screen}</additionalData></service>"
             );
             let reply = if origin {
                 format!(
@@ -4890,8 +4894,13 @@ fn the_youtube_screen_is_read_from_a_dial_server_that_wants_an_origin() {
         .build()
         .into();
     assert_eq!(
-        screen_from_app_url(&agent, &lg_dial_server()).as_deref(),
-        Some("a".repeat(64).as_str())
+        screen_from_app_url(&agent, &lg_dial_server(true)).as_deref(),
+        Ok("a".repeat(64).as_str())
+    );
+    // YouTube still starting: the log says so (and never carries an id).
+    assert_eq!(
+        screen_from_app_url(&agent, &lg_dial_server(false)),
+        Err("DIAL YouTube state (running) has no screen id yet".into())
     );
 }
 
