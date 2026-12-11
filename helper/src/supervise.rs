@@ -67,6 +67,10 @@ pub const RELAUNCH_RESTART_MS: u64 = 6_000;
 /// 14-19 ms apart at normal priority, 15-18 ms at -10, with LG's driver threads keeping the load
 /// average near 30). The launcher sets it itself as Home (`src/lifecycle.rs`); keep them equal.
 pub const LAUNCHER_NICE: i32 = -10;
+/// The first try after the boot's takeover failed waits this long; each next one twice as long.
+const BOOT_RETRY_MS: u64 = 30_000;
+/// Tries after the boot's three, before LG's Home is left for the rest of the boot.
+const BOOT_RETRIES: u32 = 4;
 
 /// The program this process runs, read through `/proc/self/exe`: a link the kernel keeps to it
 /// even once its file was replaced. `system::read` never follows a link, so it can't read it.
@@ -106,6 +110,9 @@ pub struct Supervisor<'a, S: System> {
     /// `retake_next` (uptime ms). Each failure restores LG's Home, which stops it.
     retake_failures: u32,
     retake_next: u64,
+    /// The boot's takeover failed: the uptime (ms) of the next try, and the tries so far (see
+    /// `retry_boot`).
+    boot_retry: Option<(u64, u32)>,
     /// Launchers whose end has been accounted for (seen and gone, or missed by the scans and
     /// counted from their beat), newest last, so an old beat is never counted again.
     ended: Vec<u32>,
@@ -192,6 +199,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             ended: vec![],
             retake_failures: 0,
             retake_next: 0,
+            boot_retry: None,
             clean_exit: false,
             dismissed: vec![],
             confirm_retry_at: 0,
@@ -260,6 +268,10 @@ impl<'a, S: System> Supervisor<'a, S> {
         let _ = system::chmod(system, crate::RUN, 0o755);
         let _ = system::mkdir(system, crate::INBOX);
         let _ = system::chmod(system, crate::INBOX, 0o1777);
+        // After a restart asked for in Splendid, its Home comes to the front whatever the TV
+        // opened (LG's Home, the last input); otherwise only in place of LG's Home.
+        let restarted = system::exists(system, safety::RESTART_BOOT);
+        let _ = system::remove(system, safety::RESTART_BOOT);
         if !allow_takeover || !system::exists(system, safety::ENABLED) {
             safety::log(system, "boot: takeover not requested");
             return;
@@ -275,8 +287,21 @@ impl<'a, S: System> Supervisor<'a, S> {
             safety::log(system, "boot: no takeover configuration");
             return;
         };
+        let front = self.home().foreground().unwrap_or_default();
+        safety::log(
+            system,
+            &format!(
+                "boot: {} in front{}",
+                if front.is_empty() { "nothing" } else { &front },
+                if restarted {
+                    ", after a restart asked for in Splendid"
+                } else {
+                    ""
+                }
+            ),
+        );
         for attempt in 1..=3 {
-            match self.home().apply(&config, false) {
+            match self.home().apply(&config, restarted) {
                 Ok(()) => {
                     safety::log(system, "boot: Splendid is Home");
                     return;
@@ -287,8 +312,66 @@ impl<'a, S: System> Supervisor<'a, S> {
                         &format!("boot: takeover attempt {attempt} failed: {e}"),
                     );
                     if attempt < 3 {
-                        std::thread::sleep(Duration::from_secs(10));
+                        for _ in 0..10 {
+                            system.pause();
+                        }
                     }
+                }
+            }
+        }
+        // A cold boot can keep LG's services busy past these tries: later ones follow, rather
+        // than LG's Home for the whole boot.
+        self.boot_retry = Some((system.uptime_ms() + BOOT_RETRY_MS, 0));
+        safety::log(
+            system,
+            &format!("boot: next try in {} s", BOOT_RETRY_MS / 1000),
+        );
+    }
+
+    /// The boot's takeover failed its three tries: it is tried again 30 s later, then 1, 2 and
+    /// 4 minutes after each failure, while Splendid is still to be Home and nobody asked for
+    /// LG's (holding Home, safe mode). Splendid comes to the front only in place of LG's Home
+    /// (`Home::apply`); someone watching something else stays on it.
+    fn retry_boot(&mut self, now: u64) {
+        let Some((at, tries)) = self.boot_retry else {
+            return;
+        };
+        if now < at {
+            return;
+        }
+        let system = self.system;
+        let wanted = system::exists(system, safety::ENABLED)
+            && safety::safe_mode(system).is_none()
+            && !system::exists(system, safety::RELEASED)
+            && !self.home().mounted();
+        let config = home::load(system).ok().flatten();
+        let (true, Some(config)) = (wanted, config) else {
+            self.boot_retry = None;
+            return;
+        };
+        match self.home().apply(&config, false) {
+            Ok(()) => {
+                self.boot_retry = None;
+                safety::log(system, "boot: Splendid is Home (on a later try)");
+            }
+            Err(e) => {
+                let tries = tries + 1;
+                if tries >= BOOT_RETRIES {
+                    self.boot_retry = None;
+                    safety::log(
+                        system,
+                        &format!("boot: takeover failed again: {e}; LG Home for this boot"),
+                    );
+                } else {
+                    let wait = BOOT_RETRY_MS << tries;
+                    self.boot_retry = Some((now + wait, tries));
+                    safety::log(
+                        system,
+                        &format!(
+                            "boot: takeover failed again: {e}; next try in {} s",
+                            wait / 1000
+                        ),
+                    );
                 }
             }
         }
@@ -369,6 +452,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         self.keep_registration(now);
         self.watch_beat(now);
         self.watch_relaunch(now);
+        self.retry_boot(now);
         self.retake(now);
         self.keep_preload(now);
 

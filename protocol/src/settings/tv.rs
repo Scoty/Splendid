@@ -108,6 +108,11 @@ fn write_switch(
 /// The Homebrew Channel's own switch for blocking TV software updates.
 pub const BLOCK_UPDATES: &str = "/var/luna/preferences/webosbrew_block_updates";
 
+/// Left by Splendid's Restart (`tv.restart`, and the remote page's Reboot) just before the TV
+/// restarts: the boot hook takes it, so that boot comes back on Splendid's Home and is not
+/// counted as a failed start (see docs/SAFETY-NET.md).
+pub const RESTARTED: &str = "/var/lib/splendid/restarted";
+
 /// `getSystemSettings` for some keys of a category. A key the TV does not have makes the reply
 /// say `returnValue: false` but still carries the keys it has, so those are kept.
 pub fn settings_get(luna: &impl Luna, category: &str, keys: &[&str]) -> Option<Map<String, Value>> {
@@ -522,9 +527,13 @@ fn act(luna: &impl Luna, id: &str) -> Result<(), String> {
         "tv.power_off" => power("powerOff", json!({"reason": "remoteKey"})),
         "service.in_start" => service_menu(luna, "inStart"),
         "service.ez_adjust" => service_menu(luna, "ezAdjust"),
-        // tvpower's reboot does not reboot on every set (GlassHouse): use the shell.
+        // tvpower's reboot does not reboot on every set (GlassHouse): use the shell. The mark
+        // is left first (a TV without Splendid's root state has nowhere for it, and restarts
+        // all the same).
         "tv.restart" => luna
-            .root_shell("[ \"$(id -u)\" = 0 ] && sync && /sbin/reboot")
+            .root_shell(&format!(
+                "[ \"$(id -u)\" = 0 ] && {{ true 2>/dev/null >{RESTARTED}; sync && /sbin/reboot; }}"
+            ))
             .map(|_| ()),
         other => Err(format!("No TV action {other}")),
     }
@@ -649,7 +658,10 @@ mod tests {
                 .ends_with("tvpower/power/turnOffScreen")
         );
         write(&fake, find("tv.restart").unwrap(), &Value::Null).unwrap();
-        assert!(fake.shell.borrow().last().unwrap().contains("/sbin/reboot"));
+        let restart = fake.shell.borrow().last().unwrap().clone();
+        assert!(restart.contains("/sbin/reboot"));
+        // The boot after it comes back on Splendid's Home: the mark comes first.
+        assert!(restart.find(RESTARTED).unwrap() < restart.find("/sbin/reboot").unwrap());
         assert!(write(&fake, find("general.hour_24").unwrap(), &json!(true)).is_err());
         // The picture mode only reads out: nothing is written for it.
         let calls = fake.calls.borrow().len();
