@@ -775,6 +775,8 @@ pub struct State {
     pub unwanted_confirm: Option<(String, Instant)>,
     /// When the check asked the helper for a fresh look.
     pub unwanted_asked_at: Option<Instant>,
+    /// That look was handed to a running helper (it is asked again until one takes it).
+    pub unwanted_scan_sent: bool,
     /// What the root helper last did for Moonlight (while the Game page is open).
     pub game_status: Option<crate::game::HelperStatus>,
     /// Today's screen time as the root helper counts it (while its page is open).
@@ -994,6 +996,7 @@ impl State {
             unwanted_asked: vec![],
             unwanted_confirm: None,
             unwanted_asked_at: None,
+            unwanted_scan_sent: false,
             game_status: None,
             screen_time_status: None,
             saver: None,

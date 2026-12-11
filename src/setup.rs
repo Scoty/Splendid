@@ -1,13 +1,16 @@
 //! Setup: a few questions over Home (language, navigation sounds, greeting, clock, weather
-//! place, Home Assistant, privacy and unwanted apps, favorite apps, Splendid as Home).
+//! place, Home Assistant, favorite apps, Splendid as Home, privacy and unwanted apps).
 //! It opens on the first start, when there is no settings file yet, and again from Settings ›
 //! General › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
-//! setup left halfway keeps what was picked; finishing or skipping it marks it done.
+//! setup left halfway keeps what was picked and carries on at the step it was left at;
+//! finishing or skipping it marks it done.
 //!
-//! The privacy step (what LG collects, LG's ad servers, and the unwanted apps check of
-//! `src/unwanted.rs`) is a step while the root helper runs; the unwanted apps check alone opens
-//! from Settings › System › Privacy › Found on this TV. Splendid as Home is the last step on a
-//! rooted TV whose webOS allows Home takeover.
+//! Splendid as Home is a step on a rooted TV whose webOS allows Home takeover. The privacy step
+//! (the unwanted apps check of `src/unwanted.rs`, what LG collects, LG's ad servers) follows it
+//! and shows while the root helper runs, which it does once Splendid is Home: chosen in a copy
+//! opened as an app (where the helper may not run yet, or not be reachable from LG's jail), the
+//! launcher that is Home then carries the setup on at the privacy step. The unwanted apps check
+//! alone opens from Settings › System › Privacy › Found on this TV.
 use crate::i18n::Language;
 use crate::model::App;
 use crate::smart_home::Command;
@@ -48,13 +51,14 @@ pub enum Step {
     Clock,
     Weather,
     HomeAssistant,
-    /// Privacy: apps that sell the TV's internet connection or mine crypto (reported, removed
-    /// on two presses of OK, and Block unwanted apps), then what LG collects and LG's ad
-    /// servers. Opened alone from Settings, only the unwanted apps check.
-    Unwanted,
     Favorites,
     /// Splendid as Home: Splendid takes over the Home button, or LG's Home stays.
     Home,
+    /// Privacy: apps that sell the TV's internet connection or mine crypto (reported, removed
+    /// on two presses of OK, and Block unwanted apps), then what LG collects and LG's ad
+    /// servers. After Splendid as Home, as the root helper does it. Opened alone from Settings,
+    /// only the unwanted apps check.
+    Unwanted,
 }
 
 impl Step {
@@ -65,9 +69,9 @@ impl Step {
         Self::Clock,
         Self::Weather,
         Self::HomeAssistant,
-        Self::Unwanted,
         Self::Favorites,
         Self::Home,
+        Self::Unwanted,
     ];
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
@@ -283,8 +287,9 @@ impl State {
         effects
     }
 
-    /// The steps this setup goes through: Home Assistant only while its add-on is on, privacy
-    /// only while the root helper runs, Splendid as Home only where it can be.
+    /// The steps this setup goes through: Home Assistant only while its add-on is on, Splendid
+    /// as Home only where it can be, privacy only while the root helper runs (running as Home,
+    /// it does: it made Splendid Home, though it may not have said so yet).
     pub fn setup_steps(&self) -> Vec<Step> {
         if let Some(only) = self.setup.as_ref().and_then(|s| s.only) {
             return vec![only];
@@ -293,7 +298,7 @@ impl State {
             .into_iter()
             .filter(|step| match step {
                 Step::HomeAssistant => self.addon_on(crate::addons::Addon::SmartHome),
-                Step::Unwanted => self.safety.is_some() || self.unwanted.is_some(),
+                Step::Unwanted => self.as_home || self.safety.is_some() || self.unwanted.is_some(),
                 Step::Home => self.setup_home_offered(),
                 _ => true,
             })
