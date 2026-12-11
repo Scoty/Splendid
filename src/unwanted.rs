@@ -192,15 +192,23 @@ pub fn tick(state: &mut State, run: Option<&Path>, at: &mut Option<Instant>) -> 
         state.dirty = true;
     }
     if first {
-        // Just shown: a fresh look (the helper re-reads only what changed).
-        send(
-            run,
-            &Request {
-                remove: vec![],
-                scan: true,
-            },
-        );
+        state.unwanted_scan_sent = false;
         state.unwanted_asked_at = Some(Instant::now());
+    }
+    // Just shown: a fresh look (the helper re-reads only what changed). Asked again each second
+    // until a helper takes it: right after Splendid became Home, the setup's privacy step can
+    // show before the supervisor that the takeover started is running.
+    if !state.unwanted_scan_sent {
+        let scan = Request {
+            remove: vec![],
+            scan: true,
+        };
+        state.unwanted_scan_sent = send(run, &scan);
+        if state.unwanted_scan_sent && !first {
+            // Its answer is waited for from now.
+            state.unwanted_asked_at = Some(Instant::now());
+            eprintln!("Splendid unwanted apps: the helper runs now; asked it for a look");
+        }
     }
     let Some(board) = run.and_then(read) else {
         // "Checking…" turns into "couldn't check" by itself.

@@ -4342,8 +4342,10 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     assert_eq!(state.preferences.language, crate::i18n::Language::ALL[1]);
     state.focus = Target::SetupChoice(0);
     state.activate();
+    // Continue: the step it is at is saved too, so the setup carries on there.
     state.focus = Target::SetupNext;
-    assert!(state.activate().is_empty());
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.setup_at.as_deref(), Some("sounds"));
     // Navigation sounds: focus starts on the current choice (On); Off is saved.
     assert_eq!(step(&state), Some(1));
     assert_eq!(state.focus, Target::SetupChoice(0));
@@ -4351,7 +4353,7 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(!state.preferences.ui_sounds);
     state.focus = Target::SetupNext;
-    assert!(state.activate().is_empty());
+    assert_eq!(state.activate(), vec![Effect::Save]);
     // Greeting: focus starts on the current style; Down reaches Continue.
     assert_eq!(step(&state), Some(2));
     assert_eq!(state.focus, Target::SetupChoice(0));
@@ -4427,6 +4429,7 @@ fn setup_steps_save_each_choice_and_finish_on_home() {
     assert!(state.setup.is_none());
     assert!(state.setup_closing.is_some());
     assert!(!state.preferences.setup_pending);
+    assert_eq!(state.preferences.setup_at, None);
     assert_eq!(state.page, Page::Home);
     assert!(matches!(state.focus, Target::App(_)));
 }
@@ -4577,21 +4580,33 @@ fn the_privacy_step_lists_lg_data_and_ad_servers_after_unwanted_apps() {
 }
 
 #[test]
-fn splendid_as_home_is_the_last_step_and_takes_over_on_ok() {
+fn splendid_as_home_follows_the_favorites_and_takes_over_on_ok() {
+    use crate::setup::Step;
     let mut state = ready();
     state.preferences.setup_pending = true;
     // Not offered without the root helper, nor where the takeover isn't supported.
-    assert!(!state.setup_steps().contains(&crate::setup::Step::Home));
+    assert!(!state.setup_steps().contains(&Step::Home));
     state.safety = Some(crate::safety_link::SafetyStatus {
         release: Some("webOS TV release 9.2.0".into()),
         ..Default::default()
     });
-    assert!(!state.setup_steps().contains(&crate::setup::Step::Home));
+    assert!(!state.setup_steps().contains(&Step::Home));
+    // Root without the helper yet (Splendid opened as an app before its first takeover): the
+    // last step, as privacy needs the helper.
+    state.safety = None;
+    state.root = Some(Default::default());
+    assert_eq!(state.setup_steps().last(), Some(&Step::Home));
+    // With the helper: after the favorites, and privacy after it.
+    state.root = None;
     state.safety = Some(crate::safety_link::SafetyStatus {
         release: Some("webOS TV release 11.2.0".into()),
         ..Default::default()
     });
-    assert_eq!(state.setup_steps().last(), Some(&crate::setup::Step::Home));
+    let steps = state.setup_steps();
+    assert_eq!(
+        steps[steps.len() - 3..],
+        [Step::Favorites, Step::Home, Step::Unwanted]
+    );
     state.open_setup(false);
     while state.setup.as_ref().unwrap().step != crate::setup::Step::Favorites {
         state.focus = Target::SetupNext;
@@ -4599,26 +4614,45 @@ fn splendid_as_home_is_the_last_step_and_takes_over_on_ok() {
     }
     // Favorites is no longer the end: Continue, not Done.
     state.focus = Target::SetupNext;
-    assert!(state.activate().is_empty());
-    assert_eq!(
-        state.setup.as_ref().map(|s| s.step),
-        Some(crate::setup::Step::Home)
-    );
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.setup.as_ref().map(|s| s.step), Some(Step::Home));
     // Not Home yet: focus on LG's Home, the current choice, and the preview says so.
     assert_eq!(state.focus, Target::SetupChoice(1));
     assert!(!state.setup_shown_home());
     state.focus = Target::SetupChoice(0);
     assert!(state.setup_shown_home());
     assert!(state.setup_preview_pending());
-    assert_eq!(state.activate(), vec![Effect::Safety("enable")]);
-    // The helper says it took over: nothing is pending, and Done ends the setup.
+    // Saved first (as still to finish, at this step), then handed over to Home as it is
+    // taken over: Home carries the setup on.
+    assert_eq!(state.activate(), vec![Effect::Save, Effect::HomeHandOver]);
+    assert_eq!(state.preferences.setup_at.as_deref(), Some("home"));
+    // The helper says it took over: nothing is pending, Continue reaches privacy, and Done
+    // there ends the setup.
     state.safety.as_mut().unwrap().enabled = true;
     assert!(!state.setup_preview_pending());
     assert!(state.activate().is_empty());
     state.focus = Target::SetupNext;
     assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.setup.as_ref().map(|s| s.step), Some(Step::Unwanted));
+    state.focus = Target::SetupNext;
+    assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(state.setup.is_none());
     assert!(!state.preferences.setup_pending);
+}
+
+#[test]
+fn splendid_as_home_from_settings_hands_this_copys_settings_over() {
+    let mut state = ready();
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        release: Some("webOS TV release 11.2.0".into()),
+        ..Default::default()
+    });
+    // Opened as an app: what it saved goes to Home with the takeover.
+    state.focus = Target::HomeRow(0);
+    assert_eq!(state.activate(), vec![Effect::HomeHandOver]);
+    // Already Home: nothing to hand over.
+    state.as_home = true;
+    assert_eq!(state.activate(), vec![Effect::Safety("enable")]);
 }
 
 #[test]
@@ -4646,13 +4680,267 @@ fn first_setup_cannot_be_backed_out_of_but_can_be_skipped() {
     assert!(state.setup.is_some());
     state.focus = Target::SetupNext;
     state.activate();
-    assert!(state.back().is_empty());
+    // Back to the first step (saved as where the setup is).
+    assert_eq!(state.back(), vec![Effect::Save]);
     assert_eq!(state.setup.as_ref().unwrap().step.index(), 0);
+    assert!(state.back().is_empty());
     // Skip ends it for good.
     state.focus = Target::SetupSkip;
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(state.setup.is_none());
     assert!(!state.preferences.setup_pending);
+}
+
+#[test]
+fn an_unfinished_setup_carries_on_at_the_step_it_was_left_at() {
+    let directory =
+        std::env::temp_dir().join(format!("splendid-setup-resume-{}", std::process::id()));
+    let path = directory.join("preferences.json");
+    let _ = std::fs::remove_dir_all(&directory);
+    // A first start: through the welcome and sounds steps, with an answer on each.
+    let mut state = State::new(storage::load(&path).unwrap());
+    state.set_inventory(demo_inventory(), None);
+    assert!(state.resume_setup().is_empty());
+    assert_eq!(
+        state.setup.as_ref().unwrap().step,
+        crate::setup::Step::Welcome
+    );
+    state.focus = Target::SetupChoice(2);
+    state.activate();
+    state.focus = Target::SetupNext;
+    state.activate();
+    state.focus = Target::SetupChoice(1);
+    state.activate();
+    state.focus = Target::SetupNext;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    storage::save(&path, &state.preferences).unwrap();
+    // Splendid starts again (the TV went off): the answers, and the setup at the greeting.
+    let mut again = State::new(storage::load(&path).unwrap());
+    again.set_inventory(demo_inventory(), None);
+    assert!(again.preferences.setup_pending);
+    assert_eq!(again.preferences.language, crate::i18n::Language::ALL[2]);
+    assert!(!again.preferences.ui_sounds);
+    assert!(again.resume_setup().is_empty(), "already saved there");
+    assert_eq!(
+        again.setup.as_ref().unwrap().step,
+        crate::setup::Step::Greeting
+    );
+    assert_eq!(again.focus, again.setup_entry());
+    // A step this start doesn't offer (Home Assistant, its add-on off): the next one that is.
+    let mut off = ready();
+    off.preferences.setup_pending = true;
+    off.preferences.setup_at = Some("home-assistant".into());
+    off.preferences
+        .addons
+        .insert(crate::addons::Addon::SmartHome.id().into(), false);
+    off.resume_setup();
+    let step = off.setup.as_ref().unwrap().step;
+    assert!(step.index() > crate::setup::Step::HomeAssistant.index());
+    assert_eq!(off.setup_steps().iter().position(|s| *s == step), Some(5));
+    // A name from a newer build: from the start.
+    let mut newer = ready();
+    newer.preferences.setup_pending = true;
+    newer.preferences.setup_at = Some("a-later-step".into());
+    newer.resume_setup();
+    assert_eq!(
+        newer.setup.as_ref().unwrap().step,
+        crate::setup::Step::Welcome
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn answers_survive_choosing_splendid_as_home_and_home_carries_the_setup_on() {
+    let directory =
+        std::env::temp_dir().join(format!("splendid-setup-home-{}", std::process::id()));
+    let path = directory.join("preferences.json");
+    let _ = std::fs::remove_dir_all(&directory);
+    // Splendid opened as an app on a rooted webOS 11 TV whose helper does not run yet: the
+    // first-run setup, saved as main.rs saves it on Effect::Save.
+    let mut app = State::new(storage::load(&path).unwrap());
+    app.set_inventory(demo_inventory(), None);
+    app.root = Some(Default::default());
+    app.resume_setup();
+    let save = |state: &mut State, effects: Vec<Effect>| {
+        if effects.contains(&Effect::Save) {
+            storage::save(&path, &state.preferences).unwrap();
+        }
+    };
+    let answer = |state: &mut State, target: Target| {
+        state.focus = target;
+        let effects = state.activate();
+        save(state, effects);
+    };
+    answer(&mut app, Target::SetupChoice(1));
+    answer(&mut app, Target::SetupNext);
+    answer(&mut app, Target::SetupChoice(1));
+    answer(&mut app, Target::SetupNext);
+    answer(&mut app, Target::SetupChoice(1));
+    while app.setup.as_ref().unwrap().step != crate::setup::Step::Favorites {
+        answer(&mut app, Target::SetupNext);
+    }
+    let first = app.setup_apps()[0].id.clone();
+    let was_favorite = app.setup_chosen().contains(&first);
+    answer(&mut app, Target::SetupApp(0));
+    answer(&mut app, Target::SetupNext);
+    assert_eq!(app.setup.as_ref().unwrap().step, crate::setup::Step::Home);
+    // Splendid as Home: saved as a setup still to finish, after this step, then handed over
+    // and taken over.
+    app.focus = Target::SetupChoice(0);
+    let effects = app.activate();
+    assert_eq!(effects, vec![Effect::Save, Effect::HomeHandOver]);
+    save(&mut app, effects);
+    // The launcher that is Home now starts on the same settings file: every answer is there and
+    // the setup does not start again from the language.
+    let mut home = State::new(storage::load(&path).unwrap());
+    home.as_home = true;
+    home.set_inventory(demo_inventory(), None);
+    assert_eq!(home.preferences.language, crate::i18n::Language::ALL[1]);
+    assert!(!home.preferences.ui_sounds);
+    assert_eq!(
+        home.preferences.greeting_style,
+        crate::weather_phrases::GreetingStyle::Rude
+    );
+    assert_eq!(home.setup_chosen().contains(&first), !was_favorite);
+    assert!(home.preferences.setup_pending);
+    assert_eq!(home.preferences.setup_at.as_deref(), Some("home"));
+    // Home carries on after Splendid as Home: at the privacy step, which the root helper that
+    // made Splendid Home backs, though it has not said anything yet.
+    assert!(home.safety.is_none());
+    assert_eq!(home.resume_setup(), vec![Effect::Save]);
+    assert_eq!(
+        home.setup.as_ref().map(|s| s.step),
+        Some(crate::setup::Step::Unwanted)
+    );
+    assert!(home.setup_privacy_full());
+    assert_eq!(home.preferences.setup_at.as_deref(), Some("privacy"));
+    // Back reaches Splendid as Home, on now, and every step before it.
+    let steps = home.setup_steps();
+    assert_eq!(steps.len(), crate::setup::Step::ALL.len());
+    assert_eq!(steps[steps.len() - 2], crate::setup::Step::Home);
+    assert!(home.setup_home_on());
+    // Done there ends the setup for good.
+    home.focus = Target::SetupNext;
+    assert_eq!(home.activate(), vec![Effect::Save]);
+    assert!(home.setup.is_none());
+    assert!(!home.preferences.setup_pending);
+    assert_eq!(home.preferences.setup_at, None);
+    // Opened again in the copy opened as an app (the takeover failed there, say), the setup
+    // shows Splendid as Home again once the TV's root answers.
+    let mut retry = State::new(storage::load(&path).unwrap());
+    retry.set_inventory(demo_inventory(), None);
+    retry.root = Some(Default::default());
+    retry.resume_setup();
+    assert_eq!(retry.setup.as_ref().unwrap().step, crate::setup::Step::Home);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn home_takes_the_settings_a_copy_opened_as_an_app_handed_over() {
+    let base = std::env::temp_dir().join(format!("splendid-hand-over-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = base.join("settings");
+    let handed = base.join("hand-over");
+    let path = folder.join("preferences.json");
+    let auth = folder.join("ha-auth.json");
+    std::fs::create_dir_all(&folder).unwrap();
+    // What the copy opened as an app saved (in its jail): answers, and the setup to carry on.
+    let app = Preferences {
+        language: crate::i18n::Language::ALL[1],
+        ui_sounds: false,
+        setup_pending: true,
+        setup_at: Some("home".into()),
+        ..Preferences::default()
+    };
+    let hand_over = || {
+        std::fs::create_dir_all(&handed).unwrap();
+        storage::save(&handed.join("preferences.json"), &app).unwrap();
+        std::fs::write(handed.join("ha-auth.json"), r#"{"token":"x"}"#).unwrap();
+    };
+    let age = |path: &std::path::Path, seconds: u64| {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds))
+            .unwrap();
+    };
+    // No hand-over: nothing to say.
+    assert_eq!(storage::take_hand_over(&handed, &path), None);
+    // Home has no settings of its own yet (its folder is not the jail's): it takes them, with
+    // the Home Assistant sign-in, and the setup carries on after Splendid as Home.
+    hand_over();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(
+        said.contains("took the settings the app saved (Home had none yet)"),
+        "{said}"
+    );
+    let loaded = storage::load(&path).unwrap();
+    assert_eq!(loaded.language, crate::i18n::Language::ALL[1]);
+    assert!(!loaded.ui_sounds);
+    assert_eq!(loaded.setup_at.as_deref(), Some("home"));
+    assert_eq!(std::fs::read_to_string(&auth).unwrap(), r#"{"token":"x"}"#);
+    assert!(!handed.exists(), "taken once");
+    // The same file (no jail between them): nothing to take.
+    hand_over();
+    std::fs::copy(handed.join("preferences.json"), &path).unwrap();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("nothing to take"), "{said}");
+    // Home saved after the hand-over: its own are kept.
+    hand_over();
+    age(&handed.join("preferences.json"), 30);
+    storage::save(&path, &Preferences::default()).unwrap();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("newer: kept"), "{said}");
+    assert_eq!(
+        storage::load(&path).unwrap().language,
+        crate::i18n::Language::En
+    );
+    // Older settings Home had of its own (a setup finished long ago): the app's are taken and
+    // Home's are kept beside them, nothing lost.
+    let older = Preferences {
+        greeting_name: "Ana".into(),
+        ..Preferences::default()
+    };
+    storage::save(&path, &older).unwrap();
+    std::fs::write(&auth, r#"{"token":"old"}"#).unwrap();
+    age(&path, 3600);
+    hand_over();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("Home's own were older; kept as"), "{said}");
+    assert_eq!(
+        storage::load(&path).unwrap().language,
+        crate::i18n::Language::ALL[1]
+    );
+    let kept = storage::load(&folder.join("preferences.json.before-hand-over")).unwrap();
+    assert_eq!(kept.greeting_name, "Ana");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("ha-auth.json.before-hand-over")).unwrap(),
+        r#"{"token":"old"}"#
+    );
+    // A first setup Home never finished is not worth keeping.
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let unfinished = Preferences {
+        setup_pending: true,
+        ..Preferences::default()
+    };
+    storage::save(&path, &unfinished).unwrap();
+    age(&path, 60);
+    hand_over();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("an unfinished first setup"), "{said}");
+    assert!(!folder.join("preferences.json.before-hand-over").exists());
+    // One left over from long ago is not taken, and goes.
+    hand_over();
+    age(&handed.join("preferences.json"), 3600);
+    storage::save(&path, &Preferences::default()).unwrap();
+    age(&path, 7200);
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("ignored"), "{said}");
+    assert_eq!(
+        storage::load(&path).unwrap().language,
+        crate::i18n::Language::En
+    );
+    assert!(!handed.exists());
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
@@ -6298,7 +6586,9 @@ fn setup_checks_for_unwanted_apps_while_the_root_helper_runs() {
         .iter()
         .position(|s| *s == crate::setup::Step::Unwanted)
         .unwrap();
-    assert_eq!(steps[at + 1], crate::setup::Step::Favorites);
+    // It comes last, after the favorites (and Splendid as Home where it can be).
+    assert_eq!(at, steps.len() - 1);
+    assert_eq!(steps[at - 1], crate::setup::Step::Favorites);
     // Reaching it asks for nothing yet: the tick asks the helper for a fresh look.
     while state.setup.as_ref().unwrap().step != crate::setup::Step::Unwanted {
         state.focus = Target::SetupNext;
@@ -6445,6 +6735,45 @@ fn apps_found_after_the_privacy_step_opens_take_focus() {
     at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
     crate::unwanted::tick(&mut state, Some(&dir), &mut at);
     assert_eq!(state.focus, Target::SetupBlock);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_privacy_step_asks_for_a_look_once_the_helper_runs() {
+    let dir = std::env::temp_dir().join(format!("splendid-late-helper-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("inbox")).unwrap();
+    // Home just started from the setup: the privacy step shows before the supervisor runs.
+    let mut state = ready();
+    state.as_home = true;
+    state.preferences.setup_pending = true;
+    state.preferences.setup_at = Some("home".into());
+    state.resume_setup();
+    assert_eq!(
+        state.setup.as_ref().map(|s| s.step),
+        Some(crate::setup::Step::Unwanted)
+    );
+    let mut at = None;
+    crate::unwanted::tick(&mut state, Some(&dir), &mut at);
+    assert!(!dir.join("inbox/unwanted").exists(), "no helper to ask yet");
+    // The supervisor starts: the next second's tick asks it.
+    std::fs::write(dir.join("supervisor.pid"), "1\n").unwrap();
+    let asked = state.unwanted_asked_at;
+    at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    crate::unwanted::tick(&mut state, Some(&dir), &mut at);
+    let request: splendid_protocol::unwanted::Request =
+        serde_json::from_slice(&std::fs::read(dir.join("inbox/unwanted")).unwrap()).unwrap();
+    assert!(request.scan);
+    assert_ne!(
+        state.unwanted_asked_at, asked,
+        "its answer is waited for from now"
+    );
+    assert!(!state.unwanted_unanswered());
+    // Asked once: later ticks leave the inbox alone.
+    std::fs::remove_file(dir.join("inbox/unwanted")).unwrap();
+    at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    crate::unwanted::tick(&mut state, Some(&dir), &mut at);
+    assert!(!dir.join("inbox/unwanted").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

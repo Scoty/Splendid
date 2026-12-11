@@ -593,26 +593,8 @@ impl<'a, S: System> Supervisor<'a, S> {
         );
     }
 
-    /// Splendid opened as an ordinary app, not as Home. SAM starts such a copy in LG's jail for
-    /// the app, so from here its executable shows under the jail's root (seen on a G5, webOS 11:
-    /// `/var/palm/jail/uk.scoty.splendid/media/developer/apps/…/splendid`); without a jail it is
-    /// the installed one.
     fn app_copy_pids(&self) -> Vec<u32> {
-        let exe = self.exe();
-        let paths = [
-            self.system.path(Path::new(&exe)),
-            self.system.path(Path::new(&format!("{JAILS}/{APP}{exe}"))),
-        ];
-        system::processes(self.system)
-            .into_iter()
-            .filter(|(pid, _, path)| {
-                path.as_deref().is_some_and(|p| {
-                    let p = Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)"));
-                    paths.iter().any(|path| path == p)
-                }) && !runs_as_home(self.system, *pid)
-            })
-            .map(|(pid, ..)| pid)
-            .collect()
+        app_copies(self.system, &self.app_dir)
     }
 
     /// Launcher processes: anything running the installed executable.
@@ -1453,6 +1435,28 @@ impl<'a, S: System> Supervisor<'a, S> {
             let _ = child.wait();
         }
     }
+}
+
+/// Splendid opened as an ordinary app, not as Home. SAM starts such a copy in LG's jail for the
+/// app, so from here its executable shows under the jail's root (seen on a G5, webOS 11:
+/// `/var/palm/jail/uk.scoty.splendid/media/developer/apps/…/splendid`); without a jail it is the
+/// installed one.
+pub(crate) fn app_copies(system: &impl System, app_dir: &str) -> Vec<u32> {
+    let exe = format!("{app_dir}/{EXE}");
+    let paths = [
+        system.path(Path::new(&exe)),
+        system.path(Path::new(&format!("{JAILS}/{APP}{exe}"))),
+    ];
+    system::processes(system)
+        .into_iter()
+        .filter(|(pid, _, path)| {
+            path.as_deref().is_some_and(|p| {
+                let p = Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)"));
+                paths.iter().any(|path| path == p)
+            }) && !runs_as_home(system, *pid)
+        })
+        .map(|(pid, ..)| pid)
+        .collect()
 }
 
 /// Whether a launcher process was started by SAM as Home (its launch data names the Home id).

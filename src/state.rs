@@ -501,6 +501,10 @@ pub enum Effect {
     Ambient(Option<crate::tv_controls::Change>),
     /// Safety-net command run as root (enable, disable, lg-home, resume, rollback, stock).
     Safety(&'static str),
+    /// Splendid as Home, asked in a copy opened as an app: the root helper hands what this copy
+    /// saved over to the launcher that becomes Home, then takes over as `enable` does. Done,
+    /// this copy ends: Home carries on (the setup too).
+    HomeHandOver,
     /// Look for Splendid servers on the network.
     ServerFind,
     /// Ask the server at this address to connect this TV (as root, through the helper).
@@ -778,6 +782,8 @@ pub struct State {
     pub unwanted_confirm: Option<(String, Instant)>,
     /// When the check asked the helper for a fresh look.
     pub unwanted_asked_at: Option<Instant>,
+    /// That look was handed to a running helper (it is asked again until one takes it).
+    pub unwanted_scan_sent: bool,
     /// What the root helper last did for Moonlight (while the Game page is open).
     pub game_status: Option<crate::game::HelperStatus>,
     /// Today's screen time as the root helper counts it (while its page is open).
@@ -785,6 +791,9 @@ pub struct State {
     pub telemetry_cpu: std::collections::VecDeque<f64>,
     /// The safety net's state as published by the helper (`None` without root/helper).
     pub safety: Option<crate::safety_link::SafetyStatus>,
+    /// This launcher runs as the TV's Home (SAM started it under LG Home's id): Splendid is
+    /// Home, and the root helper that made it so is there. Opened as an app it is false.
+    pub as_home: bool,
     /// TV controls as last read (`None` until Settings › System › TV controls opened).
     pub tv: Option<crate::tv_controls::TvState>,
     /// Settings › System › Ambient light: PicCap and Hue Sync as last read.
@@ -994,6 +1003,7 @@ impl State {
             unwanted_asked: vec![],
             unwanted_confirm: None,
             unwanted_asked_at: None,
+            unwanted_scan_sent: false,
             game_status: None,
             screen_time_status: None,
             saver: None,
@@ -1002,6 +1012,7 @@ impl State {
             focused: true,
             telemetry_cpu: std::collections::VecDeque::new(),
             safety: None,
+            as_home: false,
             tv: None,
             ambient_light: None,
             ambient_light_busy: None,
@@ -1542,7 +1553,11 @@ impl State {
                     vec![]
                 } else {
                     self.notify("Making Splendid your Home…");
-                    vec![Effect::Safety("enable")]
+                    vec![if self.as_home {
+                        Effect::Safety("enable")
+                    } else {
+                        Effect::HomeHandOver
+                    }]
                 }
             }
             1 => {

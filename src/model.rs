@@ -605,6 +605,10 @@ pub struct Preferences {
     /// the setup was neither finished nor skipped. A file saved before the setup existed reads
     /// as false, so an update never asks again.
     pub setup_pending: bool,
+    /// The step that setup shows when it opens again (`setup::Step::key`): it carries on where
+    /// it was, in the copy that is Home after Splendid as Home was chosen in a copy opened as an
+    /// app. None: from the start.
+    pub setup_at: Option<String>,
     /// The names earlier builds saved for HDMI 1 and 2 at every start have been taken out
     /// ([`Preferences::drop_old_input_names`]). A file saved before reads as false.
     pub old_input_names_dropped: bool,
@@ -674,6 +678,7 @@ impl Default for Preferences {
             ready_apps: 3,
             ready_limit: 80,
             setup_pending: false,
+            setup_at: None,
             old_input_names_dropped: false,
             as_read: Default::default(),
         }

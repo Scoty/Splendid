@@ -12,12 +12,14 @@
 //! - [`warmup`]: ready apps, the last apps used kept loaded in place of LG's preload list.
 //! - [`remote_keys`]: what the remote's app buttons, Guide and ? open, in LG's own settings.
 //! - [`unwanted`]: apps that sell the TV's connection or mine crypto, found, removed, blocked.
+//! - [`hand_over`]: the settings a copy opened as an app saved, handed to Home as it takes over.
 //!
 //! No SDL, GL, image decoding or browser engine is linked here: the thing that restores LG Home
 //! must not depend on the thing that might have broken it.
 pub mod adblock;
 pub mod agent;
 pub mod game;
+pub mod hand_over;
 pub mod home;
 pub mod keys;
 pub mod metrics;

@@ -309,6 +309,19 @@ fn effects(
                     eprintln!("Splendid preferences: {error}");
                 }
             }
+            Effect::HomeHandOver => {
+                let folder = preferences
+                    .parent()
+                    .map(|folder| folder.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                eprintln!(
+                    "Splendid as Home from this copy opened as an app: handing {folder} over"
+                );
+                platform.send(Request::HandOver {
+                    pid: std::process::id(),
+                    folder,
+                });
+            }
             Effect::Safety(word) => {
                 // A running supervisor takes "open LG Home" through its request file (no root
                 // shell needed); everything else goes through splendidctl as root.
@@ -2004,6 +2017,15 @@ fn run() -> Result<(), String> {
     } else {
         default_preferences.clone()
     };
+    // Started as Home just after Splendid was made Home in a copy opened as an app: what that
+    // copy saved, handed over by the root helper (it may have saved where this one can't see).
+    if webos
+        && options.webos_home
+        && let Some(run) = safety_link::run_dir(webos)
+        && let Some(outcome) = storage::take_hand_over(&run.join("hand-over"), &preferences_path)
+    {
+        eprintln!("Splendid settings hand-over: {outcome}");
+    }
     // Start the preview with the user's current choices, but keep test favorites
     // and hidden placeholders out of their normal preferences file.
     let (initial_preferences, preferences_note) = if options.test_extra_apps > 0
@@ -2015,6 +2037,7 @@ fn run() -> Result<(), String> {
         storage::load_or_recover(&preferences_path)
     };
     let mut state = State::new(initial_preferences);
+    state.as_home = webos && options.webos_home;
     if let Some(note) = preferences_note {
         state.notify(note);
     }
@@ -2030,11 +2053,24 @@ fn run() -> Result<(), String> {
             "Safe start after repeated crashes: add-ons are paused. Settings › System › Splendid as Home",
         );
     }
-    // First start (no settings file yet): the setup opens over Home. Not in a safe start, so a
-    // setup that crashed can't keep Home away. A scripted run starts from a known Home instead;
-    // its `setup` action opens it.
+    // What the root helper says, before the setup decides which steps it has (Splendid as Home
+    // and privacy need the helper); the loop reads it again every 2 s.
+    state.safety = safety_link::read_status(run_dir.as_deref());
+    // First start (no settings file yet): the setup opens over Home, where it was left when it
+    // was left unfinished (Splendid as Home chosen in a copy opened as an app: here, after that
+    // step). Not in a safe start, so a setup that crashed can't keep Home away. A scripted run
+    // starts from a known Home instead; its `setup` action opens it.
+    let mut setup_effects = vec![];
     if state.preferences.setup_pending && options.script.is_empty() && !state.safe_start {
-        state.open_setup(false);
+        setup_effects = state.resume_setup();
+        eprintln!(
+            "Splendid setup: {}",
+            match (&state.setup, state.preferences.setup_pending) {
+                (Some(setup), _) => format!("opens at {}", setup.step.key()),
+                (None, false) => "every step was answered: done".into(),
+                (None, true) => "not opened".into(),
+            }
+        );
     }
     let mut heartbeat = safety_link::Heartbeat::new(run_dir.clone());
     // A first beat before the window and GL context: a launcher that dies while they start is
@@ -2433,9 +2469,11 @@ fn run() -> Result<(), String> {
     );
     let bitcoin_updates = (webos && state.addon_on(addons::Addon::Crypto)).then(bitcoin_worker);
     let platform = Platform::new(webos);
+    // Home's Jellyfin/Plex rows load at start too, not only after linking or editing a row.
+    let mut startup = vec![Effect::Refresh, Effect::Root(None), Effect::StacksRefresh];
+    startup.extend(setup_effects);
     effects(
-        // Home's Jellyfin/Plex rows load at start too, not only after linking or editing a row.
-        vec![Effect::Refresh, Effect::Root(None), Effect::StacksRefresh],
+        startup,
         &mut state,
         &platform,
         &preferences_path,
@@ -3041,6 +3079,19 @@ fn run() -> Result<(), String> {
                             state.notify(error);
                         }
                     }
+                    state.safety = safety_link::read_status(run_dir.as_deref());
+                    state.dirty = true;
+                }
+                Response::HandedOver(Ok(_)) => {
+                    // Home took over and was handed what this copy saved: it carries on from
+                    // here, the setup too. This copy would only hold memory behind it and could
+                    // save over Home's settings, so it ends (the supervisor would end it soon).
+                    eprintln!("Splendid: Home took over from this copy opened as an app; it ends");
+                    running = false;
+                }
+                Response::HandedOver(Err(error)) => {
+                    eprintln!("Splendid safety net (enable): {error}");
+                    state.notify(error);
                     state.safety = safety_link::read_status(run_dir.as_deref());
                     state.dirty = true;
                 }
