@@ -24,7 +24,7 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
 - Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
 - One accent colour or gradient across the launcher and both players; fonts and UI resolution.
 - A short setup on first start: language, navigation sounds, greeting, clock, weather place, Home
-  Assistant, privacy, your favorite apps and Splendid as Home. Run it again any time from
+  Assistant, your favorite apps, Splendid as Home and privacy. Run it again any time from
   Settings › General.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
   temperature, OLED panel hours, uptime, storage wear), Home Assistant, **Home climate** (rooms,

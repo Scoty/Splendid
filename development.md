@@ -129,10 +129,14 @@ System text events update app/location queries; Done/Back stops editing and rest
 
 Splendid opens a short setup over Home when it starts without a settings file (a fresh install):
 language, navigation sounds (on or off), the greeting (Classic or Rude, and an optional name),
-the 12- or 24-hour clock, the weather place and unit, Home Assistant, privacy, the favorite apps and
-Splendid as Home. Each choice is saved as it is made. Done or
+the 12- or 24-hour clock, the weather place and unit, Home Assistant, the favorite apps, Splendid
+as Home and privacy. Each choice is saved as it is made, and so is the step it is at
+(`setup_at`): a setup left unfinished opens again there. Done or
 **Skip setup** clears `setup_pending` in `preferences.json`, so it never opens again by itself; a
 file saved before the setup existed has no such key and reads as done, so an update never asks.
+Splendid as Home chosen in Splendid opened as an app saves the setup as still to finish at that
+step and hands the settings over to Home (docs/SAFETY-NET.md): the launcher that starts as Home
+carries the setup on after it, at privacy, and the copy opened as an app ends.
 Each step is laid out like Settings: on the left a glass panel previews only that step's setting
 as Home shows it (the greeting, the clock, the weather block, the language), following the option
 in focus with "Press OK to choose" until it is chosen; the choices are Settings rows on the right.
@@ -144,14 +148,17 @@ network or a typed address on the right, the phone sign-in QR code (or the token
 preview's place on the left. Its listener runs only while the step shows. Signed in, the step
 shows the connection and the Smart Home tab switch, previewed in Home's tabs. Continue leaves it
 unconnected; with the Home Assistant add-on off the step is left out.
-The **Privacy** step shows while the root helper runs: apps that sell the TV's connection or mine
-crypto and **Block unwanted apps** first, then what LG collects (viewing information, ad tracking,
-usage reports, log uploads) and **Block LG's ad servers**, the same settings as Settings › System ›
-Privacy. Four rows show at a time and the list scrolls with focus; apps the first check finds take
-focus. Opened alone from Settings › System › Privacy, the step shows only the apps.
-**Splendid as Home** is the last step where the takeover is supported (the root helper on webOS 25
-or 26, or root without the helper yet). OK on Splendid as Home takes Home over as Settings › System
-› Splendid as Home does; giving Home back to LG asks for a second OK.
+**Splendid as Home** follows the favorites where the takeover is supported (the root helper on
+webOS 25 or 26, or root without the helper yet). OK on Splendid as Home takes Home over as Settings
+› System › Splendid as Home does; giving Home back to LG asks for a second OK.
+The **Privacy** step comes last and shows while the root helper runs, as it does in Splendid as
+Home (it put Splendid there): apps that sell the TV's connection or mine crypto and **Block
+unwanted apps** first, then what LG collects (viewing information, ad tracking, usage reports, log
+uploads) and **Block LG's ad servers**, the same settings as Settings › System › Privacy. On a
+first run in Splendid opened as an app the helper usually runs only once Splendid is Home, so the
+setup asks this in Home. Four rows show at a time and the list scrolls with focus; apps the first
+check finds take focus, and the check is asked for again each second until a helper takes it.
+Opened alone from Settings › System › Privacy, the step shows only the apps.
 The favorite apps step shows Home's row, at two thirds of its size, in a tray above the grid. The
 previews are still between changes (a 0.18 s fade on a new value), so the setup does not animate
 while idle, and nothing is fetched for a place that is only in focus.

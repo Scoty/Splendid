@@ -58,6 +58,20 @@ after a rollback, runs on its own defaults for what it doesn't know or can't rea
 those settings back as they were saved unless they are changed in it: the newer build finds them
 again (`storage::AsRead`). Only a deliberate change of format in an update resets a setting.
 
+Settings also go with the takeover. Splendid made Home from a copy opened as an app (the first
+setup's Splendid as Home, or Settings › System › Splendid as Home) starts a new launcher as Home,
+as root, beside that copy; SAM runs the copy in LG's jail for the app (a G5, webOS 11.2), so what
+it saved need not be where Home reads. Before `enable`, the root command runs the package's
+helper with `hand-over PID FOLDER`: it reads the copy's `preferences.json` and `ha-auth.json`
+through the copy's own view of its folder (`/proc/PID/root`, right with or without a jail; a
+link is refused, and only Splendid's settings folders are read) into
+`/var/run/splendid/hand-over/` (root's alone). Home takes them as it starts unless it already
+has the same file or a newer one; older settings of its own are kept beside as
+`*.before-hand-over` (unless they were only an unfinished first setup). `supervisor.log` says
+whether the copy's folder is the file Home sees (`settings hand-over from launcher …`),
+`launcher.log` what Home did (`Splendid settings hand-over: …`). The copy then ends, so it never
+saves over Home's settings; a setup it was running carries on in Home after Splendid as Home.
+
 The staged Home is a lifecycle v1 app registered with SAM, so a relaunch (the Home key, waking)
 brings the running launcher back instead of killing and starting it again. SAM accepts a native
 app's registration only from the caller id it launched, `com.webos.app.home`, while the
