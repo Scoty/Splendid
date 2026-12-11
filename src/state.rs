@@ -1644,6 +1644,41 @@ impl State {
         }
     }
 
+    /// Which clip the hardware video plane really plays, if any (`hw_wallpaper::Player`): only
+    /// the clip of the wallpaper counts. When it starts, its still fades out over `VIDEO_HANDOFF`;
+    /// when it stops (a failure, a stall, a swap, a screen saver) or another clip is chosen, the
+    /// still is back at once, so the wallpaper never shows the plane's black. Returns whether
+    /// that changed.
+    #[cfg_attr(
+        not(all(feature = "webos", target_os = "linux", target_arch = "arm")),
+        allow(dead_code)
+    )]
+    pub fn video_plane(&mut self, playing: Option<usize>) -> bool {
+        let showing = playing.is_some_and(|clip| clip == self.preferences.video_index);
+        if self.video_frame_ready == showing {
+            return false;
+        }
+        self.video_frame_ready = showing;
+        self.video_transition_started = showing.then(Instant::now);
+        self.dirty = true;
+        true
+    }
+
+    /// The photo of the Photo wallpaper: the wallpaper itself, or while it is the video, the photo
+    /// Settings › Wallpaper › Type › Photo goes back to.
+    pub fn photo_choice(&self) -> usize {
+        let id = if self.preferences.background == "video" {
+            self.photo_background_backup.as_str()
+        } else {
+            self.preferences.background.as_str()
+        };
+        BACKGROUNDS
+            .iter()
+            .position(|(photo, _)| *photo == id)
+            .or_else(|| BACKGROUNDS.iter().position(|(photo, _)| *photo == "dunes"))
+            .unwrap_or(0)
+    }
+
     /// Settings › System › Splendid as Home: 0 takeover, 1 safe mode, 2 version/rollback,
     /// 3 open LG Home now, 4 remote debugging.
     fn home_row_activate(&mut self, index: usize) -> Vec<Effect> {
@@ -2551,7 +2586,7 @@ impl State {
                 SettingsLevel::WallpaperType => {
                     Target::WallpaperTab(usize::from(self.preferences.background == "video"))
                 }
-                SettingsLevel::WallpaperPhotos => Target::Background(0),
+                SettingsLevel::WallpaperPhotos => Target::Background(self.photo_choice()),
                 SettingsLevel::StackAdd => Target::StackSource(0),
                 SettingsLevel::Addons => Target::AddonRow(0),
                 SettingsLevel::HomeTakeover => Target::HomeRow(0),
@@ -2696,6 +2731,7 @@ impl State {
                             SettingsLevel::HeadingFonts
                                 | SettingsLevel::TextFonts
                                 | SettingsLevel::UiResolution
+                                | SettingsLevel::WallpaperPhotos
                                 | SettingsLevel::StackCollection(_)
                                 | SettingsLevel::StackShape(_)
                                 | SettingsLevel::Addons
@@ -2737,6 +2773,7 @@ impl State {
                             SettingsLevel::HeadingFonts
                                 | SettingsLevel::TextFonts
                                 | SettingsLevel::UiResolution
+                                | SettingsLevel::WallpaperPhotos
                                 | SettingsLevel::StackCollection(_)
                                 | SettingsLevel::StackShape(_)
                                 | SettingsLevel::Addons
@@ -3596,6 +3633,21 @@ impl State {
                 self.focus(next, controls);
                 return vec![];
             }
+            // Settings › Wallpaper › Photo: one column of photos, like the other lists of choices.
+            if self.page == Page::Settings
+                && self.settings_level == SettingsLevel::WallpaperPhotos
+                && let Target::Background(i) = self.focus
+            {
+                let next = match direction {
+                    Direction::Up if i == 0 => Target::SettingsBack,
+                    Direction::Up => Target::Background(i - 1),
+                    Direction::Down => Target::Background((i + 1).min(BACKGROUNDS.len() - 1)),
+                    Direction::Left => Target::SettingsBack,
+                    Direction::Right => return self.activate(),
+                };
+                self.focus(next, controls);
+                return vec![];
+            }
             // Font gallery: single-column tvOS cells with live sample and scroll.
             if self.page == Page::Settings && self.subpage.is_none() {
                 let gallery = match self.focus {
@@ -3922,19 +3974,6 @@ impl State {
                         self.focus(next, controls);
                     }
                     return vec![];
-                }
-            }
-            if let Target::Background(index) = self.focus {
-                match direction {
-                    Direction::Right if index + 1 < BACKGROUNDS.len() => {
-                        self.focus(Target::Background(index + 1), controls);
-                        return vec![];
-                    }
-                    Direction::Left if index % 3 != 0 => {
-                        self.focus(Target::Background(index - 1), controls);
-                        return vec![];
-                    }
-                    _ => {}
                 }
             }
             if matches!(self.focus, Target::Nav(_)) && matches!(direction, Direction::Down) {
@@ -5469,7 +5508,10 @@ impl State {
                     SettingsLevel::WallpaperType,
                     Target::WallpaperTab(usize::from(self.preferences.background == "video")),
                 ),
-                1 => self.settings_push(SettingsLevel::WallpaperPhotos, Target::Background(0)),
+                1 => self.settings_push(
+                    SettingsLevel::WallpaperPhotos,
+                    Target::Background(self.photo_choice()),
+                ),
                 2 => self.settings_push(SettingsLevel::WallpaperVideos, Target::VideoGroup(0)),
                 _ => {}
             },

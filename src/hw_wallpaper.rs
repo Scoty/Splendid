@@ -3,7 +3,9 @@
 //! exported SDL video plane underneath Splendid's transparent GLES foreground.
 //! The code never downloads all 289 files or caches the entire video collection.
 #![cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+use crate::video_watch::{Failure, Failures, Sample, Verdict, Watch};
 use std::{
+    collections::HashSet,
     ffi::{CString, c_void},
     fs::OpenOptions,
     io::{Read, Write},
@@ -11,7 +13,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -123,6 +125,13 @@ const COVER: Duration = Duration::from_millis(50);
 /// An idle prefetched demuxer holds an open HTTP stream; refresh it before
 /// the server can time it out.
 const PREPARED_MAX_AGE: Duration = Duration::from_secs(40);
+/// Why a session is closing once its still covers the plane.
+#[derive(Clone, Copy)]
+enum Closing {
+    Failed(Failure),
+    /// The only clip in the playlist ended: it starts again.
+    Again,
+}
 impl Drop for Prepared {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
@@ -144,10 +153,22 @@ pub struct Player {
     child: Option<Child>,
     reader: Option<JoinHandle<()>>,
     index: Option<usize>,
-    ready: Arc<AtomicBool>,
+    /// Packets the decoder took in this session.
+    fed: Arc<AtomicU64>,
     stopping: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
-    retry_at: Instant,
+    /// Whether the open session really plays; the still stays over the plane until it does.
+    watch: Option<Watch>,
+    /// Failed clips and when they may open again.
+    failures: Failures,
+    /// The session closes once its still covers the plane.
+    closing: Option<Closing>,
+    /// Clips whose hand-over is in the launcher log already.
+    shown: HashSet<usize>,
+    /// Ids the decoder session opens under, the one that opened last first.
+    app_ids: Vec<CString>,
+    /// A switch of id after a failure is in the launcher log already.
+    switch_logged: bool,
     first_playing: Option<Instant>,
     prepared: Option<Prepared>,
     next_choice_cache: crate::video_catalog::NextChoiceCache,
@@ -157,8 +178,6 @@ pub struct Player {
     cover_requested: Option<Instant>,
     /// The open clip played to its end; the next one starts without settling.
     clip_ended: bool,
-    /// Clip whose last start failed; only it waits for `retry_at`.
-    failed: Option<usize>,
     /// Viewer is on the Next Video control: keep the next clip's stream ready.
     eager_next: bool,
 }
@@ -228,6 +247,15 @@ impl Player {
                 return Err(e);
             }
         };
+        let app_ids = decoder_app_ids();
+        eprintln!(
+            "Video wallpaper: the TV's decoder opens for {}",
+            app_ids
+                .iter()
+                .map(|id| id.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(", then ")
+        );
         Ok(Self {
             lib,
             open,
@@ -241,30 +269,53 @@ impl Player {
             child: None,
             reader: None,
             index: None,
-            ready: Arc::new(AtomicBool::new(false)),
+            fed: Arc::new(AtomicU64::new(0)),
             stopping: Arc::new(AtomicBool::new(false)),
             finished: Arc::new(AtomicBool::new(false)),
-            retry_at: Instant::now(),
+            watch: None,
+            failures: Failures::default(),
+            closing: None,
+            shown: HashSet::new(),
+            app_ids,
+            switch_logged: false,
             first_playing: None,
             prepared: None,
             next_choice_cache: crate::video_catalog::NextChoiceCache::default(),
             pending: None,
             cover_requested: None,
             clip_ended: false,
-            failed: None,
             eager_next: false,
         })
     }
-    /// True while the live plane should be visible: it has a frame and no
-    /// clip swap is about to close it.
-    pub fn showing(&self) -> bool {
-        self.active() && self.cover_requested.is_none()
+    /// The plane shows the clip: its frames keep coming (not just a first one), so the still
+    /// may give way.
+    fn on_screen(&self) -> bool {
+        !self.handle.is_null() && self.watch.as_ref().is_some_and(Watch::playing)
     }
-    /// A wanted clip is waiting to settle or for its cover frame.
+    /// True while the live plane should be visible: the clip really plays and no swap or
+    /// failure is about to close it. Otherwise the UI draws the clip's still over the plane.
+    pub fn showing(&self) -> bool {
+        self.on_screen() && self.cover_requested.is_none()
+    }
+    /// The clip the plane shows, while `showing`.
+    pub fn showing_clip(&self) -> Option<usize> {
+        self.index.filter(|_| self.showing())
+    }
+    /// Whether the plane may close now: nothing of it shows, or the still has covered it for a
+    /// presented frame. Asks the UI for the cover on the first call.
+    fn covered(&mut self, now: Instant) -> bool {
+        if !self.on_screen() {
+            return true;
+        }
+        let since = *self.cover_requested.get_or_insert(now);
+        now.duration_since(since) >= COVER
+    }
+    /// A wanted clip is waiting to settle, or the plane for its cover frame.
     pub fn swap_pending(&self) -> bool {
         self.pending
-            .is_some_and(|(index, _)| self.failed != Some(index))
+            .is_some_and(|(index, _)| !self.failures.holds(index))
             || self.cover_requested.is_some()
+            || self.closing.is_some()
     }
     pub fn set_eager_next(&mut self, eager: bool) {
         self.eager_next = eager;
@@ -283,6 +334,8 @@ impl Player {
     pub fn stop(&mut self) {
         self.prepared = None;
         self.stop_session();
+        // Stopped from outside (hidden, a player, a screen saver): the next start is fresh.
+        self.failures.clear();
     }
     fn stop_session(&mut self) {
         let closing_index = self.index;
@@ -307,11 +360,30 @@ impl Player {
             self.handle = std::ptr::null_mut();
         }
         self.index = None;
-        self.ready.store(false, Ordering::Relaxed);
         self.finished.store(false, Ordering::Relaxed);
+        self.watch = None;
+        self.closing = None;
         self.first_playing = None;
         self.cover_requested = None;
         self.clip_ended = false;
+    }
+    /// `clip` failed: back to its still (the session is closed already), and say why in the
+    /// launcher log, once per clip.
+    fn record_failure(&mut self, clip: usize, failure: Failure, detail: &str) {
+        self.prepared = None;
+        let (wait, first) = self.failures.record(clip, Instant::now());
+        log_transition_event(clip, "failed");
+        if first {
+            let next = match wait {
+                Some(wait) => format!("tried again in {} s", wait.as_secs()),
+                None => "kept until the clip changes or the wallpaper starts again".into(),
+            };
+            eprintln!(
+                "Video wallpaper {clip} ({}): {}{detail}; showing its still, {next}",
+                self.name(clip),
+                failure.reason()
+            );
+        }
     }
     fn spawn_demux(index: usize) -> Result<Child, String> {
         let entry = crate::video_catalog::all()
@@ -427,7 +499,6 @@ impl Player {
         if !url.starts_with("https://") || url.len() > 2048 || url.contains(['\n', '\r', '\0']) {
             return Err("Invalid streaming URL".into());
         }
-        let app = CString::new("uk.scoty.splendid").unwrap();
         let codec = if entry.source == "Amazon" {
             "H265"
         } else {
@@ -439,7 +510,7 @@ impl Player {
         } else {
             H264Tuning::default()
         };
-        let handle = unsafe { (self.open)(app.as_ptr(), 1920, 1080, codec_c.as_ptr()) };
+        let handle = self.open_decoder(&codec_c);
         if handle.is_null() {
             if let Some(mut child) = cached {
                 let _ = child.kill();
@@ -458,6 +529,7 @@ impl Player {
             );
         }
         self.handle = handle;
+        self.watch = Some(Watch::new(Instant::now()));
         log_transition_event(index, "load_ok");
         let mut child = match cached {
             Some(child) => child,
@@ -466,10 +538,10 @@ impl Player {
         let mut stdout = child.stdout.take().ok_or("No video stream pipe")?;
         self.stopping = Arc::new(AtomicBool::new(false));
         self.finished = Arc::new(AtomicBool::new(false));
-        self.ready = Arc::new(AtomicBool::new(false));
+        self.fed = Arc::new(AtomicU64::new(0));
         let stopping = Arc::clone(&self.stopping);
         let finished = Arc::clone(&self.finished);
-        let ready = Arc::clone(&self.ready);
+        let fed = Arc::clone(&self.fed);
         let feed = self.feed;
         let metrics = self.metrics;
         let metric_source = CString::new(entry.source.clone()).unwrap();
@@ -564,7 +636,7 @@ impl Player {
                                 first_feed_emitted = true;
                             }
                             au_count += 1;
-                            ready.store(true, Ordering::Relaxed);
+                            fed.fetch_add(1, Ordering::Relaxed);
                             break;
                         }
                         if rc < 0 {
@@ -621,6 +693,25 @@ impl Player {
         );
         Ok(())
     }
+    /// Opens the decoder session under the first id that works, and keeps that id first.
+    fn open_decoder(&mut self, codec: &CString) -> *mut c_void {
+        for at in 0..self.app_ids.len() {
+            let handle =
+                unsafe { (self.open)(self.app_ids[at].as_ptr(), 1920, 1080, codec.as_ptr()) };
+            if handle.is_null() {
+                continue;
+            }
+            if at > 0 {
+                eprintln!(
+                    "Video wallpaper: the TV's decoder opened for {} only",
+                    self.app_ids[at].to_string_lossy()
+                );
+                self.app_ids[..=at].rotate_right(1);
+            }
+            return handle;
+        }
+        std::ptr::null_mut()
+    }
     pub fn tick(
         &mut self,
         wanted: Option<usize>,
@@ -632,10 +723,15 @@ impl Player {
             if self.index.is_some() {
                 self.stop();
             }
+            self.failures.clear();
             return None;
         };
+        let now = Instant::now();
+        if self.closing.is_some() {
+            self.close_when_covered(now);
+            return None;
+        }
         if self.index != Some(index) {
-            let now = Instant::now();
             let since = match self.pending {
                 Some((pending, since)) if pending == index => since,
                 _ => {
@@ -649,58 +745,138 @@ impl Player {
             if live && now.duration_since(since) < SETTLE {
                 return None;
             }
-            if self.failed == Some(index) && now < self.retry_at {
+            if !self.failures.may_open(index, now) {
                 return None;
             }
-            if self.index.is_some() && self.active() {
-                let covered = *self.cover_requested.get_or_insert(now);
-                if now.duration_since(covered) < COVER {
-                    return None;
-                }
-            }
-            match self.start(index) {
-                Ok(()) => self.failed = None,
-                Err(e) => {
-                    eprintln!("Hardware wallpaper start failed: {e}");
-                    self.failed = Some(index);
-                    self.retry_at = Instant::now() + Duration::from_secs(12);
-                }
+            if self.index.is_some() && !self.covered(now) {
+                return None;
             }
             self.pending = None;
+            if let Err(error) = self.start(index) {
+                // A session half opened (no stream) closes; the still stays up.
+                self.stop_session();
+                self.record_failure(index, Failure::Open, &format!(": {error}"));
+            }
             return None;
         }
         self.pending = None;
-        if self.clip_ended {
+        if self.clip_ended || self.handle.is_null() {
             return None;
         }
-        if self.active() && self.first_playing.is_none() {
-            self.first_playing = Some(Instant::now());
-        }
-        if self.first_playing.is_some() {
-            self.maybe_prefetch(index, excluded, shuffle, seed);
-        }
-        if self.finished.load(Ordering::Relaxed)
-            || (!self.handle.is_null() && unsafe { (self.ended)(self.handle) } != 0)
-        {
-            let completed = self.active();
-            let next = completed
-                .then(|| crate::video_catalog::next_index(index, excluded, shuffle, seed))
-                .flatten()
-                .filter(|next| *next != index);
-            if next.is_some() {
-                // Leave the finished clip's last frame on the plane; the swap
-                // covers it with the next still before closing the session.
-                self.clip_ended = true;
-                return next;
+        let sample = Sample {
+            frames: unsafe { (self.rendered)(self.handle) },
+            fed: self.fed.load(Ordering::Relaxed),
+            stream_closed: self.finished.load(Ordering::Relaxed),
+            errored: unsafe { (self.ended)(self.handle) } != 0,
+        };
+        let near_end = match (
+            self.first_playing,
+            crate::video_catalog::duration_seconds(index),
+        ) {
+            (Some(started), Some(duration)) => {
+                now.duration_since(started).as_secs_f64()
+                    >= duration - crate::video_watch::END_SLACK
             }
-            self.stop_session();
-            if !completed {
-                self.prepared = None;
-                self.failed = Some(index);
-                self.retry_at = Instant::now() + Duration::from_secs(12);
+            _ => false,
+        };
+        let watch = self.watch.as_mut()?;
+        let verdict = watch.observe(now, sample, near_end);
+        let (played, started_after) = (watch.played(now), watch.started_after());
+        match verdict {
+            Verdict::Waiting => {}
+            Verdict::Playing => {
+                if self.first_playing.is_none() {
+                    self.first_playing = Some(now);
+                    if self.shown.insert(index) {
+                        eprintln!(
+                            "Video wallpaper {index} ({}): plays, {} ms after it opened for {} ({} frames, {} packets); its still gives way",
+                            self.name(index),
+                            started_after.unwrap_or_default().as_millis(),
+                            self.app_ids
+                                .first()
+                                .map_or_else(Default::default, |id| id.to_string_lossy()),
+                            sample.frames,
+                            sample.fed
+                        );
+                    }
+                }
+                if played >= crate::video_watch::HEALTHY {
+                    self.failures.clear();
+                }
+                self.maybe_prefetch(index, excluded, shuffle, seed);
+            }
+            Verdict::Ended => {
+                self.failures.clear();
+                let next = crate::video_catalog::next_index(index, excluded, shuffle, seed)
+                    .filter(|next| *next != index);
+                if next.is_some() {
+                    // Leave the finished clip's last frame on the plane; the swap
+                    // covers it with the next still before closing the session.
+                    self.clip_ended = true;
+                    return next;
+                }
+                self.closing = Some(Closing::Again);
+                self.close_when_covered(now);
+            }
+            Verdict::Failed(failure) => {
+                // Stop feeding now; the still covers the plane before the session closes.
+                self.stopping.store(true, Ordering::Relaxed);
+                self.closing = Some(Closing::Failed(failure));
+                self.close_when_covered(now);
             }
         }
         None
+    }
+    /// A clip that failed, stalled or ended alone: its still goes over the plane for a presented
+    /// frame first, then the session closes, so the plane is never left uncovered.
+    fn close_when_covered(&mut self, now: Instant) {
+        let Some(close) = self.closing else {
+            return;
+        };
+        if !self.covered(now) {
+            return;
+        }
+        let clip = self.index;
+        let detail = self.progress_detail(now);
+        self.stop_session();
+        if let (Closing::Failed(failure), Some(clip)) = (close, clip) {
+            self.record_failure(clip, failure, &detail);
+            // The decoder opened but gave no lasting picture: the next try opens for the other
+            // id, in case the TV's media policy wants that one.
+            if matches!(
+                failure,
+                Failure::Decoder | Failure::NoPicture | Failure::Stalled
+            ) && self.app_ids.len() > 1
+            {
+                self.app_ids.rotate_left(1);
+                if !std::mem::replace(&mut self.switch_logged, true) {
+                    eprintln!(
+                        "Video wallpaper: the next try opens the decoder for {}",
+                        self.app_ids[0].to_string_lossy()
+                    );
+                }
+            }
+        }
+    }
+    /// What the open session did, for the launcher log.
+    fn progress_detail(&self, now: Instant) -> String {
+        if self.handle.is_null() {
+            return String::new();
+        }
+        let frames = unsafe { (self.rendered)(self.handle) };
+        let opened = self
+            .watch
+            .as_ref()
+            .map_or(Duration::ZERO, |watch| watch.age(now));
+        format!(
+            " (opened for {}: {} frames shown, {} packets taken, {:.1} s after it opened)",
+            self.app_ids
+                .first()
+                .map_or_else(Default::default, |id| id.to_string_lossy()),
+            frames.max(0),
+            self.fed.load(Ordering::Relaxed),
+            opened.as_secs_f64()
+        )
     }
 }
 impl Drop for Player {
@@ -718,4 +894,26 @@ fn dlerror() -> String {
             std::ffi::CStr::from_ptr(s).to_string_lossy().into_owned()
         }
     }
+}
+
+/// Ids the wallpaper's decoder session may open under: first the one SDL gave the window (as Home
+/// that is LG Home's, `com.webos.app.home`), so the TV's media policy sees the video belong to the
+/// app in front; then Splendid's own, which the session always used before.
+fn decoder_app_ids() -> Vec<CString> {
+    let mut ids = Vec::new();
+    for id in [
+        std::env::var("APPID").ok(),
+        Some(crate::platform::APP_ID.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if crate::model::valid_app_id(&id)
+            && let Ok(id) = CString::new(id)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids
 }

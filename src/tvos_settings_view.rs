@@ -451,17 +451,18 @@ pub(super) fn page_head(
     back_button(out, state, assets);
 }
 
-/// A wallpaper still with its caption, or the Wallpaper illustration without one.
+/// A wallpaper picture (a clip's still, a photo) with its caption, or the Wallpaper illustration
+/// without one.
 fn wallpaper_preview(
     out: &mut Scene,
     state: &State,
     assets: &Assets,
-    still: Option<usize>,
+    picture: Option<String>,
     name: &str,
     detail: &str,
     h: f32,
 ) {
-    let Some(id) = still else {
+    let Some(picture) = picture else {
         art_preview(out, state, assets, Art::Wallpaper, name, detail, h);
         return;
     };
@@ -477,12 +478,7 @@ fn wallpaper_preview(
         LEFT_W - 2. * S32,
         357.75,
     );
-    out.image(
-        assets.path(format!("video-stills/{id}.jpg")),
-        image,
-        MEDIA_RADIUS,
-        false,
-    );
+    out.image(picture, image, MEDIA_RADIUS, false);
     let label_y = if h >= 700. {
         y + h - S32 - 44. - 6. - 40.
     } else {
@@ -573,7 +569,7 @@ fn root(out: &mut Scene, state: &State, assets: &Assets) {
     ];
     let hints = [
         "Language, clock and motion",
-        "Video wallpaper collection",
+        "Photo or video behind Home",
         "Weather, crypto, HDMI and Smart Home on Home",
         "Connected HDMI devices",
         "Home Assistant devices",
@@ -658,6 +654,16 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
             true,
         ),
         (
+            Target::WallpaperMenu(1),
+            "Photo",
+            state
+                .preferences
+                .language
+                .wallpaper(BACKGROUNDS[state.photo_choice()].0)
+                .to_owned(),
+            true,
+        ),
+        (
             Target::WallpaperMenu(2),
             "Videos",
             format!(
@@ -696,7 +702,7 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
             },
         );
     }
-    let help_y = TOP + S24 + 4. * STEP + S16;
+    let help_y = list_cell(5).y;
     out.shape(
         Rect::new(RIGHT + S24, help_y, WIDTH - S48, 120.),
         CELL_RADIUS,
@@ -717,6 +723,25 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
         false,
     );
     let preview_start = out.draw.len();
+    // On the Photo row the preview shows that photo; elsewhere the clips in rotation.
+    if state.focus == Target::WallpaperMenu(1) {
+        let (id, _) = BACKGROUNDS[state.photo_choice()];
+        wallpaper_preview(
+            out,
+            state,
+            assets,
+            Some(photo_path(assets, id)),
+            state.preferences.language.wallpaper(id),
+            if state.preferences.background == id {
+                "On Home now"
+            } else {
+                "Used when Type is Photo"
+            },
+            h,
+        );
+        out.settings_sidebar_range = preview_start..out.draw.len();
+        return;
+    }
     let thumb_w = (LEFT_W - S48 - 2. * S8) / 3.;
     let thumb_h = thumb_w * 9. / 16.;
     for (pos, index) in selected.iter().take(6).enumerate() {
@@ -760,6 +785,57 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
     }
     out.settings_sidebar_range = preview_start..out.draw.len();
 }
+/// A photo wallpaper's picture for a preview: the small copy, which decodes in a moment.
+fn photo_path(assets: &Assets, id: &str) -> String {
+    assets.path(format!("thumbnails/{id}.jpg"))
+}
+
+/// Settings › Wallpaper › Photo: the photos in a list, the focused one large on the left. OK makes
+/// it the wallpaper (Type becomes Photo).
+fn photos(out: &mut Scene, state: &State, assets: &Assets) {
+    panels(out, MAX_HEIGHT);
+    let focused = match state.focus {
+        Target::Background(i) if i < BACKGROUNDS.len() => i,
+        _ => state.photo_choice(),
+    };
+    let (id, _) = BACKGROUNDS[focused];
+    let start = out.draw.len();
+    wallpaper_preview(
+        out,
+        state,
+        assets,
+        Some(photo_path(assets, id)),
+        state.preferences.language.wallpaper(id),
+        if state.preferences.background == id {
+            "On Home now"
+        } else {
+            "Press OK to use this photo"
+        },
+        MAX_HEIGHT,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let chosen = state.photo_choice();
+    clip_list(out);
+    for (i, (id, _)) in BACKGROUNDS.iter().enumerate() {
+        cell(
+            out,
+            state,
+            assets,
+            Target::Background(i),
+            scrolled_cell(state, i),
+            CellContent {
+                name: state.preferences.language.wallpaper(id),
+                value: None,
+                desc: None,
+                chevron: false,
+                checked: i == chosen,
+                partial: false,
+            },
+        );
+    }
+    out.draw.push(Draw::Clip(None));
+}
+
 fn videos(out: &mut Scene, state: &State, assets: &Assets) {
     panels(out, MAX_HEIGHT);
     let catalog = crate::video_catalog::all();
@@ -912,7 +988,9 @@ fn videos(out: &mut Scene, state: &State, assets: &Assets) {
             out,
             state,
             assets,
-            items.first().copied(),
+            items
+                .first()
+                .map(|&index| super::video_still_path(assets, index)),
             &format!("{source} · {name}"),
             &format!("{count} of {} selected", items.len()),
             MAX_HEIGHT,
@@ -2926,15 +3004,38 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::WallpaperType => {
             panels(out, PREVIEW_MIN);
             let preview_start = out.draw.len();
-            wallpaper_preview(
-                out,
-                state,
-                assets,
-                Some(state.preferences.video_index),
-                "Type",
-                "Choose wallpaper source",
-                PREVIEW_MIN,
-            );
+            // The preview follows focus: the photo, or the clip, Home would show.
+            let video = state.focus == Target::WallpaperTab(1)
+                || (state.focus != Target::WallpaperTab(0)
+                    && state.preferences.background == "video");
+            if video {
+                let clip = crate::video_catalog::all()
+                    .get(state.preferences.video_index)
+                    .map_or("", |v| v.name.trim());
+                wallpaper_preview(
+                    out,
+                    state,
+                    assets,
+                    Some(super::video_still_path(
+                        assets,
+                        state.preferences.video_index,
+                    )),
+                    "Video",
+                    clip,
+                    PREVIEW_MIN,
+                );
+            } else {
+                let (id, _) = BACKGROUNDS[state.photo_choice()];
+                wallpaper_preview(
+                    out,
+                    state,
+                    assets,
+                    Some(photo_path(assets, id)),
+                    "Photo",
+                    state.preferences.language.wallpaper(id),
+                    PREVIEW_MIN,
+                );
+            }
             out.settings_sidebar_range = preview_start..out.draw.len();
             for (i, name) in ["Photo", "Video"].into_iter().enumerate() {
                 cell(
@@ -2954,35 +3055,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
                 );
             }
         }
-        SettingsLevel::WallpaperPhotos => {
-            glass(out, Rect::new(LEFT, TOP, 1920. - 2. * EDGE, MAX_HEIGHT));
-            for (i, (id, _)) in BACKGROUNDS.iter().enumerate() {
-                let x = LEFT + S24 + (i % 4) as f32 * (408. + S16);
-                let y = TOP + S48 + S64 + (i / 4) as f32 * (230. + S48) - state.scroll;
-                let r = Rect::new(x, y, 408., 230.);
-                out.image(
-                    assets.path(format!("thumbnails/{id}.jpg")),
-                    r,
-                    MEDIA_RADIUS,
-                    false,
-                );
-                out.text(
-                    state.preferences.language.wallpaper(id),
-                    Rect::new(x, y + 230. + S8, 408., 45.),
-                    text(25., 600, 0.),
-                    WHITE,
-                    false,
-                );
-                if state.focus == Target::Background(i) {
-                    out.focus_ring(r, MEDIA_RADIUS, 1., state);
-                }
-                out.control(
-                    Target::Background(i),
-                    Rect::new(x, y, 408., 230. + S48),
-                    true,
-                );
-            }
-        }
+        SettingsLevel::WallpaperPhotos => photos(out, state, assets),
         _ => {}
     }
     back_button(out, state, assets);
