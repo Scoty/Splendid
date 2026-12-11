@@ -1517,6 +1517,26 @@ impl State {
         }
     }
 
+    /// Which clip the hardware video plane really plays, if any (`hw_wallpaper::Player`): only
+    /// the clip of the wallpaper counts. When it starts, its still fades out over `VIDEO_HANDOFF`;
+    /// when it stops (a failure, a stall, a swap, a screen saver) or another clip is chosen, the
+    /// still is back at once, so the wallpaper never shows the plane's black. Returns whether
+    /// that changed.
+    #[cfg_attr(
+        not(all(feature = "webos", target_os = "linux", target_arch = "arm")),
+        allow(dead_code)
+    )]
+    pub fn video_plane(&mut self, playing: Option<usize>) -> bool {
+        let showing = playing.is_some_and(|clip| clip == self.preferences.video_index);
+        if self.video_frame_ready == showing {
+            return false;
+        }
+        self.video_frame_ready = showing;
+        self.video_transition_started = showing.then(Instant::now);
+        self.dirty = true;
+        true
+    }
+
     /// The photo of the Photo wallpaper: the wallpaper itself, or while it is the video, the photo
     /// Settings › Wallpaper › Type › Photo goes back to.
     pub fn photo_choice(&self) -> usize {

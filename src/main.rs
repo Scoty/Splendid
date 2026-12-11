@@ -57,6 +57,8 @@ mod ui_sound;
 mod unwanted;
 mod vector;
 mod video_catalog;
+#[cfg(any(test, all(feature = "webos", target_os = "linux", target_arch = "arm")))]
+mod video_watch;
 mod view;
 mod weather;
 mod weather_phrases;
@@ -2857,13 +2859,11 @@ fn run() -> Result<(), String> {
                 // tick(None) above closes the NDL session synchronously; only then
                 // may uMediaServer claim the main scaler for the movie.
                 player_backend::set_video_plane_free(state.playback.is_some() && !player.active());
-                // A clip swap first paints the next still over the plane, then
-                // closes the old session, so the hand-off never shows black.
-                let active = player.showing();
+                // The still stays over the plane until the clip really plays, and is back
+                // at once when it stops or a swap is about to close it: never black.
                 video_swap_pending = player.swap_pending();
-                if state.video_frame_ready != active {
-                    state.video_frame_ready = active;
-                    state.video_transition_started = active.then_some(Instant::now());
+                if state.video_plane(player.showing_clip()) {
+                    let active = state.video_frame_ready;
                     hw_wallpaper::log_transition_event(
                         state.preferences.video_index,
                         if active { "active" } else { "inactive" },
@@ -2874,7 +2874,6 @@ fn run() -> Result<(), String> {
                             "crossfade_start",
                         );
                     }
-                    state.dirty = true;
                 }
             }
             #[cfg(not(all(feature = "webos", target_os = "linux", target_arch = "arm")))]
