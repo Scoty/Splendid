@@ -2120,8 +2120,18 @@ fn stack_add(out: &mut Scene, state: &State, assets: &Assets) {
 
 // 24px animated circular spinner; never confuse it with a standalone status dot.
 fn pin_spinner(out: &mut Scene, x: f32, y: f32, state: &State, ink: Color) {
-    let phase = state
-        .panel_started
+    spinner(out, x, y, state.panel_started, ink);
+}
+
+/// A 24 px circular spinner turning since `since`; still when `None` (reduced motion).
+pub(super) fn spinner(
+    out: &mut Scene,
+    x: f32,
+    y: f32,
+    since: Option<std::time::Instant>,
+    ink: Color,
+) {
+    let phase = since
         .map(|at| (at.elapsed().as_millis() / 95) as usize % 12)
         .unwrap_or(0);
     for i in 0..12 {

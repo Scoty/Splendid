@@ -4969,6 +4969,58 @@ fn home_assistant_is_looked_for_only_while_the_setup_or_the_connect_page_needs_i
 }
 
 #[test]
+fn the_home_assistant_step_says_it_is_searching_and_when_it_found_nothing() {
+    use crate::renderer::Draw;
+    use crate::setup::Step;
+    use crate::smart_home::{DiscoveredServer, Update};
+    let says = |state: &State, words: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, Draw::Text(t, ..) if t.as_str() == words))
+    };
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.open_setup(false);
+    while state.setup.as_ref().map(|s| s.step) != Some(Step::HomeAssistant) {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    // Asked for, then running: it says so, and its spinner turns (redrawn by the idle loop).
+    assert!(state.ha_search_shown());
+    assert!(says(&state, "Searching for Home Assistant…"));
+    assert!(says(&state, "Searching…"));
+    assert!(state.ha_spinner().is_some());
+    state.accept_ha(Update::Searching(true));
+    assert!(state.ha_spinner().is_some());
+    // Over with nothing found: it says so and points at the address; the spinner is gone.
+    state.accept_ha(Update::Searching(false));
+    assert!(says(
+        &state,
+        "No Home Assistant found. Enter its address below."
+    ));
+    assert!(says(&state, "Enter its address"));
+    assert!(!says(&state, "Searching for Home Assistant…"));
+    assert!(state.ha_spinner().is_none());
+    // Found: the server's row, no search line.
+    state.accept_ha(Update::Discovered(DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        version: "2026.12.0".into(),
+        ..Default::default()
+    }));
+    assert!(!state.ha_search_shown());
+    assert!(says(&state, "Home"));
+    assert!(says(&state, "Choose a server"));
+    // With reduced motion the spinner stands still: no redraws while searching.
+    state.ha_servers.clear();
+    state.accept_ha(Update::Searching(true));
+    state.preferences.reduced_motion = true;
+    assert!(says(&state, "Searching for Home Assistant…"));
+    assert!(state.ha_spinner().is_none());
+}
+
+#[test]
 fn a_home_assistant_found_two_ways_is_listed_once() {
     use crate::smart_home::{DiscoveredServer, Update};
     let mut state = ready();

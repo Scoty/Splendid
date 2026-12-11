@@ -632,11 +632,23 @@ fn home_assistant(out: &mut Scene, state: &State, assets: &Assets) {
     }
     let mut y = ROW_TOP;
     if state.ha_servers.is_empty() {
+        // Searching (with a spinner), or found nothing: then the address row below.
+        let searching = state.ha_searching != Some(false);
+        let ink = c(0xffffff, 0.7);
+        let mut x = ROW_X + 4.;
+        if searching {
+            tvos_settings_view::spinner(out, x, y + 26., state.ha_spinner(), ink);
+            x += 40.;
+        }
         out.text(
-            language.t("setupHaLooking"),
-            Rect::new(ROW_X + 4., y + 16., ROW_W - 8., 44.),
+            language.t(if searching {
+                "setupHaSearching"
+            } else {
+                "setupHaNotFound"
+            }),
+            Rect::new(x, y + 16., ROW_X + ROW_W - 4. - x, 44.),
             text(28., 500, 0.),
-            c(0xffffff, 0.7),
+            ink,
             false,
         );
         y += ROW_STEP;
@@ -1507,10 +1519,14 @@ fn ha_preview(out: &mut Scene, state: &State, assets: &Assets) {
     };
     if modules.is_empty() {
         out.shape(qr, 18., c(0xffffff, 0.07));
-        let waiting = if state.ha_address_draft.is_empty() && !state.ha_token_qr {
-            "setupHaChoose"
-        } else {
+        let waiting = if !state.ha_address_draft.is_empty() || state.ha_token_qr {
             "setupHaPreparing"
+        } else if !state.ha_servers.is_empty() {
+            "setupHaChoose"
+        } else if state.ha_searching != Some(false) {
+            "searching"
+        } else {
+            "setupHaEnter"
         };
         out.text(
             language.t(waiting),

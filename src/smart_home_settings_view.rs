@@ -304,16 +304,21 @@ fn connect(out: &mut Scene, state: &State, assets: &Assets) {
     caption(out, "Server", y);
     y += 46.;
     if state.ha_servers.is_empty() {
-        let label = if state.ha_searching == Some(false) {
-            "Not found on this network. Enter the address below."
-        } else {
-            "Searching your network…"
-        };
+        let searching = state.ha_searching != Some(false);
+        let mut x = LEFT + 21.;
+        if searching {
+            super::tvos_settings_view::spinner(out, x, y + 28., state.ha_spinner(), c(INK, 0.78));
+            x += 40.;
+        }
         line(
             out,
             assets,
-            label,
-            Rect::new(LEFT + 21., y + 20., ROW_W - 42., 40.),
+            if searching {
+                "Searching for Home Assistant…"
+            } else {
+                "No Home Assistant found. Enter its address below."
+            },
+            Rect::new(x, y + 20., LEFT + ROW_W - 21. - x, 40.),
             0.78,
             500,
         );

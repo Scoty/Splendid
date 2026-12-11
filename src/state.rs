@@ -1276,6 +1276,30 @@ impl State {
         self.page == Page::Settings && self.subpage == Some(Subpage::SmartConnect)
     }
 
+    /// The search for Home Assistant is on screen (the setup's step, or the Connect page) with
+    /// nothing found yet: it says so, with a spinner while it runs.
+    pub fn ha_search_shown(&self) -> bool {
+        let on_page = match self.setup.as_ref() {
+            Some(setup) => {
+                setup.step == crate::setup::Step::HomeAssistant && !self.setup_ha_connected()
+            }
+            None => {
+                self.page == Page::Settings
+                    && self.subpage == Some(Subpage::SmartConnect)
+                    && self.preferences.smart_home.server_url.is_empty()
+            }
+        };
+        on_page && self.ha_servers.is_empty()
+    }
+
+    /// The search's spinner turns: redrawn by `tick` at the idle loop's pace (ten times a
+    /// second), only while the search runs; still with reduced motion.
+    pub fn ha_spinner(&self) -> Option<Instant> {
+        (self.ha_search_shown() && self.ha_searching != Some(false))
+            .then_some(self.page_started)
+            .filter(|_| !self.preferences.reduced_motion)
+    }
+
     /// Called every frame: `Some(on)` when discovery is to start or stop.
     pub fn ha_discovery_change(&mut self) -> Option<bool> {
         let wanted = self.ha_discovery_wanted();
@@ -1863,7 +1887,7 @@ impl State {
                 self.accent_transition = None;
             }
         }
-        if self.ambient_animating() {
+        if self.ambient_animating() || self.ha_spinner().is_some() {
             self.dirty = true;
         }
         self.movie_tick();
