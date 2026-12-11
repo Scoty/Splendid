@@ -748,6 +748,8 @@ pub struct State {
     ha_discovery_on: bool,
     /// The phone sign-in whose QR code shows: updates from an older one are left out.
     pub ha_pairing: u64,
+    /// That sign-in has not said yet whether it has a QR code.
+    pub ha_preparing: bool,
     pub ha_detail: Option<String>,
     /// The camera whose long-press menu (Hide/Show camera) is open.
     pub ha_camera_menu: Option<String>,
@@ -977,6 +979,7 @@ impl State {
             ha_searching: None,
             ha_discovery_on: false,
             ha_pairing: 0,
+            ha_preparing: false,
             ha_detail: None,
             ha_camera_menu: None,
             ha_scene_fired: None,
@@ -1264,6 +1267,7 @@ impl State {
     /// taken from here on.
     pub(crate) fn ha_begin_pairing(&mut self) -> Effect {
         self.ha_pairing += 1;
+        self.ha_preparing = true;
         self.ha_auth_status = "Starting phone sign-in…".into();
         self.ha_qr.clear();
         self.ha_fallback_qr.clear();
@@ -1350,6 +1354,7 @@ impl State {
                 fallback,
                 ..
             } => {
+                self.ha_preparing = false;
                 self.ha_qr = authorize
                     .as_deref()
                     .map(crate::smart_home::qr_matrix)
@@ -1362,6 +1367,7 @@ impl State {
                 };
             }
             crate::smart_home::Update::PairingEnded { message, .. } => {
+                self.ha_preparing = false;
                 self.ha_auth_status = message;
                 self.ha_qr.clear();
                 self.ha_fallback_qr.clear();

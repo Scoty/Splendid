@@ -5089,6 +5089,59 @@ fn only_the_qr_code_of_the_latest_sign_in_shows() {
 }
 
 #[test]
+fn the_home_assistant_step_says_why_a_sign_in_failed() {
+    use crate::renderer::Draw;
+    use crate::setup::Step;
+    use crate::smart_home::Update;
+    let shows = |state: &State, words: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, Draw::Text(t, ..) if t.contains(words)))
+    };
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.open_setup(false);
+    while state.setup.as_ref().map(|s| s.step) != Some(Step::HomeAssistant) {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    state.ha_address_draft = "http://nas.local:8123".into();
+    state.focus = Target::SetupHaRetry;
+    state.activate();
+    assert!(shows(&state, "Preparing…"));
+    // The TV can't resolve the name: no sign-in QR code, and the step says why.
+    state.accept_ha(Update::QrReady {
+        session: state.ha_pairing,
+        authorize: None,
+        fallback: "http://192.0.2.92:47821/token?n=x".into(),
+    });
+    state.accept_ha(Update::PairingError {
+        session: state.ha_pairing,
+        message: "The TV can't find nas.local. Enter Home Assistant's IP address instead.".into(),
+    });
+    assert!(shows(&state, "No QR code"));
+    assert!(shows(&state, "The TV can't find nas.local."));
+    assert!(shows(&state, "address instead."));
+    // An expired QR code leaves the screen, with what to do.
+    state.focus = Target::SetupHaRetry;
+    state.activate();
+    state.accept_ha(Update::QrReady {
+        session: state.ha_pairing,
+        authorize: Some("http://192.0.2.10:8123/auth/authorize?state=s".into()),
+        fallback: "http://192.0.2.92:47821/token?n=x".into(),
+    });
+    assert!(!state.ha_qr.is_empty());
+    state.accept_ha(Update::PairingEnded {
+        session: state.ha_pairing,
+        message: "QR code expired. Select New QR code.".into(),
+    });
+    assert!(state.ha_qr.is_empty());
+    assert!(shows(&state, "No QR code"));
+    assert!(shows(&state, "QR code expired. Select New QR code."));
+}
+
+#[test]
 fn back_on_the_home_assistant_step_the_chosen_server_gets_its_qr_code_again() {
     use crate::setup::Step;
     use crate::smart_home::Command;

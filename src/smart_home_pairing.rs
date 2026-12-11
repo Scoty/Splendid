@@ -20,26 +20,68 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn parse_callback(path: &str, state: &str) -> Result<String, &'static str> {
-    let (route, query) = path
-        .split_once('?')
-        .ok_or("Missing authorization response")?;
+/// Why a sign-in attempt failed: what the TV and the phone say, and the launcher log's line.
+/// Neither ever holds a code, a state or a token.
+#[derive(Debug, PartialEq)]
+struct Failure {
+    message: String,
+    log: String,
+}
+
+impl Failure {
+    fn new(message: impl Into<String>, log: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            log: log.into(),
+        }
+    }
+}
+
+/// Text another party sent, cut to something short and printable for a message and the log.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn parse_callback(path: &str, state: &str) -> Result<String, Failure> {
+    let incomplete = || {
+        Failure::new(
+            "This sign-in link is incomplete. Select New QR code on the TV.",
+            "callback without a sign-in answer",
+        )
+    };
+    let (route, query) = path.split_once('?').ok_or_else(incomplete)?;
     if route != "/auth/callback" {
-        return Err("Invalid callback path");
+        return Err(incomplete());
     }
     let fields = parse_form(query);
-    if fields.contains_key("error") {
-        return Err("Home Assistant denied sign-in");
+    if let Some(error) = fields.get("error") {
+        let error = plain(error);
+        return Err(Failure::new(
+            format!("Home Assistant refused the sign-in ({error})."),
+            format!("Home Assistant answered the phone with error {error}"),
+        ));
     }
-    let supplied = fields.get("state").ok_or("Missing authorization state")?;
+    let supplied = fields.get("state").ok_or_else(incomplete)?;
     if !constant_time_eq(supplied, state) {
-        return Err("Authorization state mismatch");
+        // A phone that scanned an earlier QR code (replaced, or another copy of Splendid's) and
+        // came back to the listener of this one.
+        return Err(Failure::new(
+            "That QR code is from an earlier sign-in. Scan the one on the TV now.",
+            "callback for another sign-in (an earlier QR code, or another copy of Splendid's)",
+        ));
     }
-    let code = fields.get("code").ok_or("Missing authorization code")?;
-    if code.len() > 2048 || code.is_empty() {
-        return Err("Invalid authorization code");
+    match fields.get("code") {
+        Some(code) if !code.is_empty() && code.len() <= 2048 => Ok(code.clone()),
+        _ => Err(Failure::new(
+            "Home Assistant sent no sign-in code. Select New QR code on the TV.",
+            "callback without a code",
+        )),
     }
-    Ok(code.clone())
 }
 fn build_authorize_url(
     server: &str,
@@ -60,12 +102,64 @@ fn build_authorize_url(
         ])
     )
 }
+/// The TV could not get an answer from Home Assistant. `found`: whether the TV's resolver finds
+/// the server's name (`None`: not known).
+fn unreachable(server: &str, error: &ureq::Error, found: Option<bool>) -> Failure {
+    let host = smart_home::host_port(server)
+        .map(|(host, _)| host)
+        .unwrap_or_default();
+    if matches!(error, ureq::Error::HostNotFound) || found == Some(false) {
+        return Failure::new(
+            format!("The TV can't find {host}. Enter Home Assistant's IP address instead."),
+            format!("token exchange: the TV cannot resolve {host} ({error})"),
+        );
+    }
+    if matches!(error, ureq::Error::Timeout(_)) {
+        return Failure::new(
+            "Home Assistant didn't answer the TV in time. Select New QR code.",
+            format!("token exchange: no answer from {server} in time"),
+        );
+    }
+    Failure::new(
+        format!("The TV can't reach Home Assistant at {server}."),
+        format!("token exchange: cannot reach {server}: {error}"),
+    )
+}
+
+/// Home Assistant answered the code exchange with an error: its own words, from its
+/// `{"error", "error_description"}` answer.
+fn refused(status: u16, body: &str) -> Failure {
+    let json: Option<Value> = serde_json::from_str(body).ok();
+    let field = |key: &str| {
+        json.as_ref()
+            .and_then(|json| json.get(key))
+            .and_then(Value::as_str)
+            .map(plain)
+            .filter(|text| !text.is_empty())
+    };
+    let (error, description) = (field("error"), field("error_description"));
+    let why = description
+        .clone()
+        .or_else(|| error.clone())
+        .unwrap_or_else(|| format!("HTTP {status}"));
+    Failure::new(
+        format!("Home Assistant refused the sign-in: {why}. Select New QR code."),
+        format!(
+            "token exchange refused: HTTP {status} {} ({})",
+            error.as_deref().unwrap_or("-"),
+            description.as_deref().unwrap_or("-")
+        ),
+    )
+}
+
+/// Exchanges the code the phone brought back for tokens. The TV makes this call itself, so it
+/// must reach the server at the address the QR code names.
 fn exchange_code(
     server: &str,
     code: &str,
     client_id: &str,
     verifier: &str,
-) -> Result<Secrets, &'static str> {
+) -> Result<Secrets, Failure> {
     let form = encode_form(&[
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -74,22 +168,42 @@ fn exchange_code(
     ]);
     let response = smart_home::http()
         .post(&format!("{server}/auth/token"))
+        .config()
+        .http_status_as_error(false)
+        .build()
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_bytes())
-        .map_err(|_| "Home Assistant rejected sign-in")?;
-    let raw = response
-        .into_body()
-        .read_to_string()
-        .map_err(|_| "Invalid token response")?;
-    let json: Value = serde_json::from_str(&raw).map_err(|_| "Invalid token response")?;
+        .map_err(|error| {
+            let found = smart_home::host_port(server)
+                .and_then(|(host, port)| smart_home::resolves(&host, port, Duration::from_secs(2)));
+            unreachable(server, &error, found)
+        })?;
+    let status = response.status().as_u16();
+    let raw = response.into_body().read_to_string().map_err(|error| {
+        Failure::new(
+            "Home Assistant's answer could not be read. Select New QR code.",
+            format!("token exchange: HTTP {status}, answer unreadable: {error}"),
+        )
+    })?;
+    if !(200..300).contains(&status) {
+        return Err(refused(status, &raw));
+    }
+    // The answer holds the tokens: it is never logged, only what is missing from it.
+    let unexpected = |what: &str| {
+        Failure::new(
+            "Home Assistant's answer had no sign-in in it. Select New QR code.",
+            format!("token exchange: HTTP {status}, {what}"),
+        )
+    };
+    let json: Value = serde_json::from_str(&raw).map_err(|_| unexpected("not JSON"))?;
     let access_token = json
         .get("access_token")
         .and_then(Value::as_str)
-        .ok_or("Missing access token")?;
+        .ok_or_else(|| unexpected("no access token"))?;
     let refresh_token = json
         .get("refresh_token")
         .and_then(Value::as_str)
-        .ok_or("Missing refresh token")?;
+        .ok_or_else(|| unexpected("no refresh token"))?;
     let expires_in = json
         .get("expires_in")
         .and_then(Value::as_u64)
@@ -101,21 +215,31 @@ fn exchange_code(
         expires_at: smart_home::unix_time().saturating_add(expires_in),
     })
 }
-fn validate_long_lived(server: &str, token: &str) -> Result<Secrets, &'static str> {
+fn validate_long_lived(server: &str, token: &str) -> Result<Secrets, String> {
     let response = smart_home::http()
         .get(&format!("{server}/api/"))
         .header("Authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(|_| "Home Assistant rejected this token or is offline")?;
-    if !response.status().is_success() {
-        return Err("Token validation failed");
+        .call();
+    match response {
+        Ok(response) if response.status().is_success() => Ok(Secrets {
+            access_token: token.into(),
+            refresh_token: None,
+            client_id: None,
+            expires_at: 0,
+        }),
+        Ok(response) => Err(format!(
+            "Home Assistant answered HTTP {}. Check the address.",
+            response.status().as_u16()
+        )),
+        Err(ureq::Error::StatusCode(401 | 403)) => {
+            Err("Home Assistant refused this token. Check it and try again.".into())
+        }
+        Err(error) => {
+            let found = smart_home::host_port(server)
+                .and_then(|(host, port)| smart_home::resolves(&host, port, Duration::from_secs(2)));
+            Err(unreachable(server, &error, found).message)
+        }
     }
-    Ok(Secrets {
-        access_token: token.into(),
-        refresh_token: None,
-        client_id: None,
-        expires_at: 0,
-    })
 }
 fn reply(stream: &mut TcpStream, status: &'static str, page: &str) {
     phone_link::write_response(stream, &HttpResponse::new(status, page.to_string()));
@@ -199,8 +323,19 @@ pub fn start(
         let verifier = random_hex();
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let normalized = smart_home::normalize_url(&server);
+        // The TV exchanges the code itself: a name it cannot resolve would only fail once the
+        // phone has signed in, so it is said now, and no QR code leads there. A lookup that
+        // takes long is let through.
+        let unknown = normalized
+            .as_deref()
+            .and_then(smart_home::host_port)
+            .filter(|(host, port)| {
+                smart_home::resolves(host, *port, Duration::from_secs(2)) == Some(false)
+            })
+            .map(|(host, _)| host);
         let authorize = normalized
             .as_ref()
+            .filter(|_| unknown.is_none())
             .map(|server| build_authorize_url(server, &client_id, &callback, &state, &challenge));
         let save_path = path.clone();
         let mut fallback_session =
@@ -212,7 +347,7 @@ pub fn start(
                 let token = form
                     .get("token")
                     .ok_or_else(|| "Enter an access token".to_string())?;
-                let auth = validate_long_lived(&server, token).map_err(str::to_owned)?;
+                let auth = validate_long_lived(&server, token)?;
                 smart_home::save_auth(&save_path, &auth)
                     .map_err(|_| "Cannot save credentials securely".to_string())?;
                 Ok(server)
@@ -227,6 +362,15 @@ pub fn start(
             authorize,
             fallback,
         });
+        if let Some(host) = unknown {
+            eprintln!("{tag}: the TV cannot resolve {host}; no sign-in QR code");
+            let _ = updates.send(Update::PairingError {
+                session,
+                message: format!(
+                    "The TV can't find {host}. Enter Home Assistant's IP address instead."
+                ),
+            });
+        }
         let begin = Instant::now();
         let mut incoming = phone_link::Incoming::new(listener);
         while !canceled.load(Ordering::Relaxed) && begin.elapsed() < LIFETIME {
@@ -280,7 +424,7 @@ pub fn start(
                         phone_link::write_response(&mut stream, &response);
                     }
                 }
-            } else if method == "GET" && route.starts_with("/auth/callback?") {
+            } else if method == "GET" && route.starts_with("/auth/callback") {
                 if let Some(ref server) = normalized {
                     match parse_callback(&route, &state)
                         .and_then(|code| exchange_code(server, &code, &client_id, &verifier))
@@ -312,22 +456,23 @@ pub fn start(
                                 &html_page("Could not connect", "TV storage error."),
                             );
                         }
-                        Err(error) => {
-                            eprintln!("{tag}: {error}");
-                            let _ = updates.send(Update::PairingError {
-                                session,
-                                message: error.into(),
-                            });
+                        Err(failure) => {
+                            eprintln!("{tag}: {}", failure.log);
                             reply(
                                 &mut stream,
                                 "400 Bad Request",
                                 &html_page(
                                     "Sign-in failed",
                                     &format!(
-                                        "<p>{error}</p><p>Show new QR on your TV to retry.</p>"
+                                        "<p>{}</p>",
+                                        phone_link::escape_html(&failure.message)
                                     ),
                                 ),
                             );
+                            let _ = updates.send(Update::PairingError {
+                                session,
+                                message: failure.message,
+                            });
                         }
                     }
                 } else {
@@ -388,9 +533,78 @@ mod tests {
             parse_callback("/auth/callback?code=a%2Fb&state=abc", "abc").unwrap(),
             "a/b"
         );
-        assert!(parse_callback("/auth/callback?code=hi&state=wrong", "abc").is_err());
         assert!(parse_callback("/auth/callback?state=abc", "abc").is_err());
         assert!(parse_callback("/wrong?code=x&state=abc", "abc").is_err());
+        assert!(parse_callback("/auth/callback", "abc").is_err());
+        // A phone back from an earlier QR code is told so, and the log says which it was;
+        // neither repeats the code or the state.
+        let earlier =
+            parse_callback("/auth/callback?code=secretcode&state=wrong", "abc").unwrap_err();
+        assert!(earlier.message.contains("earlier sign-in"));
+        assert!(earlier.log.contains("another sign-in"));
+        for text in [&earlier.message, &earlier.log] {
+            assert!(!text.contains("secretcode") && !text.contains("wrong"));
+        }
+        // Home Assistant's own refusal is named.
+        let denied =
+            parse_callback("/auth/callback?error=access_denied&state=abc", "abc").unwrap_err();
+        assert!(denied.message.contains("access_denied"));
+    }
+    #[test]
+    fn a_refused_code_exchange_says_what_home_assistant_said() {
+        let failure = refused(
+            400,
+            r#"{"error":"invalid_request","error_description":"Invalid code"}"#,
+        );
+        assert_eq!(
+            failure.message,
+            "Home Assistant refused the sign-in: Invalid code. Select New QR code."
+        );
+        assert_eq!(
+            failure.log,
+            "token exchange refused: HTTP 400 invalid_request (Invalid code)"
+        );
+        let failure = refused(
+            403,
+            r#"{"error":"access_denied","error_description":"User is not active"}"#,
+        );
+        assert!(failure.message.contains("User is not active"));
+        // Not Home Assistant's JSON (a proxy's page): the status.
+        let failure = refused(502, "<html>Bad gateway</html>");
+        assert!(failure.message.contains("HTTP 502"));
+        assert!(!failure.log.contains("html"));
+    }
+    #[test]
+    fn a_server_the_tv_cannot_reach_is_not_called_a_refusal() {
+        let server = "http://nas.local:8123";
+        let lookup = unreachable(server, &ureq::Error::HostNotFound, None);
+        assert_eq!(
+            lookup.message,
+            "The TV can't find nas.local. Enter Home Assistant's IP address instead."
+        );
+        // The resolver's own error comes as an I/O error: the separate lookup tells.
+        let io = || {
+            ureq::Error::Io(std::io::Error::other(
+                "failed to lookup address information",
+            ))
+        };
+        assert!(
+            unreachable(server, &io(), Some(false))
+                .message
+                .contains("can't find")
+        );
+        let down = unreachable(
+            "http://192.0.2.10:8123",
+            &ureq::Error::ConnectionFailed,
+            Some(true),
+        );
+        assert_eq!(
+            down.message,
+            "The TV can't reach Home Assistant at http://192.0.2.10:8123."
+        );
+        for failure in [lookup, down] {
+            assert!(!failure.message.contains("refused"));
+        }
     }
     #[test]
     fn fallback_nonce_is_one_time_and_form_is_bounded() {

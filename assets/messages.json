@@ -1371,6 +1371,13 @@
     "zh": "正在准备…",
     "pt": "Preparando…"
   },
+  "setupHaNoQr": {
+    "en": "No QR code",
+    "de": "Kein QR-Code",
+    "es": "Sin código QR",
+    "zh": "没有二维码",
+    "pt": "Sem QR code"
+  },
   "setupHaShowTab": {
     "en": "Show Smart Home tab",
     "de": "Smart-Home-Tab zeigen",

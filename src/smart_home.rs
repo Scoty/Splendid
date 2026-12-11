@@ -1005,7 +1005,7 @@ mod tests {
             *pairing = Some((canceled, thread));
         };
         begin(&mut pairing, 1);
-        let (session, first, _) = qr(&receiver);
+        let (session, first, old_state) = qr(&receiver);
         assert_eq!(session, 1);
         assert!(get(first, "/").unwrap().starts_with("HTTP/1.1 200"));
         // New QR code: the old listener is closed first, so the new one answers on its port.
@@ -1013,6 +1013,21 @@ mod tests {
         let (session, second, _) = qr(&receiver);
         assert_eq!((session, second), (2, first));
         assert!(get(second, "/").unwrap().starts_with("HTTP/1.1 200"));
+        // A phone back from the old QR code is told it is an earlier one, and so is the TV.
+        let answer = get(
+            second,
+            &format!("/auth/callback?code=c&state={}", old_state.unwrap()),
+        )
+        .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400"));
+        assert!(answer.contains("That QR code is from an earlier sign-in"));
+        match receiver.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Update::PairingError { session, message } => {
+                assert_eq!(session, 2);
+                assert!(message.contains("earlier sign-in"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
         // Its page closed: nothing answers any more, and the TV is not told it expired.
         end_pairing(&mut pairing, Duration::from_millis(500));
         assert!(get(second, "/").is_err());

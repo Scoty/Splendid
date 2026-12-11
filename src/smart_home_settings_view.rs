@@ -380,10 +380,18 @@ fn connect(out: &mut Scene, state: &State, assets: &Assets) {
     if modules.is_empty() {
         out.shape(qr, 18., c(0xffffff, 0.07));
         out.text(
-            if state.ha_address_draft.is_empty() {
+            if !state.ha_address_draft.is_empty() || state.ha_token_qr {
+                if state.ha_preparing {
+                    "Preparing…"
+                } else {
+                    "No QR code"
+                }
+            } else if !state.ha_servers.is_empty() {
                 "Choose a server"
+            } else if state.ha_searching != Some(false) {
+                "Searching…"
             } else {
-                "Preparing…"
+                "Enter its address"
             },
             Rect::new(qr.x, qr.y + QR / 2. - 20., QR, 40.),
             text(25., 600, 0.),
@@ -418,14 +426,20 @@ fn connect(out: &mut Scene, state: &State, assets: &Assets) {
             500,
         );
     }
-    line(
-        out,
-        assets,
-        &state.ha_auth_status,
-        Rect::new(text_x, qr.y + QR - 48., text_w, 40.),
-        0.62,
-        500,
-    );
+    // The sign-in's status, which can say what went wrong: up to two lines at the card's foot.
+    let status =
+        super::setup_view::wrap(assets, &state.ha_auth_status, text(25., 500, 0.), text_w, 2);
+    let top = qr.y + QR - 48. - (status.len().max(1) - 1) as f32 * 34.;
+    for (n, part) in status.iter().enumerate() {
+        line(
+            out,
+            assets,
+            part,
+            Rect::new(text_x, top + n as f32 * 34., text_w, 40.),
+            0.62,
+            500,
+        );
+    }
     y += CARD_H + S16;
     let half = (ROW_W - S16) / 2.;
     cell(
