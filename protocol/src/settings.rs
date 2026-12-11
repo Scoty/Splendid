@@ -113,7 +113,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::Privacy,
         title: "Privacy",
         path: "Settings › System › Privacy",
-        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; ad blocker; unwanted apps",
+        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; the ad blocker, LG's ads and tips; unwanted apps",
     },
     PageInfo {
         page: Page::Game,
@@ -1325,29 +1325,13 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Power-on time of the panel")
     .root(),
     s(
-        "tv.promotions",
-        TvControls,
-        "LG ads and promotions",
-        TOGGLE,
-        Store::Special,
-    )
-    .group("SYSTEM")
-    .desc("Home and Live TV promotions, screen saver ads and recommendations"),
-    s(
-        "tv.smart_tips",
-        TvControls,
-        "Smart Tips",
-        TOGGLE,
-        Store::Special,
-    )
-    .desc("LG's suggestions over apps and in its Settings"),
-    s(
         "tv.quick_start",
         TvControls,
         "Quick Start+",
         TOGGLE,
         lg("option", "quickStartMode", Form::OnOff),
     )
+    .group("SYSTEM")
     .desc("Faster power-on; Splendid's Home stays ready"),
     s(
         "tv.block_updates",
@@ -1419,9 +1403,25 @@ pub const SETTINGS: &[Setting] = &[
         TOGGLE,
         pref("/privacy/blocker", Raw::Flag(false)),
     )
-    .group("AD BLOCKER")
+    .group("ADS AND TIPS")
     .desc("LG's ad, tracking and ACR servers, for every app, through the TV's hosts file")
     .root(),
+    s(
+        "tv.promotions",
+        Privacy,
+        "LG ads and promotions",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("Home and Live TV promotions, screen saver ads and recommendations"),
+    s(
+        "tv.smart_tips",
+        Privacy,
+        "Smart Tips",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("LG's suggestions over apps and in its Settings"),
     s(
         "privacy.status",
         Privacy,

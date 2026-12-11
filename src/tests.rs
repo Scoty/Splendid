@@ -6317,12 +6317,33 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     assert_eq!(state.focus, Target::PrivacyRow(crate::privacy::ROWS - 1));
     assert!(state.activate().is_empty());
     assert!(state.setup.is_none());
-    state.focus = Target::PrivacyRow(5);
+    let row = |id: &str| {
+        Target::PrivacyRow(
+            crate::privacy::rows()
+                .iter()
+                .position(|s| s.id == id)
+                .unwrap(),
+        )
+    };
+    state.focus = row("privacy.status");
     assert_eq!(state.activate(), vec![Effect::Tv(None)]);
 
+    // LG's own switches for its ads and tips sit with the ad blocker, off the TV controls
+    // page: they show what the TV has, and OK changes it on the TV.
+    assert!(shows(&state, "ADS AND TIPS"));
+    assert!(shows(&state, "LG ads and promotions") && shows(&state, "Smart Tips"));
+    state.focus = row("tv.promotions");
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Tv(Some(crate::tv_controls::Change {
+            id: "tv.promotions",
+            value: json!(true),
+        }))]
+    );
+    assert!(crate::tv_controls::rows().all(|s| s.id != "tv.promotions" && s.id != "tv.smart_tips"));
+
     // The ad blocker is off until asked for; its note follows the helper's status.
-    assert!(shows(&state, "AD BLOCKER"));
-    state.focus = Target::PrivacyRow(4);
+    state.focus = row("privacy.blocker");
     assert!(!state.preferences.privacy.blocker);
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(state.preferences.privacy.blocker);

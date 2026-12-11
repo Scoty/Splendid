@@ -559,7 +559,7 @@ fn service_menu(luna: &impl Luna, menu: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Page, find, on_page};
+    use super::super::{SETTINGS, find};
     use super::*;
     use std::cell::RefCell;
 
@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn reads_every_tv_control_in_one_call_per_category() {
         let fake = Fake::default();
-        let r = read(&fake, on_page(Page::TvControls));
+        let r = read(&fake, SETTINGS.iter().filter(|s| s.tv_control()));
         assert!(r.root);
         // Read out by name, never offered as a list (see `picture_mode_name`).
         assert_eq!(r.values["tv.picture_mode"], json!("Cinema"));
