@@ -2730,6 +2730,8 @@ fn run() -> Result<(), String> {
     // A relaunch that found the window hidden, until it shows again (for the launcher log).
     let mut relaunched_hidden: Option<Instant> = None;
     let mut last_ha_view: Option<HaView> = None;
+    // The Smart Home tab's cameras, for its snapshots, and when they were looked up.
+    let mut ha_cameras: (Vec<String>, Option<Instant>) = (Vec::new(), None);
     let mut last_ha_connect = false;
     // Starfish requires a fully displayed/foreground native Wayland window.
     // Starting its Load() before our first GL frame can stall the lifecycle.
@@ -2805,19 +2807,29 @@ fn run() -> Result<(), String> {
             home_service.send(smart_home::Command::EndPairing);
         }
         last_ha_connect = on_ha_connect;
+        let ha_shown = visible
+            && (state.page == state::Page::SmartHome
+                || state.ha_camera.is_some()
+                // Smart Home widgets show live states and snapshots on Home.
+                || (state.page == state::Page::Home
+                    && state.preferences.widgets.uses(widgets::Kind::Smart)));
+        // Picking the cameras filters and sorts every entity (half a millisecond on a TV core for
+        // a big house): once a second while something shows them is enough for the snapshots,
+        // instead of on every pass of this loop (up to 30 a second) and while hidden.
+        if ha_shown
+            && ha_cameras
+                .1
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            ha_cameras = (
+                state.ha_tab(1).iter().map(|e| e.id.clone()).collect(),
+                Some(Instant::now()),
+            );
+        }
         let ha_view = (
-            visible
-                && (state.page == state::Page::SmartHome
-                    || state.ha_camera.is_some()
-                    // Smart Home widgets show live states and snapshots on Home.
-                    || (state.page == state::Page::Home
-                        && state.preferences.widgets.uses(widgets::Kind::Smart))),
+            ha_shown,
             state.ha_camera.clone(),
-            state
-                .ha_tab(1)
-                .iter()
-                .map(|e| e.id.clone())
-                .collect::<Vec<_>>(),
+            ha_cameras.0.clone(),
             state.preferences.smart_home.hidden_cameras.clone(),
             state.ha_states_shown(visible),
         );
