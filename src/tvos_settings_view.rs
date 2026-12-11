@@ -411,9 +411,6 @@ pub(super) fn page_head(
         } else {
             744.
         }
-    } else if state.section == crate::state::SYSTEM_SECTION && state.subpage.is_none() {
-        // Its rows, the ROOT FEATURES heading and two described rows (scrolls).
-        MAX_HEIGHT
     } else if state.section == crate::state::INPUTS_SECTION && state.subpage.is_none() {
         let groups = [true, false]
             .into_iter()
@@ -1684,6 +1681,57 @@ fn described_list(out: &mut Scene, state: &State, assets: &Assets, entries: Vec<
         y += h + 12.;
     }
     out.draw.push(Draw::Clip(None));
+}
+
+/// A section's menu (`settings_hub`): its rows in one scrolling list. The caption beside the list
+/// follows focus, saying what is behind the row before it is opened.
+fn hub(out: &mut Scene, state: &State, assets: &Assets) {
+    let rows = crate::settings_hub::rows(state);
+    let content: f32 = rows
+        .iter()
+        .map(|row| {
+            let heading = if row.heading.is_some() { 48. } else { 0. };
+            heading + if row.desc.is_some() { 104. } else { ROW_HEIGHT } + 12.
+        })
+        .sum();
+    let h = (2. * S32 + content - 12.).clamp(PREVIEW_MIN, MAX_HEIGHT);
+    panels(out, h);
+    let (title, detail) = match state.section {
+        0 => ("General", "Personalize Splendid"),
+        _ if state.root.is_some() => ("System", "Launcher and root features"),
+        _ => ("System", "Device and launcher controls"),
+    };
+    let focused = match state.focus {
+        Target::Setting(id) => rows.iter().find(|row| row.id == id),
+        _ => None,
+    };
+    let start = out.draw.len();
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::for_section(state.section),
+        focused.map_or(title, |row| row.name.as_str()),
+        focused.map_or(detail, |row| row.hint),
+        h,
+    );
+    out.settings_sidebar_range = start..out.draw.len();
+    let entries = rows
+        .iter()
+        .map(|row| Entry {
+            heading: row.heading,
+            target: Target::Setting(row.id),
+            content: CellContent {
+                name: &row.name,
+                value: row.value.as_deref(),
+                desc: row.desc,
+                chevron: row.opens,
+                checked: false,
+                partial: false,
+            },
+        })
+        .collect();
+    described_list(out, state, assets, entries);
 }
 
 fn addons_page(out: &mut Scene, state: &State, assets: &Assets) {
@@ -2971,6 +3019,9 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::TextFonts => font_gallery(out, state, assets, false),
         SettingsLevel::UiResolution => ui_resolution_gallery(out, state, assets),
         SettingsLevel::Section if state.section == 1 => wallpaper(out, state, assets),
+        SettingsLevel::Section if crate::settings_hub::is_hub(state.section) => {
+            hub(out, state, assets)
+        }
         SettingsLevel::Section if state.section == crate::state::APPEARANCE_SECTION => {
             appearance(out, state, assets)
         }

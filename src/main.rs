@@ -41,6 +41,7 @@ mod screensaver;
 mod scroll_preview;
 mod server_link;
 mod service_menu;
+mod settings_hub;
 mod setup;
 mod shared_settings;
 mod smart_home;

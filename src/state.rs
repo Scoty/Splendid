@@ -2764,7 +2764,8 @@ impl State {
                                 | SettingsLevel::Watching
                         )
                         || self.section == STACKS_SECTION
-                        || self.section == SMARTHOME_SECTION)
+                        || self.section == SMARTHOME_SECTION
+                        || self.on_hub())
                 {
                     208.
                 } else if self.page == Page::Apps {
@@ -2806,7 +2807,8 @@ impl State {
                                 | SettingsLevel::Watching
                         )
                         || self.section == STACKS_SECTION
-                        || self.section == SMARTHOME_SECTION)
+                        || self.section == SMARTHOME_SECTION
+                        || self.on_hub())
                 {
                     936.
                 } else {
@@ -2948,7 +2950,6 @@ impl State {
                     Target::SmartShowTab
                 }
             }
-            SYSTEM_SECTION => Target::Setting(11),
             APPEARANCE_SECTION => Target::AccentChoice(7),
             STACKS_SECTION => Target::StackRow(0),
             INPUTS_SECTION => self
@@ -2957,8 +2958,22 @@ impl State {
                 .first()
                 .map(|input| Target::InputMode(input.id.clone()))
                 .unwrap_or(Target::Setting(3)),
-            _ => Target::Setting(0),
+            // A menu opens on its first row.
+            section => Target::Setting(
+                crate::settings_hub::ids(self, section)
+                    .first()
+                    .copied()
+                    .unwrap_or(0),
+            ),
         }
+    }
+
+    /// A section's menu is open (`settings_hub`), with no subpage over it.
+    fn on_hub(&self) -> bool {
+        self.page == Page::Settings
+            && self.settings_level == SettingsLevel::Section
+            && self.subpage.is_none()
+            && crate::settings_hub::is_hub(self.section)
     }
 
     pub(crate) fn settings_push(&mut self, level: SettingsLevel, target: Target) {
@@ -3191,7 +3206,6 @@ impl State {
                         | Target::WallpaperTab(1)
                         | Target::VideoGroup(0)
                         | Target::VideoPick(_)
-                        | Target::Setting(0)
                         | Target::WeatherToggle
                         | Target::SmartConnect
                         | Target::SmartShowTab
@@ -3543,6 +3557,27 @@ impl State {
             {
                 return effects;
             }
+            // A section's menu is one vertical list. Right opens a page, never flips a switch
+            // nor quits.
+            if let Target::Setting(id) = self.focus
+                && self.on_hub()
+                && let Some(at) = crate::settings_hub::position(self, id)
+            {
+                let ids = crate::settings_hub::ids(self, self.section);
+                let next = match direction {
+                    // Up from the first row reaches the Back arrow, as in every section.
+                    Direction::Up if at == 0 => Target::SettingsBack,
+                    Direction::Up => Target::Setting(ids[at - 1]),
+                    Direction::Down => Target::Setting(ids[(at + 1).min(ids.len() - 1)]),
+                    Direction::Right if crate::settings_hub::opens(self, id) => {
+                        return self.activate();
+                    }
+                    // Left already went back, above, as in every section.
+                    Direction::Left | Direction::Right => return vec![],
+                };
+                self.focus(next, controls);
+                return vec![];
+            }
             // Settings › Stacks: every page is one vertical list.
             if self.page == Page::Settings {
                 let list = match self.focus {
@@ -3824,10 +3859,7 @@ impl State {
             }
             if matches!(
                 self.focus,
-                Target::Setting(0 | 1 | 4 | 6 | RUN_SETUP_ROW)
-                    | Target::InputMode(_)
-                    | Target::WeatherLocation
-                    | Target::WeatherTemperature
+                Target::InputMode(_) | Target::WeatherLocation | Target::WeatherTemperature
             ) && matches!(direction, Direction::Right)
             {
                 return self.activate();
@@ -3835,10 +3867,6 @@ impl State {
             if matches!(self.focus, Target::Setting(_) | Target::WeatherToggle)
                 && matches!(direction, Direction::Right)
             {
-                return vec![];
-            }
-            if self.focus == Target::Setting(0) && matches!(direction, Direction::Up) {
-                self.focus(Target::Nav(self.settings_nav_index()), controls);
                 return vec![];
             }
             if self.focus == Target::WeatherToggle && matches!(direction, Direction::Up) {

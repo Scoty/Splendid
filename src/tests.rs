@@ -39,6 +39,19 @@ fn controls(state: &State) -> Vec<crate::state::Control> {
     scene(state).controls
 }
 
+/// Opens Settings on the menu that holds a row, with that row focused, as the remote reaches it.
+fn open_menu_row(state: &mut State, row: usize) {
+    state.open(2);
+    let section = crate::state::SECTION_ORDER
+        .into_iter()
+        .find(|&section| crate::settings_hub::ids(state, section).contains(&row))
+        .expect("the row is in a section's menu");
+    state.focus = Target::Sidebar(section);
+    state.activate();
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Section);
+    state.focus = Target::Setting(row);
+}
+
 #[test]
 fn remote_routes_from_header_and_back_through_settings() {
     let mut state = ready();
@@ -880,8 +893,7 @@ fn focused_navigation_tabs_switch_pages_immediately() {
 #[test]
 fn greeting_subpage_opens_the_keyboard_and_back_restores_its_parent() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     assert!(
         state
             .direction(Direction::Right, &controls(&state))
@@ -915,8 +927,7 @@ fn greeting_name_replacement_commits_on_every_keyboard_completion_route() {
     for route in 0..3 {
         let mut state = ready();
         state.preferences.greeting_name = "Ana".into();
-        state.open(2);
-        state.focus = Target::Setting(6);
+        open_menu_row(&mut state, 6);
         state.activate();
         state.direction(Direction::Down, &controls(&state));
         state.activate();
@@ -952,8 +963,7 @@ fn greeting_name_replacement_commits_on_every_keyboard_completion_route() {
 fn remote_can_clear_a_saved_greeting_name_without_moving_the_controls() {
     let mut state = ready();
     state.preferences.greeting_name = "Ana".into();
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     state.activate();
     state.direction(Direction::Down, &controls(&state));
     let before: Vec<_> = controls(&state)
@@ -992,8 +1002,7 @@ fn app_name_settings_use_independent_defaults_including_with_legacy_preferences(
     let mut state = ready();
     assert!(!state.preferences.show_home_names);
     assert!(state.preferences.show_app_names);
-    state.open(2);
-    state.focus = Target::Setting(0);
+    open_menu_row(&mut state, 0);
     assert!(
         state
             .direction(Direction::Right, &controls(&state))
@@ -1112,8 +1121,7 @@ fn clock_format_subpage_saves_and_restores_its_parent_row() {
     let mut state = ready();
     state.preferences.hour_24 = false;
     state.preferences.show_seconds = false;
-    state.open(2);
-    state.focus = Target::Setting(1);
+    open_menu_row(&mut state, 1);
     assert!(
         state
             .direction(Direction::Right, &controls(&state))
@@ -1152,8 +1160,7 @@ fn time_format_selects_seconds_without_changing_the_hour_format() {
     let mut state = ready();
     state.preferences.hour_24 = true;
     state.preferences.show_seconds = false;
-    state.open(2);
-    state.focus = Target::Setting(1);
+    open_menu_row(&mut state, 1);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.subpage, Some(crate::state::Subpage::Clock));
     assert!(!state.preferences.show_seconds);
@@ -1361,8 +1368,10 @@ fn long_captions_expand_rows_without_overlapping_the_next_row() {
 fn reduced_motion_disables_panel_wallpaper_and_notification_animation() {
     let mut state = ready();
     state.preferences.reduced_motion = true;
-    state.open(2);
-    state.focus = Target::Setting(1);
+    open_menu_row(&mut state, 1);
+    // Opening the menu ends on the next frame.
+    state.tick();
+    assert!(!state.animating());
     state.activate();
     assert!(!state.animating());
     state.back();
@@ -1491,8 +1500,7 @@ fn removing_weather_location_clears_cache_and_cancels_pending_results() {
 #[test]
 fn language_selection_restores_its_parent_and_is_saved_with_preferences() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Setting(4);
+    open_menu_row(&mut state, 4);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.subpage, Some(crate::state::Subpage::Language));
     assert_eq!(state.focus, Target::Choice(0));
@@ -1509,8 +1517,7 @@ fn language_selection_restores_its_parent_and_is_saved_with_preferences() {
 fn remote_can_select_and_restore_every_language() {
     for (index, language) in crate::i18n::Language::ALL.into_iter().enumerate() {
         let mut state = ready();
-        state.open(2);
-        state.focus = Target::Setting(4);
+        open_menu_row(&mut state, 4);
         state.activate();
         for _ in 0..index {
             state.direction(Direction::Down, &controls(&state));
@@ -2326,8 +2333,7 @@ fn classic_greeting_is_default_and_choice_persists_without_touching_other_prefer
         state.preferences.greeting_style,
         crate::weather_phrases::GreetingStyle::Classic
     );
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     state.activate();
     assert_eq!(state.focus, Target::GreetingStyle);
     state.activate();
@@ -5921,6 +5927,73 @@ fn the_picture_decoded_while_the_window_opens_is_the_one_the_first_frame_draws_a
 }
 
 #[test]
+fn a_section_menu_scrolls_inside_its_panel_and_names_the_focused_row() {
+    use crate::renderer::Draw;
+    let mut state = ready();
+    open_menu_row(&mut state, 11);
+    let rows = crate::settings_hub::ids(&state, crate::state::SYSTEM_SECTION);
+    // The caption beside the list says what the focused row holds.
+    let captions = |state: &State| -> Vec<String> {
+        scene(state)
+            .draw
+            .iter()
+            .filter_map(|d| match d {
+                Draw::Text(text, ..) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(
+        captions(&state)
+            .iter()
+            .any(|t| t == "Features you can switch off entirely")
+    );
+    // Down to the last row: the list scrolls under a clip, never over the navigation.
+    for _ in 0..rows.len() {
+        state.direction(Direction::Down, &controls(&state));
+        state.scroll = state.scroll_goal;
+    }
+    assert_eq!(state.focus, Target::Setting(*rows.last().unwrap()));
+    assert!(state.scroll > 0.);
+    let screen = scene(&state);
+    let last = screen
+        .controls
+        .iter()
+        .find(|c| c.target == state.focus)
+        .unwrap();
+    assert!(last.rect.y + last.rect.h <= 184. + 808. - 16.);
+    let clip = screen
+        .draw
+        .iter()
+        .find_map(|d| match d {
+            Draw::Clip(Some(r)) if r.y >= 184. => Some(*r),
+            _ => None,
+        })
+        .expect("the list is clipped to its panel");
+    assert!(clip.y + clip.h <= 184. + 808.);
+    // Right opens a page, and does nothing on a row that acts at once.
+    assert_eq!(state.focus, Target::Setting(5));
+    assert!(
+        state
+            .direction(Direction::Right, &controls(&state))
+            .is_empty()
+    );
+    assert_eq!(state.focus, Target::Setting(5));
+    // Left goes back to the section's row, as in every section; from the first row it and Up
+    // reach the Back arrow.
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
+    state.activate();
+    assert_eq!(state.focus, Target::Setting(rows[0]));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::SettingsBack);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(rows[0]));
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::SettingsBack);
+}
+
+#[test]
 fn system_rows_never_overlap_the_root_features() {
     let mut state = ready();
     state.open(2);
@@ -7646,8 +7719,7 @@ fn the_text_caret_blinks_only_while_a_field_is_typed_in() {
     let mut state = ready();
     assert_eq!(state.caret_shown(), None);
     assert_eq!(state.caret_wake(), None);
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     state.direction(Direction::Right, &controls(&state));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::GreetingName);
