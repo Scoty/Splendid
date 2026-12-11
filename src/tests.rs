@@ -1563,10 +1563,11 @@ fn unrelated_app_ids_and_titles_keep_their_installed_artwork() {
         ("com.example.browser", "Web Browser"),
         ("com.example.livetv", "Live TV"),
     ] {
+        // The title may still choose the Apps tab ("Plex" is streaming): see app_category.rs.
         let app = App::new(id, title);
         assert_eq!(
-            (app.brand.as_str(), app.category.as_str()),
-            ("generic", "Utilities"),
+            app.brand.as_str(),
+            "generic",
             "An unrelated application must not be rebranded: {id} / {title}"
         );
     }
@@ -1593,6 +1594,33 @@ fn curated_branding_does_not_use_title_words_or_partial_id_matches() {
             "Only an exact app ID may select curated artwork: {id} / {title}"
         );
     }
+}
+
+#[test]
+fn inventory_apps_get_their_tab_from_appinfo() {
+    let apps = normalize_apps(&json!([
+        {"id":"com.geforcenow.play","title":"NVIDIA GeForce® NOW™"},
+        {"id":"com.example.lander","title":"Lander","cloudgame_active":true},
+        {"id":"com.example.spin","title":"Neon Spin","vendor":"Sunny Games Ltd"},
+        {"id":"com.example.town","title":"Coin Town","appDescription":"A relaxing puzzle"},
+        {"id":"com.example.radio","title":"Radio Garden"},
+        {"id":"com.example.pluto","title":"Pluto TV"},
+        {"id":"com.example.notes","title":"Notes","appDescription":"Notes on your TV"}
+    ]))
+    .unwrap();
+    let tab = |id: &str| {
+        apps.iter()
+            .find(|app| app.id == id)
+            .map(|app| app.category.as_str())
+            .unwrap()
+    };
+    assert_eq!(tab("com.geforcenow.play"), "Gaming");
+    assert_eq!(tab("com.example.lander"), "Gaming");
+    assert_eq!(tab("com.example.spin"), "Gaming");
+    assert_eq!(tab("com.example.town"), "Gaming");
+    assert_eq!(tab("com.example.radio"), "Music");
+    assert_eq!(tab("com.example.pluto"), "Streaming");
+    assert_eq!(tab("com.example.notes"), "Utilities");
 }
 
 #[test]
