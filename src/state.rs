@@ -782,6 +782,9 @@ pub struct State {
     pub telemetry_cpu: std::collections::VecDeque<f64>,
     /// The safety net's state as published by the helper (`None` without root/helper).
     pub safety: Option<crate::safety_link::SafetyStatus>,
+    /// This launcher runs as the TV's Home (SAM started it under LG Home's id): Splendid is
+    /// Home, and the root helper that made it so is there. Opened as an app it is false.
+    pub as_home: bool,
     /// TV controls as last read (`None` until Settings › System › TV controls opened).
     pub tv: Option<crate::tv_controls::TvState>,
     /// Settings › System › Ambient light: PicCap and Hue Sync as last read.
@@ -998,6 +1001,7 @@ impl State {
             on_screen: true,
             telemetry_cpu: std::collections::VecDeque::new(),
             safety: None,
+            as_home: false,
             tv: None,
             ambient_light: None,
             ambient_light_busy: None,
