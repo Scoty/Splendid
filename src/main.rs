@@ -261,6 +261,17 @@ fn is_back_keycode(code: i32, webos: bool) -> bool {
     code == 461 || (webos && matches!(code, WEBOS_BACK_KEYCODE | WEBOS_NATIVE_BACK_KEYCODE))
 }
 
+/// Work on the UI thread at least this long in one go is logged: the screen did not move.
+const UI_STALL: Duration = Duration::from_millis(250);
+
+/// Logs `what` if it held the UI thread long enough to be seen (see `UI_STALL`).
+fn log_slow(what: &str, started: Instant) {
+    let took = started.elapsed();
+    if took >= UI_STALL / 2 {
+        eprintln!("Splendid UI thread: {what} took {} ms", took.as_millis());
+    }
+}
+
 fn effects(
     effects: Vec<Effect>,
     state: &mut State,
@@ -272,10 +283,12 @@ fn effects(
     for effect in effects {
         match effect {
             Effect::Save => {
+                let started = Instant::now();
                 if let Err(error) = storage::save(preferences, &state.preferences) {
                     eprintln!("{error}");
                     state.notify(state.preferences.language.t("savedError"));
                 }
+                log_slow("saving the preferences", started);
                 ready_flag(state);
             }
             Effect::Root(change) => platform.send(Request::Root(change)),
@@ -2688,6 +2701,7 @@ fn run() -> Result<(), String> {
         // Waking the TV counts as use: the idle power-off starts counting again, rather than
         // going on from before standby.
         let now = (Instant::now(), std::time::SystemTime::now());
+        let woke = now.0;
         let slept = now
             .1
             .duration_since(clocks.1)
@@ -4487,6 +4501,19 @@ fn run() -> Result<(), String> {
         } else {
             100
         };
+        // A screen that stops answering says so in the launcher log, with where it was.
+        let busy = woke.elapsed();
+        if busy >= UI_STALL && presented > 0 {
+            eprintln!(
+                "Splendid UI thread: busy {} ms in one go (page {:?}, settings {:?}, section {}, focus {:?}, last frame {:.0} ms)",
+                busy.as_millis(),
+                state.page,
+                state.settings_level,
+                state.section,
+                state.focus,
+                renderer.stats().cpu_submission_ms,
+            );
+        }
         heartbeat.tick(frame, visible);
         queued_event = events.wait_event_timeout(timeout);
     }
