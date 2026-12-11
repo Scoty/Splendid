@@ -226,7 +226,7 @@ one of the dev builds made for every change to `main` (untested; to go back, ins
 
 ### Manual (IPK)
 
-Download `uk.scoty.splendid_0.2.0_arm.ipk` from [Releases](../../releases) and install it with
+Download `uk.scoty.splendid_0.3.0_arm.ipk` from [Releases](../../releases) and install it with
 [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), LG Dev Manager or
 `ares-install`. On a rooted TV the players then come from Settings › System › Add-ons. Without
 root, install the web player (`uk.scoty.splendid.webplayer`, same release) and Splendid Player
