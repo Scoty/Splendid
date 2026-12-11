@@ -6991,6 +6991,33 @@ fn screensaver_page_sets_style_and_brightness_and_previews() {
     state.back();
     assert!(!state.saver_showing());
     assert_eq!(state.settings_level, SettingsLevel::Screensaver);
+    // LG's own screen saver has its rows here too, under its heading: whether it comes over a
+    // video wallpaper, and starting it now, which is the TV's to do with nothing read first.
+    assert!(shows(&state, "LG'S SCREEN SAVER"));
+    state.focus = Target::SaverRow(4);
+    assert!(state.preferences.tv_saver_handoff);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.tv_saver_handoff);
+    state.focus = Target::SaverRow(5);
+    assert!(state.tv.is_none());
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Tv(Some(crate::tv_controls::Change::screen_saver()))]
+    );
+    // The rows are the schema's Screensaver page in order, and no longer on TV controls.
+    let page: Vec<&str> =
+        splendid_protocol::settings::on_page(splendid_protocol::settings::Page::Screensaver)
+            .map(|s| s.id)
+            .collect();
+    let rows: Vec<&str> = (0..crate::screensaver::ROWS)
+        .map(|i| crate::screensaver::row(i).id)
+        .collect();
+    assert_eq!(page, rows);
+    assert!(crate::home_care::tv_page().all(|row| !matches!(
+        row,
+        crate::home_care::TvPageRow::Tv(s) | crate::home_care::TvPageRow::Home(s)
+            if rows.contains(&s.id)
+    )));
     // Not on screen (from the server page while an app is in front): refused.
     state.on_screen = false;
     let preview = splendid_protocol::settings::find("appearance.saver_preview").unwrap();

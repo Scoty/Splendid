@@ -11,12 +11,15 @@ use crate::state::{Effect, State};
 use splendid_protocol::settings::{self, Setting};
 use std::time::Instant;
 
-/// The page's rows, by the shared schema's ids.
-const IDS: [&str; 4] = [
+/// The page's rows, by the shared schema's ids (its Screensaver page): Splendid's screensaver,
+/// then LG's own screen saver, which the TV starts at its own time.
+const IDS: [&str; 6] = [
     "appearance.screensaver",
     "appearance.saver_style",
     "appearance.saver_brightness",
     "appearance.saver_preview",
+    "home.tv_saver_handoff",
+    "tv.screen_saver",
 ];
 pub const ROWS: usize = IDS.len();
 /// The Style row.
@@ -28,6 +31,10 @@ pub fn row(i: usize) -> &'static Setting {
 
 pub fn activate(state: &mut State, i: usize) -> Vec<Effect> {
     let setting = row(i);
+    // LG's own screen saver is the TV's to start.
+    if setting.tv_control() {
+        return state.tv_setting_activate(setting, &crate::state::Target::SaverRow(i));
+    }
     if matches!(setting.kind, settings::Kind::Action { .. }) {
         return match crate::shared_settings::set(state, setting, &serde_json::Value::Null) {
             Ok(effects) => effects,
@@ -69,7 +76,7 @@ pub fn drawn(state: &State) -> bool {
 
 /// A row's value, as the page shows it.
 pub fn value(state: &State, i: usize) -> String {
-    if i == ROWS - 1 {
+    if row(i).is_action() {
         return String::new();
     }
     crate::shared_settings::label(state, row(i))

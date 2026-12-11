@@ -315,23 +315,39 @@ impl State {
             }
             Some(TvPageRow::Home(setting)) => crate::shared_settings::activate(self, setting),
             Some(TvPageRow::Tv(setting)) => {
-                let Some(tv) = self.tv.clone() else {
-                    return vec![Effect::Tv(None)];
-                };
-                let Some(change) = tv.next_change(setting) else {
-                    return vec![];
-                };
-                if setting.destructive()
-                    && !self.confirmed(
-                        &Target::TvRow(index),
-                        &format!("Press OK again: {}", setting.name),
-                    )
-                {
-                    return vec![];
-                }
-                vec![Effect::Tv(Some(change))]
+                self.tv_setting_activate(setting, &Target::TvRow(index))
             }
         }
+    }
+
+    /// OK on one of the TV's own settings, on whichever page its row (`target`) is: the next
+    /// value, or the action, asked twice when it can't be undone. An action needs no reading of
+    /// the TV first.
+    pub fn tv_setting_activate(
+        &mut self,
+        setting: &'static Setting,
+        target: &Target,
+    ) -> Vec<Effect> {
+        let change = if setting.is_action() {
+            Change {
+                id: setting.id,
+                value: serde_json::Value::Null,
+            }
+        } else {
+            let Some(tv) = self.tv.as_ref() else {
+                return vec![Effect::Tv(None)];
+            };
+            let Some(change) = tv.next_change(setting) else {
+                return vec![];
+            };
+            change
+        };
+        if setting.destructive()
+            && !self.confirmed(target, &format!("Press OK again: {}", setting.name))
+        {
+            return vec![];
+        }
+        vec![Effect::Tv(Some(change))]
     }
 
     /// OK on "Remove app" in an app's menu: asks once more, then removes it.

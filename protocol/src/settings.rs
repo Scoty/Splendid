@@ -25,6 +25,7 @@ pub enum Page {
     General,
     Wallpaper,
     Appearance,
+    Screensaver,
     Widgets,
     HomeApps,
     Playback,
@@ -64,7 +65,13 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::Appearance,
         title: "Appearance",
         path: "Settings › Appearance",
-        summary: "Accent, fonts, motion, sounds and screensavers",
+        summary: "Accent, fonts, motion and sounds",
+    },
+    PageInfo {
+        page: Page::Screensaver,
+        title: "Screensaver",
+        path: "Settings › Appearance › Screensaver",
+        summary: "When Splendid's screensaver starts and how it looks, and LG's own screen saver",
     },
     PageInfo {
         page: Page::Widgets,
@@ -868,18 +875,18 @@ pub const SETTINGS: &[Setting] = &[
     )
     .group("SCREEN")
     .desc("Sharper text costs memory and start-up time; takes effect at the next start"),
+    // Screensaver: Splendid's, then LG's own, which comes at the TV's time whatever is chosen here.
     s(
         "appearance.screensaver",
-        Appearance,
+        Screensaver,
         "Start after",
         choice(SCREENSAVER_MINUTES),
         pref("/screensaver_minutes", Raw::Number(2)),
     )
-    .group("SCREENSAVER")
     .desc("Minutes without the remote before Splendid's screensaver starts on Home"),
     s(
         "appearance.saver_style",
-        Appearance,
+        Screensaver,
         "Style",
         choice(SAVER_STYLES),
         pref("/saver/style", Raw::Text("starfield")),
@@ -887,7 +894,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Wallpaper clears Home away; the others are drawn on black"),
     s(
         "appearance.saver_brightness",
-        Appearance,
+        Screensaver,
         "Brightness",
         Kind::Number {
             min: 20,
@@ -901,14 +908,32 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Of the drawn screensavers"),
     s(
         "appearance.saver_preview",
-        Appearance,
+        Screensaver,
         "Preview",
         action(None),
         Store::Action {
             by: Actor::Launcher,
         },
     )
+    .group("TRY IT")
     .desc("Shows the chosen drawn screensaver on the TV now; any key ends it"),
+    s(
+        "home.tv_saver_handoff",
+        Screensaver,
+        "TV screen saver over video",
+        TOGGLE,
+        pref("/tv_saver_handoff", Raw::Flag(true)),
+    )
+    .group("LG'S SCREEN SAVER")
+    .desc("Stops the video wallpaper and starts LG's saver at the TV's time"),
+    s(
+        "tv.screen_saver",
+        Screensaver,
+        "Start screen saver",
+        action(None),
+        Store::Action { by: Actor::Tv },
+    )
+    .desc("Shows LG's own screen saver now; any key ends it"),
     // Widgets
     s(
         "widgets.show_weather",
@@ -960,14 +985,6 @@ pub const SETTINGS: &[Setting] = &[
         pref("/pixel_shift", Raw::Flag(true)),
     )
     .desc("Moves Home by 2 px every 2 minutes to protect the panel"),
-    s(
-        "home.tv_saver_handoff",
-        HomeApps,
-        "TV screen saver over video",
-        TOGGLE,
-        pref("/tv_saver_handoff", Raw::Flag(true)),
-    )
-    .desc("Stops the video wallpaper and starts LG's saver at the TV's time"),
     s(
         "home.idle_off_hours",
         HomeApps,
@@ -1281,13 +1298,6 @@ pub const SETTINGS: &[Setting] = &[
         Store::Action { by: Actor::Tv },
     )
     .desc("Picture off, sound keeps playing · any key turns it on"),
-    s(
-        "tv.screen_saver",
-        TvControls,
-        "Start screen saver",
-        action(None),
-        Store::Action { by: Actor::Tv },
-    ),
     s(
         "tv.screen_shift",
         TvControls,
