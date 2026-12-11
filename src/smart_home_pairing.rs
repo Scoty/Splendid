@@ -147,28 +147,52 @@ fn token_form() -> Form {
         route: "/token".into(),
     }
 }
-/// The listener is strictly lifetime-scoped to the Connect screen.
+/// How long a QR code's sign-in answers: long enough to find a password and sign in on a phone.
+/// It ends sooner when its page closes or a new QR code replaces it.
+const LIFETIME: Duration = Duration::from_secs(600);
+
+/// The phone sign-in behind one QR code, on a thread of its own. Its listener lives as long as
+/// the QR code shows: until `canceled` (its page closed, a new QR code), signed in, or
+/// [`LIFETIME`]; then the TV is told the QR code is over.
 pub fn start(
     server: String,
+    session: u64,
     path: PathBuf,
     updates: Sender<Update>,
     commands: Sender<Command>,
     canceled: Arc<AtomicBool>,
-) {
+) -> thread::JoinHandle<()> {
     thread::spawn(move || {
+        // Two copies of Splendid (the app and Home) write to the same launcher log.
+        let tag = format!(
+            "Home Assistant sign-in {session} (pid {})",
+            std::process::id()
+        );
+        let ended = |message: &str| {
+            let _ = updates.send(Update::PairingEnded {
+                session,
+                message: message.into(),
+            });
+        };
         let Some(ip) = phone_link::lan_ip() else {
-            let _ = updates.send(Update::PairingError(
-                "TV has no local network address".into(),
-            ));
+            eprintln!("{tag}: no local network address");
+            ended("TV has no local network address");
             return;
         };
         let (listener, port) = match phone_link::bind_listener(&ip) {
             Ok(value) => value,
             Err(error) => {
-                let _ = updates.send(Update::PairingError(error));
+                eprintln!("{tag}: {error}");
+                ended(&error);
                 return;
             }
         };
+        if port != phone_link::FIRST_PORT {
+            eprintln!(
+                "{tag}: port {} is taken (another copy of Splendid signing in?), using {port}",
+                phone_link::FIRST_PORT
+            );
+        }
         let client_id = format!("http://{ip}:{port}/");
         let callback = format!("http://{ip}:{port}/auth/callback");
         let state = random_hex();
@@ -194,21 +218,27 @@ pub fn start(
                 Ok(server)
             });
         let fallback = fallback_session.url(&format!("http://{ip}:{port}"));
+        eprintln!(
+            "{tag}: QR code for {} answers at http://{ip}:{port}",
+            normalized.as_deref().unwrap_or("the token page only")
+        );
         let _ = updates.send(Update::QrReady {
+            session,
             authorize,
             fallback,
         });
         let begin = Instant::now();
         let mut incoming = phone_link::Incoming::new(listener);
-        while !canceled.load(Ordering::Relaxed) && begin.elapsed() < Duration::from_secs(300) {
+        while !canceled.load(Ordering::Relaxed) && begin.elapsed() < LIFETIME {
             let (mut stream, result) = match incoming.next() {
                 Ok(Some(ready)) => ready,
                 Ok(None) => {
                     thread::sleep(Duration::from_millis(75));
                     continue;
                 }
-                Err(_) => {
-                    let _ = updates.send(Update::PairingError("TV QR HTTP listener failed".into()));
+                Err(error) => {
+                    eprintln!("{tag}: the listener failed: {error}");
+                    ended("The TV stopped answering. Select New QR code.");
                     return;
                 }
             };
@@ -237,11 +267,13 @@ pub fn start(
                 match fallback_session.submit(&body) {
                     FormResult::Accepted(server, response) => {
                         phone_link::write_response(&mut stream, &response);
+                        eprintln!("{tag}: signed in with an access token");
                         let _ = commands.send(Command::CredentialsReady { server });
                         return;
                     }
                     FormResult::Rejected(message, response) => {
-                        let _ = updates.send(Update::PairingError(message));
+                        eprintln!("{tag}: access token refused: {message}");
+                        let _ = updates.send(Update::PairingError { session, message });
                         phone_link::write_response(&mut stream, &response);
                     }
                     FormResult::Page(response) => {
@@ -263,14 +295,17 @@ pub fn start(
                                         "<p>You can close this page.</p>",
                                     ),
                                 );
+                                eprintln!("{tag}: signed in");
                                 let _ = commands.send(Command::CredentialsReady {
                                     server: server.clone(),
                                 });
                                 return;
                             }
-                            let _ = updates.send(Update::PairingError(
-                                "Cannot save credentials securely".into(),
-                            ));
+                            eprintln!("{tag}: cannot save the sign-in");
+                            let _ = updates.send(Update::PairingError {
+                                session,
+                                message: "Cannot save credentials securely".into(),
+                            });
                             reply(
                                 &mut stream,
                                 "500 Internal Server Error",
@@ -278,7 +313,11 @@ pub fn start(
                             );
                         }
                         Err(error) => {
-                            let _ = updates.send(Update::PairingError(error.into()));
+                            eprintln!("{tag}: {error}");
+                            let _ = updates.send(Update::PairingError {
+                                session,
+                                message: error.into(),
+                            });
                             reply(
                                 &mut stream,
                                 "400 Bad Request",
@@ -306,10 +345,13 @@ pub fn start(
                 );
             }
         }
-        if !canceled.load(Ordering::Relaxed) {
-            let _ = updates.send(Update::QrExpired);
+        if canceled.load(Ordering::Relaxed) {
+            eprintln!("{tag}: ended (its page closed, or a new QR code replaced it)");
+        } else {
+            eprintln!("{tag}: expired after {} s", LIFETIME.as_secs());
+            ended("QR code expired. Select New QR code.");
         }
-    });
+    })
 }
 
 #[cfg(test)]

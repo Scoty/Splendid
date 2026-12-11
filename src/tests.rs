@@ -4811,16 +4811,19 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
         }
         effects
     }
-    let pairing = |server: &str| {
+    // The sign-in just started, with the QR code's session number.
+    let pairing = |state: &State, server: &str| {
         Effect::HomeAssistant(Command::BeginPairing {
             server: server.into(),
+            session: state.ha_pairing,
         })
     };
     let mut state = ready();
     state.preferences.smart_home.server_url.clear();
     state.open_setup(false);
     // After the weather: the phone sign-in starts, waiting for a server.
-    assert_eq!(go_to(&mut state, Step::HomeAssistant), vec![pairing("")]);
+    let effects = go_to(&mut state, Step::HomeAssistant);
+    assert_eq!(effects, vec![pairing(&state, "")]);
     assert_eq!(state.focus, Target::SetupHaAddress);
     assert_eq!(state.setup_position(Step::HomeAssistant), (5, 6));
     // An address typed on the keyboard; focus comes back to its row. on the keyboard, which comes back to its row.
@@ -4828,10 +4831,8 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
     assert!(state.activate().is_empty());
     assert!(state.text_input_active());
     state.text("http://192.0.2.20:8123");
-    assert_eq!(
-        state.finish_text_input(),
-        vec![pairing("http://192.0.2.20:8123")]
-    );
+    let effects = state.finish_text_input();
+    assert_eq!(effects, vec![pairing(&state, "http://192.0.2.20:8123")]);
     assert_eq!(state.focus, Target::SetupHaAddress);
     // Or a server found on the network: OK on it signs in to that one.
     let url = "http://192.0.2.10:8123";
@@ -4847,7 +4848,8 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
             .any(|c| c.target == Target::SetupHaServer(0))
     );
     state.focus = Target::SetupHaServer(0);
-    assert_eq!(state.activate(), vec![pairing(url)]);
+    let effects = state.activate();
+    assert_eq!(effects, vec![pairing(&state, url)]);
     assert_eq!(state.ha_address_draft, url);
     state.focus = Target::SetupHaToken;
     assert!(state.activate().is_empty());
@@ -5018,6 +5020,107 @@ fn the_home_assistant_step_says_it_is_searching_and_when_it_found_nothing() {
     state.preferences.reduced_motion = true;
     assert!(says(&state, "Searching for Home Assistant…"));
     assert!(state.ha_spinner().is_none());
+}
+
+#[test]
+fn only_the_qr_code_of_the_latest_sign_in_shows() {
+    use crate::smart_home::{Command, Update};
+    let qr = |session| Update::QrReady {
+        session,
+        authorize: Some("http://192.0.2.10:8123/auth/authorize?state=s".into()),
+        fallback: "http://192.0.2.92:47821/token?n=x".into(),
+    };
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.focus = Target::SmartConnect;
+    state.activate();
+    let first = state.ha_pairing;
+    state.accept_ha(qr(first));
+    assert!(!state.ha_qr.is_empty());
+    // A server chosen: the QR code shown goes at once, and the old sign-in's late QR code,
+    // errors or end are not taken (its listener is gone).
+    state.ha_servers.push(crate::smart_home::DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        ..Default::default()
+    });
+    state.focus = Target::SmartServer(0);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::HomeAssistant(Command::BeginPairing {
+            server: "http://192.0.2.10:8123".into(),
+            session: first + 1,
+        })]
+    );
+    assert!(state.ha_qr.is_empty());
+    state.accept_ha(qr(first));
+    state.accept_ha(Update::PairingEnded {
+        session: first,
+        message: "QR code expired. Select New QR code.".into(),
+    });
+    assert!(state.ha_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "Starting phone sign-in…");
+    // The new one's QR code shows; a failed attempt keeps it (it still answers)…
+    state.accept_ha(qr(first + 1));
+    assert!(!state.ha_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "Waiting for sign-in…");
+    state.accept_ha(Update::PairingError {
+        session: first + 1,
+        message: "Home Assistant refused the sign-in".into(),
+    });
+    assert!(!state.ha_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "Home Assistant refused the sign-in");
+    // …and its end takes it off the screen.
+    state.accept_ha(Update::PairingEnded {
+        session: first + 1,
+        message: "QR code expired. Select New QR code.".into(),
+    });
+    assert!(state.ha_qr.is_empty() && state.ha_fallback_qr.is_empty());
+    assert_eq!(state.ha_auth_status, "QR code expired. Select New QR code.");
+    // New QR code: a new sign-in for the same server.
+    state.focus = Target::SmartRetry;
+    assert_eq!(
+        state.activate(),
+        vec![Effect::HomeAssistant(Command::BeginPairing {
+            server: "http://192.0.2.10:8123".into(),
+            session: first + 2,
+        })]
+    );
+}
+
+#[test]
+fn back_on_the_home_assistant_step_the_chosen_server_gets_its_qr_code_again() {
+    use crate::setup::Step;
+    use crate::smart_home::Command;
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    state.open_setup(false);
+    while state.setup.as_ref().map(|s| s.step) != Some(Step::HomeAssistant) {
+        state.focus = Target::SetupNext;
+        state.activate();
+    }
+    state.ha_servers.push(crate::smart_home::DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        ..Default::default()
+    });
+    state.focus = Target::SetupHaServer(0);
+    state.activate();
+    state.focus = Target::SetupNext;
+    assert!(
+        state
+            .activate()
+            .contains(&Effect::HomeAssistant(Command::EndPairing))
+    );
+    state.focus = Target::SetupBack;
+    let effects = state.activate();
+    assert_eq!(
+        effects,
+        vec![Effect::HomeAssistant(Command::BeginPairing {
+            server: "http://192.0.2.10:8123".into(),
+            session: state.ha_pairing,
+        })]
+    );
 }
 
 #[test]

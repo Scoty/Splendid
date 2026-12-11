@@ -408,16 +408,14 @@ impl State {
     }
 
     /// The Home Assistant step starts the phone sign-in as Settings › Smart Home › Connect does:
-    /// a QR code once a server is chosen, or the token page's.
+    /// a QR code once a server is chosen (the one chosen before, back on the step), or the
+    /// token page's.
     fn setup_ha_begin(&mut self) -> Vec<Effect> {
-        self.ha_address_draft = self.preferences.smart_home.server_url.clone();
+        if self.ha_address_draft.trim().is_empty() {
+            self.ha_address_draft = self.preferences.smart_home.server_url.clone();
+        }
         self.ha_token_qr = false;
-        self.ha_auth_status = "Starting phone sign-in…".into();
-        self.ha_qr.clear();
-        self.ha_fallback_qr.clear();
-        vec![Effect::HomeAssistant(Command::BeginPairing {
-            server: self.ha_address_draft.clone(),
-        })]
+        vec![self.ha_begin_pairing()]
     }
 
     /// Signed in to Home Assistant while the setup is open: on its step, Continue is next.
@@ -770,12 +768,7 @@ impl State {
                     return Some(vec![]);
                 };
                 self.ha_address_draft = server.url.clone();
-                self.ha_auth_status = "Starting phone sign-in…".into();
-                self.ha_qr.clear();
-                self.ha_fallback_qr.clear();
-                vec![Effect::HomeAssistant(Command::BeginPairing {
-                    server: self.ha_address_draft.clone(),
-                })]
+                vec![self.ha_begin_pairing()]
             }
             Target::SetupHaAddress => {
                 self.open_keyboard(TextField::HomeAddress);
@@ -785,14 +778,7 @@ impl State {
                 self.ha_token_qr = !self.ha_token_qr;
                 vec![]
             }
-            Target::SetupHaRetry => {
-                self.ha_auth_status = "Starting phone sign-in…".into();
-                self.ha_qr.clear();
-                self.ha_fallback_qr.clear();
-                vec![Effect::HomeAssistant(Command::BeginPairing {
-                    server: self.ha_address_draft.clone(),
-                })]
-            }
+            Target::SetupHaRetry => vec![self.ha_begin_pairing()],
             Target::SetupHaTab => {
                 self.preferences.smart_home.show_tab = !self.preferences.smart_home.show_tab;
                 vec![Effect::Save]

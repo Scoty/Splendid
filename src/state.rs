@@ -746,6 +746,8 @@ pub struct State {
     pub ha_searching: Option<bool>,
     /// Whether discovery was last asked to run (see `ha_discovery_change`).
     ha_discovery_on: bool,
+    /// The phone sign-in whose QR code shows: updates from an older one are left out.
+    pub ha_pairing: u64,
     pub ha_detail: Option<String>,
     /// The camera whose long-press menu (Hide/Show camera) is open.
     pub ha_camera_menu: Option<String>,
@@ -974,6 +976,7 @@ impl State {
             ha_auth_status: String::new(),
             ha_searching: None,
             ha_discovery_on: false,
+            ha_pairing: 0,
             ha_detail: None,
             ha_camera_menu: None,
             ha_scene_fired: None,
@@ -1256,6 +1259,21 @@ impl State {
             .map(|e| e.id.clone())
             .collect()
     }
+    /// Starts the phone sign-in for `ha_address_draft` with a QR code of its own. The QR code
+    /// shown goes at once (its sign-in ends), and only the new one's QR code and messages are
+    /// taken from here on.
+    pub(crate) fn ha_begin_pairing(&mut self) -> Effect {
+        self.ha_pairing += 1;
+        self.ha_auth_status = "Starting phone sign-in…".into();
+        self.ha_qr.clear();
+        self.ha_fallback_qr.clear();
+        self.dirty = true;
+        Effect::HomeAssistant(crate::smart_home::Command::BeginPairing {
+            server: self.ha_address_draft.clone(),
+            session: self.ha_pairing,
+        })
+    }
+
     /// Home Assistant is looked for on the network only while a page needs it: the setup, from
     /// its start until its Home Assistant step is passed (so a server is usually found before
     /// the step shows), and Settings › Smart Home › Connect. Not once signed in.
@@ -1321,9 +1339,16 @@ impl State {
                 self.ha_entities = entities;
             }
             crate::smart_home::Update::Connected => self.ha_online = true,
+            // A QR code that was replaced (or whose page closed) is not shown again: its
+            // listener is gone, and a phone that scanned it would find nothing.
+            crate::smart_home::Update::QrReady { session, .. }
+            | crate::smart_home::Update::PairingError { session, .. }
+            | crate::smart_home::Update::PairingEnded { session, .. }
+                if session != self.ha_pairing => {}
             crate::smart_home::Update::QrReady {
                 authorize,
                 fallback,
+                ..
             } => {
                 self.ha_qr = authorize
                     .as_deref()
@@ -1336,13 +1361,13 @@ impl State {
                     "Waiting for sign-in…".into()
                 };
             }
-            crate::smart_home::Update::QrExpired => {
-                self.ha_auth_status = "QR expired. Select Show new QR.".into();
+            crate::smart_home::Update::PairingEnded { message, .. } => {
+                self.ha_auth_status = message;
                 self.ha_qr.clear();
                 self.ha_fallback_qr.clear();
             }
-            crate::smart_home::Update::PairingError(reason) => {
-                self.ha_auth_status = reason;
+            crate::smart_home::Update::PairingError { message, .. } => {
+                self.ha_auth_status = message;
             }
             crate::smart_home::Update::Authorized { server } => {
                 self.preferences.smart_home.server_url = server;
@@ -4198,11 +4223,7 @@ impl State {
                 self.ha_address_draft = self.preferences.smart_home.server_url.clone();
                 return vec![];
             }
-            return vec![Effect::HomeAssistant(
-                crate::smart_home::Command::BeginPairing {
-                    server: self.ha_address_draft.clone(),
-                },
-            )];
+            return vec![self.ha_begin_pairing()];
         }
         if self.keyboard_field == TextField::Name {
             let name = std::mem::take(&mut self.greeting_name_draft);
@@ -5059,40 +5080,19 @@ impl State {
                 self.subpage = Some(Subpage::SmartConnect);
                 self.ha_address_draft = self.preferences.smart_home.server_url.clone();
                 self.ha_token_qr = false;
-                self.ha_auth_status = "Starting phone sign-in…".into();
-                self.ha_qr.clear();
-                self.ha_fallback_qr.clear();
                 self.focus = Target::SmartAddress;
-                return vec![Effect::HomeAssistant(
-                    crate::smart_home::Command::BeginPairing {
-                        server: self.ha_address_draft.clone(),
-                    },
-                )];
+                return vec![self.ha_begin_pairing()];
             }
             Target::SmartServer(index) => {
                 if let Some(server) = self.ha_servers.get(index) {
                     self.ha_address_draft = server.url.clone();
                     self.focus = Target::SmartRetry;
-                    self.ha_auth_status = "Starting phone sign-in…".into();
-                    return vec![Effect::HomeAssistant(
-                        crate::smart_home::Command::BeginPairing {
-                            server: self.ha_address_draft.clone(),
-                        },
-                    )];
+                    return vec![self.ha_begin_pairing()];
                 }
             }
             Target::SmartAddress => self.open_keyboard(TextField::HomeAddress),
             Target::SmartFallback => self.ha_token_qr = !self.ha_token_qr,
-            Target::SmartRetry => {
-                self.ha_auth_status = "Starting phone sign-in…".into();
-                self.ha_qr.clear();
-                self.ha_fallback_qr.clear();
-                return vec![Effect::HomeAssistant(
-                    crate::smart_home::Command::BeginPairing {
-                        server: self.ha_address_draft.clone(),
-                    },
-                )];
-            }
+            Target::SmartRetry => return vec![self.ha_begin_pairing()],
             Target::SmartSignOut => {
                 if !self.ha_signout_armed {
                     self.ha_signout_armed = true;
