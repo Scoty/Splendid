@@ -37,6 +37,8 @@ pub const CAMERA_WAIT: f32 = 8.;
 pub const SCENE_FIRED: f32 = 2.;
 pub const SMART_REVEAL_TOP: f32 = 186.;
 pub const SYSTEM_SECTION: usize = 5;
+/// Settings › Wallpaper › Play Videos Full Screen (the video library's own app).
+pub const FULL_SCREEN_VIDEOS_ROW: usize = 8;
 /// Settings › Appearance › Reduced motion.
 pub const REDUCED_MOTION_ROW: usize = 2;
 /// Settings › General › Run setup again.
@@ -5656,7 +5658,9 @@ impl State {
                         self.settings_push(SettingsLevel::Playback, Target::PlaybackRow(0));
                         return vec![];
                     }
-                    8 => return vec![Effect::Launch("uk.scoty.splendid.aerials".into())],
+                    FULL_SCREEN_VIDEOS_ROW => {
+                        return vec![Effect::Launch("uk.scoty.splendid.aerials".into())];
+                    }
                     RUN_SETUP_ROW => {
                         self.open_setup(true);
                         return vec![];

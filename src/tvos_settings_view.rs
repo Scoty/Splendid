@@ -636,7 +636,7 @@ fn root(out: &mut Scene, state: &State, assets: &Assets) {
     }
 }
 fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
-    let h = 640.;
+    let h = 732.;
     panels(out, h);
     let selected = crate::video_catalog::selected(&state.preferences.video_excluded);
     let items = [
@@ -681,6 +681,13 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
             false,
         ),
         (Target::VideoNext, "Play Next Clip", String::new(), true),
+        // The same clips in their own app, with nothing over them.
+        (
+            Target::Setting(crate::state::FULL_SCREEN_VIDEOS_ROW),
+            "Play Videos Full Screen",
+            String::new(),
+            true,
+        ),
     ];
     for (i, (target, name, value, arrow)) in items.into_iter().enumerate() {
         cell(
@@ -699,7 +706,7 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
             },
         );
     }
-    let help_y = list_cell(5).y;
+    let help_y = list_cell(6).y;
     out.shape(
         Rect::new(RIGHT + S24, help_y, WIDTH - S48, 120.),
         CELL_RADIUS,

@@ -47,7 +47,6 @@ pub fn ids(state: &State, section: usize) -> Vec<usize> {
                 15,
                 3,
                 7,
-                8,
                 5,
             ];
             // Shown only when the Homebrew Channel has root.
@@ -134,11 +133,6 @@ fn row(state: &State, id: usize) -> Row {
             "The line under the clock, and your name",
         ),
         7 => plain("Original LG Home", None, "Opens LG's own Home"),
-        8 => plain(
-            "Video library · full screen",
-            None,
-            "Plays the wallpaper videos full screen",
-        ),
         9 => Row {
             heading: Some("ROOT FEATURES"),
             desc: Some("Instead of the last input or LG Home"),

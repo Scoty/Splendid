@@ -759,6 +759,34 @@ fn photo_list_moves_by_row_and_left_goes_back() {
 }
 
 #[test]
+fn wallpaper_plays_its_videos_full_screen_from_its_own_page() {
+    use crate::state::FULL_SCREEN_VIDEOS_ROW;
+    let mut state = ready();
+    state.open(2);
+    state.focus = Target::Sidebar(1);
+    state.activate();
+    // Under Play Next Clip, inside the panel; no longer a row of System.
+    state.focus = Target::VideoNext;
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(FULL_SCREEN_VIDEOS_ROW));
+    let row = controls(&state)
+        .into_iter()
+        .find(|c| c.target == state.focus)
+        .unwrap();
+    assert!(row.rect.y + row.rect.h <= 184. + 732. - 32.);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch("uk.scoty.splendid.aerials".into())]
+    );
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::VideoNext);
+    assert!(
+        !crate::settings_hub::ids(&state, crate::state::SYSTEM_SECTION)
+            .contains(&FULL_SCREEN_VIDEOS_ROW)
+    );
+}
+
+#[test]
 fn wallpaper_menu_reaches_the_photo_list_from_the_remote() {
     use crate::state::SettingsLevel;
     let mut state = ready();
@@ -1235,7 +1263,7 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
         assert_eq!(state.focus, Target::Setting(target));
     }
     assert_eq!(state.activate(), vec![Effect::Reload]);
-    for target in [7, 8, 5] {
+    for target in [7, 5] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(target));
     }
