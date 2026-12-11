@@ -205,7 +205,7 @@ Splendid as Home and for some TV controls; everything else works on developer-mo
 Add this repository in Homebrew Channel › Settings › Repositories, for this version:
 
 ```text
-https://github.com/Scoty/Splendid/releases/download/v0.2.0/repo.json
+https://github.com/Scoty/Splendid/releases/download/v0.3.0/repo.json
 ```
 
 or this one, to follow every release:
