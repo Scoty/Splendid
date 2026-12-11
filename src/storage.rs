@@ -376,7 +376,14 @@ pub fn take_hand_over(dir: &Path, preferences: &Path) -> Option<String> {
     let folder = fs::symlink_metadata(dir).ok()?;
     // Only the helper's own (root's; only root can write the run directory on the TV).
     #[cfg(all(unix, feature = "webos"))]
-    let theirs = std::os::unix::fs::MetadataExt::uid(&folder) != 0;
+    let theirs = {
+        // Tests make the folder as whoever runs them.
+        #[cfg(test)]
+        let root = unsafe { libc::geteuid() };
+        #[cfg(not(test))]
+        let root = 0;
+        std::os::unix::fs::MetadataExt::uid(&folder) != root
+    };
     #[cfg(not(all(unix, feature = "webos")))]
     let theirs = false;
     if !folder.is_dir() || theirs {
