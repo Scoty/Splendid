@@ -6359,6 +6359,23 @@ impl State {
             })
     }
 
+    /// Whether anything on screen may show Home Assistant's states: its tab, Settings (its
+    /// pages list the entities), the setup, a camera or an entity opened, a block opened or
+    /// edited, or Home with a Smart Home block. Otherwise (Home without one, Apps, another app in
+    /// front) the live connection keeps the states without passing each change on, so a busy
+    /// house no longer rebuilds them and redraws the screen several times a second for nothing.
+    pub fn ha_states_shown(&self, visible: bool) -> bool {
+        visible
+            && (matches!(self.page, Page::SmartHome | Page::Settings)
+                || self.setup.is_some()
+                || self.ha_camera.is_some()
+                || self.ha_detail.is_some()
+                || self.widget_detail.is_some()
+                || self.widget_edit.is_some()
+                || (self.page == Page::Home
+                    && self.preferences.widgets.uses(crate::widgets::Kind::Smart)))
+    }
+
     /// The interface is away or on its way out.
     pub fn ambient_on(&self) -> bool {
         self.ambient.is_some_and(|(on, _)| on)

@@ -134,10 +134,20 @@ struct Call {
     service: String,
     data: Value,
 }
+/// Changes are passed on to the screen at most this often while something shows Home
+/// Assistant's states (a change after a quiet second goes at once): a busy house (power meters,
+/// sensors) sends several a second, and each one passed on rebuilds every entity here, then the
+/// panels and the whole screen on the UI thread (18 ms on a desktop core for 1000 entities, several
+/// times that on a TV's).
+pub const PASS_EVERY: Duration = Duration::from_secs(1);
+
 pub struct LiveService {
     stop: Option<Arc<AtomicBool>>,
     commands: Option<Sender<Call>>,
     online: Arc<AtomicBool>,
+    /// Something on screen shows the states (`State::ha_states_shown`). While nothing does, the
+    /// connection keeps them up to date without passing every change on.
+    shown: Arc<AtomicBool>,
 }
 impl LiveService {
     pub fn new() -> Self {
@@ -145,7 +155,13 @@ impl LiveService {
             stop: None,
             commands: None,
             online: Arc::new(AtomicBool::new(false)),
+            shown: Arc::new(AtomicBool::new(false)),
         }
+    }
+    /// Whether something on screen shows the states now; a change kept back is passed on as
+    /// soon as it does.
+    pub fn show(&self, shown: bool) {
+        self.shown.store(shown, Ordering::Relaxed);
     }
     pub fn connected(&self) -> bool {
         self.online.load(Ordering::Relaxed)
@@ -164,7 +180,8 @@ impl LiveService {
         self.stop = Some(stop.clone());
         self.commands = Some(tx);
         let online = self.online.clone();
-        thread::spawn(move || run(server, token, updates, rx, stop, online));
+        let shown = self.shown.clone();
+        thread::spawn(move || run(server, token, updates, rx, stop, online, shown));
     }
     pub fn call(&self, entity_id: String, service: String, data: Value) -> bool {
         if !self.connected() {
@@ -301,6 +318,34 @@ fn update_entities(data: &Value, entities: &mut HashMap<String, Value>) -> bool 
     }
     changed
 }
+/// When the states, changed, are passed on to the screen (see [`PASS_EVERY`]).
+#[derive(Default)]
+struct Held {
+    /// A change not passed on yet.
+    changed: bool,
+    passed: Option<Instant>,
+}
+impl Held {
+    fn changed(&mut self) {
+        self.changed = true;
+    }
+    /// Whether to pass the states on now: something changed, something on screen shows them,
+    /// and the last time was [`PASS_EVERY`] ago. Checked after every message and at every read
+    /// timeout (350 ms), so a change kept back goes out at most about a third of a second late.
+    fn due(&mut self, shown: bool, now: Instant) -> bool {
+        if !self.changed
+            || !shown
+            || self
+                .passed
+                .is_some_and(|at| now.saturating_duration_since(at) < PASS_EVERY)
+        {
+            return false;
+        }
+        self.changed = false;
+        self.passed = Some(now);
+        true
+    }
+}
 fn broadcast_entities(
     entities: &HashMap<String, Value>,
     rooms: &Registry,
@@ -319,6 +364,7 @@ fn run(
     calls: Receiver<Call>,
     stop: Arc<AtomicBool>,
     online: Arc<AtomicBool>,
+    shown: Arc<AtomicBool>,
 ) {
     let address = socket_address(&server);
     let mut delay = 1u64;
@@ -336,10 +382,14 @@ fn run(
             let mut next_id = 10u64;
             let mut last_ping = Instant::now();
             let mut last_receive = Instant::now();
+            let mut held = Held::default();
             loop {
                 if stop.load(Ordering::Relaxed) {
                     let _ = socket.close(None);
                     break;
+                }
+                if held.due(shown.load(Ordering::Relaxed), Instant::now()) {
+                    broadcast_entities(&entities, &rooms, &updates);
                 }
                 if authenticated {
                     while let Ok(call) = calls.try_recv() {
@@ -419,7 +469,7 @@ fn run(
                     }
                     "event" if value.get("id").and_then(Value::as_u64) == Some(1) => {
                         if update_entities(&value["event"], &mut entities) {
-                            broadcast_entities(&entities, &rooms, &updates);
+                            held.changed();
                         }
                     }
                     "result" => {
@@ -438,7 +488,7 @@ fn run(
                                 rooms.update(id, &value["result"]);
                             }
                             if (2..=5).contains(&id) {
-                                broadcast_entities(&entities, &rooms, &updates);
+                                held.changed();
                             }
                         }
                     }
@@ -472,6 +522,100 @@ fn refused_wait(refused: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn held_changes_go_out_while_shown_and_at_most_every_pass_interval() {
+        let start = Instant::now();
+        let mut held = Held::default();
+        assert!(!held.due(true, start), "nothing changed");
+        held.changed();
+        assert!(!held.due(false, start), "nothing shows the states");
+        assert!(
+            held.due(true, start),
+            "shown again: the kept change goes out"
+        );
+        held.changed();
+        assert!(
+            !held.due(true, start + PASS_EVERY / 2),
+            "too soon after the last"
+        );
+        assert!(held.due(true, start + PASS_EVERY));
+        assert!(!held.due(true, start + PASS_EVERY * 3), "passed on once");
+    }
+
+    /// Against a stand-in Home Assistant on this machine: a busy house's changes are not passed on
+    /// while nothing shows them, the latest goes out once something does, and a burst goes out as
+    /// a few updates, not one each.
+    #[test]
+    fn a_busy_house_is_passed_on_only_while_shown_and_put_together() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (bursts, burst) = mpsc::channel::<u32>();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            let say = |ws: &mut tungstenite::WebSocket<TcpStream>, value: Value| {
+                ws.send(Message::text(value.to_string())).unwrap();
+            };
+            say(&mut ws, json!({"type":"auth_required"}));
+            let _auth = ws.read().unwrap();
+            say(&mut ws, json!({"type":"auth_ok"}));
+            say(
+                &mut ws,
+                json!({"id":2,"type":"result","success":true,
+                       "result":[{"entity_id":"sensor.power","state":"0","attributes":{}}]}),
+            );
+            let mut watts = 0;
+            for events in burst {
+                for _ in 0..events {
+                    watts += 1;
+                    say(
+                        &mut ws,
+                        json!({"id":1,"type":"event",
+                               "event":{"c":{"sensor.power":{"+":{"s":watts.to_string()}}}}}),
+                    );
+                }
+            }
+        });
+        let (updates, screen) = mpsc::channel();
+        let mut live = LiveService::new();
+        live.connect(format!("http://127.0.0.1:{port}"), "token".into(), updates);
+        let states = |within: Duration| -> Vec<Vec<Entity>> {
+            let until = Instant::now() + within;
+            let mut seen = vec![];
+            while let Ok(update) =
+                screen.recv_timeout(until.saturating_duration_since(Instant::now()))
+            {
+                if let Update::States(entities) = update {
+                    seen.push(entities);
+                }
+            }
+            seen
+        };
+        // Nothing shows Home Assistant: the first states and 30 changes stay here.
+        bursts.send(30).unwrap();
+        assert!(states(Duration::from_millis(1200)).is_empty());
+        // Something shows them: the latest goes out, once.
+        live.show(true);
+        let passed = states(Duration::from_millis(1200));
+        assert_eq!(passed.len(), 1);
+        assert_eq!(passed[0][0].state, "30");
+        // A burst of 40 while shown: a few updates (one per `PASS_EVERY` at most), the last one
+        // the latest.
+        let sent = Instant::now();
+        bursts.send(40).unwrap();
+        let passed = states(PASS_EVERY * 2 + Duration::from_millis(500));
+        let most = (sent.elapsed().as_millis() / PASS_EVERY.as_millis()) as usize + 1;
+        assert!(
+            (1..=most).contains(&passed.len()),
+            "{} updates for 40 changes",
+            passed.len()
+        );
+        assert_eq!(passed.last().unwrap()[0].state, "70");
+        live.stop();
+        drop(bursts);
+        server.join().unwrap();
+    }
     #[test]
     fn a_refused_token_waits_minutes() {
         assert_eq!(refused_wait(1), 60);

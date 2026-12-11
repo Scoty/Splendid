@@ -190,6 +190,9 @@ pub enum Command {
     Disconnect,
     View {
         visible: bool,
+        /// Something on screen shows the states (`State::ha_states_shown`): changes are passed
+        /// on only then.
+        live: bool,
         fullscreen: Option<String>,
         /// The cameras the tab shows, in order.
         cameras: Vec<String>,
@@ -383,10 +386,12 @@ impl Service {
                     }
                     Ok(Command::View {
                         visible: show,
+                        live,
                         fullscreen: camera,
                         cameras,
                         hidden,
                     }) => {
+                        websocket.show(live);
                         visible = show;
                         fullscreen = camera;
                         shown_cameras = cameras;

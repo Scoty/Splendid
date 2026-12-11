@@ -1981,7 +1981,7 @@ fn scripted_click(
 }
 
 /// (visible, fullscreen camera, live cameras, hidden cameras) last sent to Smart Home.
-type HaView = (bool, Option<String>, Vec<String>, Vec<String>);
+type HaView = (bool, Option<String>, Vec<String>, Vec<String>, bool);
 
 fn run() -> Result<(), String> {
     let startup = Instant::now();
@@ -2819,10 +2819,12 @@ fn run() -> Result<(), String> {
                 .map(|e| e.id.clone())
                 .collect::<Vec<_>>(),
             state.preferences.smart_home.hidden_cameras.clone(),
+            state.ha_states_shown(visible),
         );
         if last_ha_view.as_ref() != Some(&ha_view) {
             home_service.send(smart_home::Command::View {
                 visible: ha_view.0,
+                live: ha_view.4,
                 fullscreen: ha_view.1.clone(),
                 cameras: ha_view.2.clone(),
                 hidden: ha_view.3.clone(),
