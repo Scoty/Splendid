@@ -3522,9 +3522,13 @@ fn run() -> Result<(), String> {
                         }
                         profile.pause();
                     }
-                    WindowEvent::FocusLost => press = None,
+                    WindowEvent::FocusLost => {
+                        press = None;
+                        state.focused = false;
+                    }
                     WindowEvent::Shown | WindowEvent::Restored | WindowEvent::FocusGained => {
                         let was_hidden = !visible;
+                        let was_away = was_hidden || !state.focused;
                         visible = true;
                         if let Some(at) = relaunched_hidden.take() {
                             eprintln!(
@@ -3533,8 +3537,13 @@ fn run() -> Result<(), String> {
                             );
                         }
                         state.on_screen = true;
-                        // Back in front (from an app or the TV's screen saver) counts as use.
-                        state.input_seen();
+                        // Back in front (from an app or the TV's screen saver) counts as use,
+                        // and Home comes back as it was: never a screensaver on the way back.
+                        if was_away {
+                            state.back_in_front();
+                        } else {
+                            state.input_seen();
+                        }
                         state.dirty = true;
                         if webos {
                             pending.push(Effect::Refresh);

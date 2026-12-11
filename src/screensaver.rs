@@ -156,6 +156,17 @@ impl State {
         }
     }
 
+    /// Splendid's window is back in front after an app, an input or LG's screen saver: that
+    /// counts as use, and Home shows as it was at once, with no saver and nothing cleared away.
+    pub fn back_in_front(&mut self) {
+        self.input_seen();
+        if self.ambient.is_some() || self.saver.is_some() {
+            self.ambient = None;
+            self.saver = None;
+            self.dirty = true;
+        }
+    }
+
     /// Clears a faded-out saver; ends one a player or the setup has come over.
     pub fn saver_tick(&mut self) {
         if self.saver.is_none() {
