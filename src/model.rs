@@ -20,9 +20,10 @@ pub const BACKGROUNDS: [(&str, &str); 9] = [
     ("northern-lights", "Northern lights"),
 ];
 
-// Generic fallbacks use delimited words, so "game" does not match "endgame".
+// Generic artwork uses delimited words, so "game" does not match "endgame".
 // Non-ASCII bytes count as boundaries for localized titles. Curated vector
-// branding is selected separately by exact ID in branding.rs.
+// branding is selected separately by exact ID in branding.rs; the Apps tab
+// comes from app_category.rs.
 fn contains_word(haystack: &str, needle: &str) -> bool {
     let bytes = haystack.as_bytes();
     haystack.match_indices(needle).any(|(start, matched)| {
@@ -45,27 +46,29 @@ pub struct App {
 
 impl App {
     pub fn new(id: &str, title: &str) -> Self {
+        Self::with_hints(id, title, crate::app_category::Hints::default())
+    }
+
+    /// An app as the TV lists it, with what its `appinfo.json` says about it (vendor,
+    /// description, game controller) to choose its Apps tab.
+    pub fn with_hints(id: &str, title: &str, hints: crate::app_category::Hints) -> Self {
         let identity = format!("{id} {title}").to_lowercase();
         let generic = [
-            ("kodi", "kodi", "Streaming"),
-            ("litefin", "generic", "Streaming"),
-            ("moonlight", "gaming", "Gaming"),
-            ("limelight", "gaming", "Gaming"),
-            ("game", "gaming", "Gaming"),
-            ("hbchannel", "homebrew", "Utilities"),
+            ("kodi", "kodi"),
+            ("moonlight", "gaming"),
+            ("limelight", "gaming"),
+            ("game", "gaming"),
+            ("hbchannel", "homebrew"),
         ]
         .into_iter()
-        .find_map(|(needle, brand, category)| {
-            contains_word(&identity, needle).then_some((brand, category))
-        })
-        .unwrap_or(("generic", "Utilities"));
-        let (brand, category) =
-            crate::branding::for_app(id).map_or(generic, |brand| (brand.key, brand.category));
+        .find_map(|(needle, brand)| contains_word(&identity, needle).then_some(brand))
+        .unwrap_or("generic");
+        let brand = crate::branding::for_app(id).map_or(generic, |brand| brand.key);
         Self {
             id: id.into(),
             title: title.into(),
             brand: brand.into(),
-            category: category.into(),
+            category: crate::app_category::category(id, title, hints).into(),
             icon: None,
         }
     }

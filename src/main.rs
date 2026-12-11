@@ -2,6 +2,7 @@ mod addons;
 mod aerial_video;
 mod ambient;
 mod app_artwork;
+mod app_category;
 mod branding;
 mod continue_watching;
 mod diagnostics;

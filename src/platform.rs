@@ -993,7 +993,11 @@ pub fn normalize_apps(raw: &Value) -> Result<Vec<App>, String> {
         {
             continue;
         }
-        let mut app = App::new(id, &title(entry.get("title").and_then(Value::as_str), id));
+        let mut app = App::with_hints(
+            id,
+            &title(entry.get("title").and_then(Value::as_str), id),
+            crate::app_category::Hints::from_appinfo(entry),
+        );
         app.icon = Some(app_artwork::Source::new(id, entry));
         apps.push(app);
     }
