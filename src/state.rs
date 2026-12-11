@@ -21,6 +21,12 @@ pub use album::AlbumCard;
 pub mod movie;
 pub use movie::MovieCard;
 
+/// HDMI signal checks (`State::signals_every`): this often while Home is in use, …
+pub const SIGNALS_IN_USE: Duration = Duration::from_secs(4);
+/// … and this often once Home sat [`SIGNALS_AWAKE`] without a key.
+pub const SIGNALS_IDLE: Duration = Duration::from_secs(30);
+pub const SIGNALS_AWAKE: Duration = Duration::from_secs(60);
+
 /// Cross-fade from a clip's first-frame still to the live hardware plane.
 /// The still matches the first frame, so the fade only hides the plane's
 /// first-frame latency and stays short enough not to ghost over motion.
@@ -6294,6 +6300,38 @@ impl State {
             && !self.tv_covered
             && !self.rested
             && self.last_input.elapsed() < crate::weather_sky::AWAKE
+    }
+
+    /// How often Home asks the TV which inputs carry a picture (an input set to Auto shows only
+    /// then): every 4 s while someone uses Home, every 30 s once it sat a minute without a key
+    /// (a box switched on from its own remote still shows up), and never while nothing of Home
+    /// can be seen (LG's or Splendid's screen saver over it) or no input is on Auto. Each ask is a
+    /// root shell and a `luna-send` through the Homebrew Channel.
+    pub fn signals_every(&self) -> Option<Duration> {
+        let auto = self.inventory.inputs.iter().any(|input| {
+            input.id.starts_with("com.webos.app.hdmi")
+                && self
+                    .preferences
+                    .input_modes
+                    .get(&input.id)
+                    .copied()
+                    .unwrap_or_default()
+                    == crate::model::InputMode::Auto
+        });
+        if self.page != Page::Home
+            || !auto
+            || self.tv_covered
+            || self.rested
+            || self.ambient_on()
+            || self.saver.is_some()
+        {
+            return None;
+        }
+        Some(if self.last_input.elapsed() < SIGNALS_AWAKE {
+            SIGNALS_IN_USE
+        } else {
+            SIGNALS_IDLE
+        })
     }
 
     /// The TV's power state, read while Splendid draws on its own past LG's screen-saver time.

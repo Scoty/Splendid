@@ -3250,9 +3250,10 @@ fn run() -> Result<(), String> {
         }
         if webos
             && visible
-            && state.page == state::Page::Home
             && !signals_pending
-            && signals_at.elapsed() >= Duration::from_secs(4)
+            && state
+                .signals_every()
+                .is_some_and(|every| signals_at.elapsed() >= every)
         {
             signals_at = Instant::now();
             signals_pending = true;

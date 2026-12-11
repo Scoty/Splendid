@@ -4462,6 +4462,47 @@ fn the_weather_sky_rests_a_minute_after_the_last_key() {
 }
 
 #[test]
+fn hdmi_signals_are_asked_for_often_only_while_home_is_in_use() {
+    use crate::state::{SIGNALS_AWAKE, SIGNALS_IDLE, SIGNALS_IN_USE};
+    use std::time::Instant;
+    let mut state = ready();
+    state.input_seen();
+    assert_eq!(state.signals_every(), Some(SIGNALS_IN_USE));
+    // A minute without a key: still asked, a box switched on from its own remote shows up, but
+    // only every 30 s (each ask is a root shell and a luna-send).
+    state.last_input = Instant::now() - SIGNALS_AWAKE;
+    assert_eq!(state.signals_every(), Some(SIGNALS_IDLE));
+    // The next key asks at once: the pace is back to 4 s, which has long gone by.
+    state.input_seen();
+    assert_eq!(state.signals_every(), Some(SIGNALS_IN_USE));
+    // Nobody sees Home: LG's saver, the video handed over to it, Splendid's own saver.
+    state.tv_power(Some("Screen Saver"));
+    assert_eq!(state.signals_every(), None);
+    state.input_seen();
+    state.rested = true;
+    assert_eq!(state.signals_every(), None);
+    state.input_seen();
+    state.ambient = Some((true, Instant::now()));
+    assert_eq!(state.signals_every(), None);
+    state.ambient = None;
+    // Only Home shows the inputs.
+    state.page = Page::Settings;
+    assert_eq!(state.signals_every(), None);
+    state.page = Page::Home;
+    // No HDMI input left on Auto: nothing depends on the answer.
+    let ids: Vec<String> = state
+        .inventory
+        .inputs
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    for id in ids {
+        state.preferences.input_modes.insert(id, InputMode::On);
+    }
+    assert_eq!(state.signals_every(), None);
+}
+
+#[test]
 fn lg_screen_saver_over_splendid_stops_its_drawing_until_the_next_key() {
     use std::time::{Duration, Instant};
     let mut state = ready();
