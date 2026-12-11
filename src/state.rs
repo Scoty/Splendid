@@ -2311,14 +2311,21 @@ impl State {
         }
     }
 
-    pub fn set_inventory(&mut self, next: Inventory, warning: Option<String>) {
+    /// The TV's apps and inputs as just read. Returns whether the names remembered for inputs
+    /// changed, so the preferences are saved.
+    pub fn set_inventory(&mut self, next: Inventory, warning: Option<String>) -> bool {
         self.inventory.apps = next.apps;
         // Launch focus is the first Favorites tile, not the navigation.
         let first_load = self.loading;
+        let mut remembered = false;
         if let Some(warning) = warning {
             self.notify(warning);
         } else {
             self.inventory.inputs = next.inputs;
+            // A box that is off keeps the name (and icon) it had when it was last on.
+            remembered = self
+                .preferences
+                .remember_input_names(&mut self.inventory.inputs);
         }
         self.loading = false;
         self.error = None;
@@ -2329,6 +2336,7 @@ impl State {
         }
         // Continue watching follows the Favorites tile in focus, which only exists now.
         crate::continue_watching::follow_focus(self);
+        remembered
     }
 
     pub fn reconcile_focus(&mut self) {

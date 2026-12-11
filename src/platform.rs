@@ -1007,6 +1007,22 @@ pub fn cec_name(entry: &Value) -> Option<String> {
     })
 }
 
+/// LG's own name for what is on an HDMI port (eim's `label`, else its `deviceName`): set when
+/// LG recognises the device or the person names it in LG's input settings, and kept while the
+/// device is off. None while it is only the port's name ("HDMI 4", "HDMI4").
+pub fn lg_label(entry: &Value, number: u8) -> Option<String> {
+    ["label", "deviceName"].into_iter().find_map(|key| {
+        let name =
+            crate::model::clean_input_name(&title(entry.get(key).and_then(Value::as_str), ""));
+        let bare: String = name
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        (!name.is_empty() && bare != format!("hdmi{number}")).then_some(name)
+    })
+}
+
 pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {
     let entries = raw
         .as_array()
@@ -1046,13 +1062,15 @@ pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {
             continue;
         }
         let port = format!("HDMI {number}");
-        let label = title(entry.get("label").and_then(Value::as_str), &port);
         let cec = cec_name(entry);
         inputs.push(Input {
             id: id.into(),
             cec: cec.is_some(),
-            // What answers over HDMI-CEC (SIMPLINK) names the input better than LG's label.
-            title: cec.unwrap_or(label),
+            // What answers over HDMI-CEC (SIMPLINK) names the input better than LG's label; with
+            // neither, the port.
+            title: cec
+                .or_else(|| lg_label(entry, number))
+                .unwrap_or_else(|| port.clone()),
             port,
             // Some firmware reports `connected: true` for every existing port;
             // `hdmiPlugIn` is the actual cable state where it is provided.

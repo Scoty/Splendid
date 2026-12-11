@@ -80,8 +80,10 @@ on the server page alike. LG then asks for its PIN, often 0413. Needs root.
 - An app's menu (hold OK) can remove it from the TV. Splendid, the Homebrew Channel and LG's
   system apps are never offered.
 - Inputs are named by the HDMI-CEC devices on them (a PlayStation 5, the devices behind a
-  receiver), unless you rename them. In Auto an input stays on Home while its device answers over
-  HDMI-CEC, even asleep (a Fire TV Stick, a console in rest mode): choosing it wakes the device.
+  receiver), else by LG's own label, unless you rename them. A device that is off keeps the name
+  it last gave, until another one shows up on that port. In Auto an input stays on Home while its
+  device answers over HDMI-CEC, even asleep (a Fire TV Stick, a console in rest mode): choosing it
+  wakes the device.
 - The Magic Remote's battery after the date on Home: when low (default), always or never.
 - Pixel shift: Home moves by 2 px every 2 minutes so nothing stays on the same OLED pixels.
 - At the TV's own screen-saver time a playing video wallpaper stops and LG's screen saver starts

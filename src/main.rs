@@ -2981,7 +2981,11 @@ fn run() -> Result<(), String> {
                         options.test_extra_apps,
                         state.preferences.language,
                     );
-                    state.set_inventory(inventory, warning);
+                    if state.set_inventory(inventory, warning)
+                        && let Err(error) = storage::save(&preferences_path, &state.preferences)
+                    {
+                        eprintln!("Splendid preferences: {error}");
+                    }
                     ready_flag(&state);
                     if initial_focus
                         && state.focus == Target::Nav(0)
