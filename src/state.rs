@@ -741,7 +741,11 @@ pub struct State {
     pub ha_qr: Vec<Vec<bool>>,
     pub ha_fallback_qr: Vec<Vec<bool>>,
     pub ha_auth_status: String,
-    pub ha_discovery_since: Instant,
+    /// The search for Home Assistant on the network: `Some(true)` while it runs, `Some(false)`
+    /// once it is over, `None` when one was just asked for (shown as running).
+    pub ha_searching: Option<bool>,
+    /// Whether discovery was last asked to run (see `ha_discovery_change`).
+    ha_discovery_on: bool,
     pub ha_detail: Option<String>,
     /// The camera whose long-press menu (Hide/Show camera) is open.
     pub ha_camera_menu: Option<String>,
@@ -968,7 +972,8 @@ impl State {
             ha_qr: Vec::new(),
             ha_fallback_qr: Vec::new(),
             ha_auth_status: String::new(),
-            ha_discovery_since: Instant::now(),
+            ha_searching: None,
+            ha_discovery_on: false,
             ha_detail: None,
             ha_camera_menu: None,
             ha_scene_fired: None,
@@ -1251,6 +1256,40 @@ impl State {
             .map(|e| e.id.clone())
             .collect()
     }
+    /// Home Assistant is looked for on the network only while a page needs it: the setup, from
+    /// its start until its Home Assistant step is passed (so a server is usually found before
+    /// the step shows), and Settings › Smart Home › Connect. Not once signed in.
+    pub fn ha_discovery_wanted(&self) -> bool {
+        if !self.addon_on(crate::addons::Addon::SmartHome)
+            || !self.preferences.smart_home.server_url.trim().is_empty()
+        {
+            return false;
+        }
+        if let Some(setup) = self.setup.as_ref() {
+            let steps = self.setup_steps();
+            let at = |step| steps.iter().position(|s| *s == step);
+            return match (at(crate::setup::Step::HomeAssistant), at(setup.step)) {
+                (Some(ha), Some(now)) => now <= ha,
+                _ => false,
+            };
+        }
+        self.page == Page::Settings && self.subpage == Some(Subpage::SmartConnect)
+    }
+
+    /// Called every frame: `Some(on)` when discovery is to start or stop.
+    pub fn ha_discovery_change(&mut self) -> Option<bool> {
+        let wanted = self.ha_discovery_wanted();
+        if wanted == self.ha_discovery_on {
+            return None;
+        }
+        self.ha_discovery_on = wanted;
+        if wanted {
+            self.ha_searching = None;
+            self.dirty = true;
+        }
+        Some(wanted)
+    }
+
     pub fn accept_ha(&mut self, update: crate::smart_home::Update) {
         match update {
             crate::smart_home::Update::States(entities) => {
@@ -1296,10 +1335,23 @@ impl State {
                 }
             }
             crate::smart_home::Update::Discovered(server) => {
-                if !self.ha_servers.iter().any(|item| item.url == server.url) {
-                    self.ha_servers.push(server);
+                let same = |item: &crate::smart_home::DiscoveredServer| {
+                    item.url == server.url
+                        || item.addresses.iter().any(|a| server.addresses.contains(a))
+                };
+                match self.ha_servers.iter().position(same) {
+                    // mDNS knows the server's own name and version: it takes the place of the
+                    // same server found by its usual name.
+                    Some(at)
+                        if self.ha_servers[at].version.is_empty() && !server.version.is_empty() =>
+                    {
+                        self.ha_servers[at] = server;
+                    }
+                    Some(_) => {}
+                    None => self.ha_servers.push(server),
                 }
             }
+            crate::smart_home::Update::Searching(on) => self.ha_searching = Some(on),
             crate::smart_home::Update::Snapshot { id, path } => {
                 self.ha_snapshot_failed.remove(&id);
                 // A hidden camera is blurred on its tile, sharp full screen; a
@@ -4982,7 +5034,6 @@ impl State {
                 self.section = SMARTHOME_SECTION;
                 self.subpage = Some(Subpage::SmartConnect);
                 self.ha_address_draft = self.preferences.smart_home.server_url.clone();
-                self.ha_discovery_since = Instant::now();
                 self.ha_token_qr = false;
                 self.ha_auth_status = "Starting phone sign-in…".into();
                 self.ha_qr.clear();

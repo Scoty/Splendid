@@ -43,6 +43,7 @@ mod service_menu;
 mod setup;
 mod shared_settings;
 mod smart_home;
+mod smart_home_discovery;
 mod smart_home_pairing;
 mod smart_home_ws;
 mod smart_panels;
@@ -684,6 +685,7 @@ fn script(
                         name: "Home".into(),
                         url: "http://homeassistant.local:8123".into(),
                         version: "2026.10.2".into(),
+                        ..Default::default()
                     }];
                     state.ha_qr = smart_home::qr_matrix(
                         "http://homeassistant.local:8123/auth/authorize?demo",
@@ -2712,6 +2714,9 @@ fn run() -> Result<(), String> {
                 }
                 lifecycle::Event::Close => running = false,
             }
+        }
+        if let Some(on) = state.ha_discovery_change() {
+            home_service.send(smart_home::Command::Discover(on));
         }
         let on_ha_connect = state.page == state::Page::Settings
             && state.subpage == Some(state::Subpage::SmartConnect);

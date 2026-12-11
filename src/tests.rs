@@ -4839,6 +4839,7 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
         name: "Home".into(),
         url: url.into(),
         version: "2026.11.1".into(),
+        ..Default::default()
     }));
     assert!(
         controls(&state)
@@ -4884,6 +4885,131 @@ fn the_home_assistant_step_signs_in_as_settings_does_and_is_left_out_while_off()
     state.activate();
     assert_eq!(state.setup.as_ref().map(|s| s.step), Some(Step::Favorites));
     assert_eq!(state.setup_position(Step::Favorites), (5, 5));
+}
+
+#[test]
+fn home_assistant_is_looked_for_only_while_the_setup_or_the_connect_page_needs_it() {
+    use crate::setup::Step;
+    use crate::smart_home::{Command, Update};
+    fn go_to(state: &mut State, step: Step) -> Vec<Effect> {
+        let mut effects = vec![];
+        assert!(state.setup_steps().contains(&step));
+        while state.setup.as_ref().map(|s| s.step) != Some(step) {
+            let forward = state.setup_steps().iter().position(|s| *s == step)
+                > state
+                    .setup
+                    .as_ref()
+                    .and_then(|setup| state.setup_steps().iter().position(|s| *s == setup.step));
+            state.focus = if forward {
+                Target::SetupNext
+            } else {
+                Target::SetupBack
+            };
+            effects = state.activate();
+        }
+        effects
+    }
+    let search_again = Effect::HomeAssistant(Command::Discover(true));
+    let mut state = ready();
+    state.preferences.smart_home.server_url.clear();
+    // Home: no search, no mDNS daemon.
+    assert!(!state.ha_discovery_wanted());
+    assert_eq!(state.ha_discovery_change(), None);
+    // The setup searches from its first step, so a server is usually listed by the time the
+    // Home Assistant step shows.
+    state.open_setup(false);
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    assert_eq!(state.ha_searching, None);
+    assert_eq!(state.ha_discovery_change(), None);
+    state.accept_ha(Update::Searching(true));
+    state.accept_ha(Update::Searching(false));
+    // Nothing found by then: the step searches again, and shows it is searching.
+    assert!(go_to(&mut state, Step::HomeAssistant).contains(&search_again));
+    assert_eq!(state.ha_searching, None);
+    assert_eq!(state.ha_discovery_change(), None);
+    // Past the step the search stops; back on it, it starts again.
+    go_to(&mut state, Step::Favorites);
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    go_to(&mut state, Step::HomeAssistant);
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    // A server found: the step doesn't search again when it opens.
+    state.accept_ha(Update::Discovered(crate::smart_home::DiscoveredServer {
+        name: "Home".into(),
+        url: "http://192.0.2.10:8123".into(),
+        version: "2026.12.0".into(),
+        addresses: vec!["192.0.2.10:8123".into()],
+    }));
+    state.accept_ha(Update::Searching(false));
+    go_to(&mut state, Step::Weather);
+    assert!(!go_to(&mut state, Step::HomeAssistant).contains(&search_again));
+    // Signed in: no search.
+    state.accept_ha(Update::Authorized {
+        server: "http://192.0.2.10:8123".into(),
+    });
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    // Closing the setup ends it too.
+    state.preferences.smart_home.server_url.clear();
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    state.focus = Target::SetupSkip;
+    state.activate();
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    // Settings › Smart Home › Connect searches while it is open.
+    state.focus = Target::SmartConnect;
+    state.activate();
+    assert_eq!(state.ha_discovery_change(), Some(true));
+    state.back();
+    assert_eq!(state.ha_discovery_change(), Some(false));
+    // With the add-on off, never.
+    state
+        .preferences
+        .addons
+        .insert(crate::addons::Addon::SmartHome.id().into(), false);
+    state.open_setup(false);
+    assert_eq!(state.ha_discovery_change(), None);
+}
+
+#[test]
+fn a_home_assistant_found_two_ways_is_listed_once() {
+    use crate::smart_home::{DiscoveredServer, Update};
+    let mut state = ready();
+    let found = |name: &str, url: &str, version: &str, address: &str| {
+        Update::Discovered(DiscoveredServer {
+            name: name.into(),
+            url: url.into(),
+            version: version.into(),
+            addresses: vec![address.into()],
+        })
+    };
+    // By its usual name first, then by mDNS: one row, with the server's own name and version.
+    state.accept_ha(found(
+        "Home Assistant",
+        "http://homeassistant.local:8123",
+        "",
+        "192.0.2.10:8123",
+    ));
+    state.accept_ha(found(
+        "Home",
+        "http://192.0.2.10:8123",
+        "2026.12.0",
+        "192.0.2.10:8123",
+    ));
+    state.accept_ha(found(
+        "Home Assistant",
+        "http://homeassistant:8123",
+        "",
+        "192.0.2.10:8123",
+    ));
+    assert_eq!(state.ha_servers.len(), 1);
+    assert_eq!(state.ha_servers[0].name, "Home");
+    assert_eq!(state.ha_servers[0].version, "2026.12.0");
+    // Another server is another row.
+    state.accept_ha(found(
+        "Cabin",
+        "http://192.0.2.11:8123",
+        "2026.11.0",
+        "192.0.2.11:8123",
+    ));
+    assert_eq!(state.ha_servers.len(), 2);
 }
 
 #[test]

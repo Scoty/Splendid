@@ -176,6 +176,9 @@ pub enum Command {
         server: String,
     },
     EndPairing,
+    /// Look for Home Assistant on the network (again), or stop looking: only while a page needs
+    /// it (see `State::ha_discovery_wanted`).
+    Discover(bool),
     CredentialsReady {
         server: String,
     },
@@ -196,27 +199,41 @@ pub enum Command {
         data: Value,
     },
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DiscoveredServer {
     pub name: String,
     pub url: String,
     pub version: String,
+    /// Where it answers (`ip:port`), to tell one server found two ways from two servers.
+    pub addresses: Vec<String>,
 }
-fn discovered_server(
-    name: &str,
-    preferred: Option<&str>,
-    fallback_ip: &str,
-    port: u16,
-    version: &str,
-) -> Option<DiscoveredServer> {
-    let url = preferred
-        .and_then(normalize_url)
-        .or_else(|| normalize_url(&format!("http://{fallback_ip}:{port}")))?;
-    Some(DiscoveredServer {
-        name: name.into(),
-        url,
-        version: version.into(),
-    })
+
+/// A URL's host and port.
+pub(crate) fn host_port(url: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(url).ok()?;
+    Some((url.host_str()?.to_owned(), url.port_or_known_default()?))
+}
+
+/// Whether the TV's own resolver finds `host`, waiting at most `wait` (`None`: no answer in
+/// time). A `.local` name resolves only where the TV's resolver speaks mDNS; a phone's does.
+pub(crate) fn resolves(host: &str, port: u16, wait: Duration) -> Option<bool> {
+    use std::net::ToSocketAddrs;
+    if host
+        .trim_matches(['[', ']'])
+        .parse::<std::net::IpAddr>()
+        .is_ok()
+    {
+        return Some(true);
+    }
+    let (sender, receiver) = mpsc::channel();
+    let target = format!("{host}:{port}");
+    thread::spawn(move || {
+        let found = target
+            .to_socket_addrs()
+            .is_ok_and(|mut found| found.next().is_some());
+        let _ = sender.send(found);
+    });
+    receiver.recv_timeout(wait).ok()
 }
 
 #[derive(Clone, Debug)]
@@ -234,6 +251,8 @@ pub enum Update {
         id: String,
     },
     Error(String),
+    /// A search for Home Assistant on the network started (true) or is over (false).
+    Searching(bool),
     SignedOut,
     QrReady {
         authorize: Option<String>,
@@ -258,50 +277,17 @@ pub(crate) struct Secrets {
 pub struct Service {
     sender: Sender<Command>,
     receiver: Receiver<Update>,
+    updates: Sender<Update>,
+    /// Started and stopped from the UI thread, so a page's search begins at once even while
+    /// the worker waits on Home Assistant; nothing in it blocks.
+    discovery: std::cell::RefCell<crate::smart_home_discovery::Discovery>,
 }
 impl Service {
     pub fn new(path: PathBuf, server: String, enabled: bool) -> Self {
         let (sender, commands) = mpsc::channel();
         let pair_commands = sender.clone();
         let (updates, receiver) = mpsc::channel();
-        let discovery_updates = updates.clone();
-        // A disabled add-on browses nothing; discovery starts with the next launch.
-        thread::spawn(move || {
-            if !enabled {
-                return;
-            }
-            use mdns_sd::{ServiceDaemon, ServiceEvent};
-            let Ok(discovery) = ServiceDaemon::new() else {
-                return;
-            };
-            let Ok(events) = discovery.browse("_home-assistant._tcp.local.") else {
-                return;
-            };
-            while let Ok(event) = events.recv() {
-                if let ServiceEvent::ServiceResolved(info) = event {
-                    let props = info.get_properties();
-                    let name = info
-                        .get_property_val_str("location_name")
-                        .unwrap_or(info.get_fullname());
-                    let preferred = info
-                        .get_property_val_str("internal_url")
-                        .or_else(|| info.get_property_val_str("base_url"));
-                    let ip = info
-                        .get_addresses_v4()
-                        .iter()
-                        .next()
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| info.get_hostname().trim_end_matches('.').into());
-                    let version = info.get_property_val_str("version").unwrap_or("");
-                    if let Some(server) =
-                        discovered_server(name, preferred, &ip, info.get_port(), version)
-                    {
-                        let _ = discovery_updates.send(Update::Discovered(server));
-                    }
-                    let _ = props;
-                }
-            }
-        });
+        let service_updates = updates.clone();
         thread::spawn(move || {
             let mut secrets = read_auth(&path);
             let mut url = normalize_url(&server).unwrap_or_default();
@@ -364,6 +350,8 @@ impl Service {
                             );
                         }
                     }
+                    // Handled by `Service::send` on the UI thread.
+                    Ok(Command::Discover(_)) => {}
                     Ok(Command::EndPairing) => {
                         if let Some(old) = pairing_canceled.take() {
                             old.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -583,9 +571,18 @@ impl Service {
                 }
             }
         });
-        Self { sender, receiver }
+        Self {
+            sender,
+            receiver,
+            updates: service_updates,
+            discovery: Default::default(),
+        }
     }
     pub fn send(&self, action: Command) {
+        if let Command::Discover(on) = action {
+            self.discovery.borrow_mut().set(on, &self.updates);
+            return;
+        }
         let _ = self.sender.send(action);
     }
     pub fn try_recv(&self) -> Option<Update> {
@@ -922,20 +919,6 @@ mod tests {
         assert_eq!(entities[0].brightness, Some(50));
         assert!(entities[0].actionable());
         assert!(!entities[1].actionable());
-    }
-    #[test]
-    fn discovery_prefers_internal_url() {
-        let server = discovered_server(
-            "Living room",
-            Some("http://192.168.1.80:8123/"),
-            "192.168.1.45",
-            8123,
-            "2026.10",
-        )
-        .unwrap();
-        assert_eq!(server.url, "http://192.168.1.80:8123");
-        assert_eq!(server.name, "Living room");
-        assert_eq!(server.version, "2026.10");
     }
     #[test]
     fn url_validation() {

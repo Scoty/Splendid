@@ -411,7 +411,6 @@ impl State {
     /// a QR code once a server is chosen, or the token page's.
     fn setup_ha_begin(&mut self) -> Vec<Effect> {
         self.ha_address_draft = self.preferences.smart_home.server_url.clone();
-        self.ha_discovery_since = Instant::now();
         self.ha_token_qr = false;
         self.ha_auth_status = "Starting phone sign-in…".into();
         self.ha_qr.clear();
@@ -545,6 +544,11 @@ impl State {
         self.focus_tweens.clear();
         if step == Step::HomeAssistant && !self.setup_ha_connected() {
             effects.extend(self.setup_ha_begin());
+            // The search that started with the setup found nothing: the step searches again.
+            if self.ha_servers.is_empty() && self.ha_searching == Some(false) {
+                self.ha_searching = None;
+                effects.push(Effect::HomeAssistant(Command::Discover(true)));
+            }
         }
         if step == Step::Unwanted {
             effects.extend(self.unwanted_opened());

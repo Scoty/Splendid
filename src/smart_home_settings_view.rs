@@ -304,7 +304,7 @@ fn connect(out: &mut Scene, state: &State, assets: &Assets) {
     caption(out, "Server", y);
     y += 46.;
     if state.ha_servers.is_empty() {
-        let label = if state.ha_discovery_since.elapsed().as_secs() >= 10 {
+        let label = if state.ha_searching == Some(false) {
             "Not found on this network. Enter the address below."
         } else {
             "Searching your network…"
