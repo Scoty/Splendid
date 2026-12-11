@@ -822,6 +822,8 @@ pub struct State {
     pub saver_minutes: Option<u32>,
     /// The video wallpaper stopped and the TV's screen saver was started; the next key undoes it.
     pub rested: bool,
+    /// The weather sky's time, which runs only while the sky moves (`weather_sky::Clock`).
+    pub sky_clock: crate::weather_sky::Clock,
     /// The one-minute warning before the idle power-off was given.
     pub idle_warned: bool,
     /// Full-screen page opened from a widget.
@@ -1036,6 +1038,7 @@ impl State {
             remote: None,
             saver_minutes: None,
             rested: false,
+            sky_clock: crate::weather_sky::Clock::default(),
             idle_warned: false,
             confirm: None,
             widget_detail: None,
@@ -6278,6 +6281,15 @@ impl State {
                 .blocks
                 .iter()
                 .any(|b| b.kind == Kind::Weather)
+    }
+
+    /// Whether the weather sky moves now: shown, a key in the last minute
+    /// (`weather_sky::AWAKE`), and the video not handed over to LG's screen saver. Otherwise it
+    /// rests, still.
+    pub fn weather_sky_moving(&self) -> bool {
+        self.weather_sky_shown()
+            && !self.rested
+            && self.last_input.elapsed() < crate::weather_sky::AWAKE
     }
 
     /// The interface is away or on its way out.

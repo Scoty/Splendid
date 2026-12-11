@@ -4429,6 +4429,35 @@ fn home_redraws_for_the_weather_sky_only_while_one_is_shown() {
     assert!(!state.weather_sky_shown(), "Weather add-on off");
 }
 
+#[test]
+fn the_weather_sky_rests_a_minute_after_the_last_key() {
+    use crate::widgets::{Block, Kind, Size};
+    use std::time::{Duration, Instant};
+    let mut state = ready();
+    state
+        .preferences
+        .addons
+        .insert(crate::addons::Addon::Weather.id().into(), true);
+    state.preferences.show_weather = true;
+    state.preferences.widgets.blocks.push(Block {
+        kind: Kind::Weather,
+        size: Size::M,
+    });
+    state.input_seen();
+    assert!(state.weather_sky_moving());
+    // A minute without a key: still shown, no longer moving, so an idle Home redraws nothing.
+    state.last_input = Instant::now() - crate::weather_sky::AWAKE;
+    assert!(state.weather_sky_shown() && !state.weather_sky_moving());
+    state.input_seen();
+    assert!(state.weather_sky_moving());
+    // With the video handed over to LG's screen saver, it rests too.
+    state.rested = true;
+    assert!(!state.weather_sky_moving());
+    state.input_seen();
+    assert!(state.weather_sky_moving());
+    assert!(state.last_input.elapsed() < Duration::from_secs(5));
+}
+
 #[cfg(unix)]
 #[test]
 fn files_root_writes_in_shared_folders_are_never_reached_through_links() {

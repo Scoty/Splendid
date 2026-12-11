@@ -5,9 +5,59 @@ use crate::{
     state::Rect,
     weather::Reading,
 };
-use std::{f32::consts::PI, path::Path};
+use std::{
+    f32::consts::PI,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 pub const HOME_WIDGET_OPACITY: f32 = 0.90;
+
+/// How long the sky moves after the last key: then it rests until the next one, so an idle Home
+/// redraws nothing for it. A moving sky is a whole-screen redraw 30 times a second, about a tenth
+/// of a core on a G5 (measured 2026-12-11), all day long on a TV left on Home.
+pub const AWAKE: Duration = Duration::from_secs(60);
+
+/// The sky's own time: it runs only while the sky moves. A resting sky is drawn the same at every
+/// redraw (the clock's seconds, a new reading), and when it moves again it carries on from where
+/// it stopped instead of jumping.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Clock {
+    /// Seconds run before `since`.
+    run: f64,
+    /// Running since then; `None` while resting.
+    since: Option<Instant>,
+}
+
+impl Clock {
+    /// Runs or rests the clock; call it once per loop with whether the sky moves.
+    pub fn set(&mut self, moving: bool) {
+        self.set_at(moving, Instant::now());
+    }
+
+    fn set_at(&mut self, moving: bool, now: Instant) {
+        match (moving, self.since) {
+            (true, None) => self.since = Some(now),
+            (false, Some(since)) => {
+                self.run += now.saturating_duration_since(since).as_secs_f64();
+                self.since = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The sky's time in seconds, for [`draw`].
+    pub fn seconds(&self) -> f32 {
+        self.seconds_at(Instant::now())
+    }
+
+    fn seconds_at(&self, now: Instant) -> f32 {
+        let running = self.since.map_or(0., |since| {
+            now.saturating_duration_since(since).as_secs_f64()
+        });
+        (self.run + running) as f32
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
@@ -365,6 +415,25 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_clock_rests_with_the_sky_and_carries_on_without_a_jump() {
+        let start = Instant::now();
+        let at = |s: f64| start + Duration::from_secs_f64(s);
+        let mut clock = Clock::default();
+        assert_eq!(clock.seconds_at(start), 0.);
+        clock.set_at(true, at(0.));
+        assert!((clock.seconds_at(at(2.5)) - 2.5).abs() < 1e-3);
+        // Rested at 4 s: every redraw from then on draws the same sky.
+        clock.set_at(false, at(4.));
+        assert!((clock.seconds_at(at(4.)) - 4.).abs() < 1e-3);
+        assert_eq!(clock.seconds_at(at(100.)), clock.seconds_at(at(4.)));
+        // Moving again at 100 s: on from 4 s, not from 100 s.
+        clock.set_at(true, at(100.));
+        assert!((clock.seconds_at(at(101.)) - 5.).abs() < 1e-3);
+        // Asked again while running, nothing restarts.
+        clock.set_at(true, at(101.));
+        assert!((clock.seconds_at(at(102.)) - 6.).abs() < 1e-3);
+    }
     #[test]
     fn all_ten_moods_are_distinct_and_match_wmo_and_sun() {
         let make = |code, is_day, wind_speed| Reading {

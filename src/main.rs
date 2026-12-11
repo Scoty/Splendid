@@ -4268,7 +4268,9 @@ fn run() -> Result<(), String> {
         }
         // NOPE sky animates at up to 30fps, only on a visible Home.
         // Prefer video decoding and remote navigation over decorative weather.
-        let sky_running = visible && state.page == state::Page::Home && state.weather_sky_shown();
+        // It rests a minute after the last key: its clock stops with it, so it stays still.
+        let sky_running = visible && state.page == state::Page::Home && state.weather_sky_moving();
+        state.sky_clock.set(sky_running);
         // Settings illustrations redraw at display rate (VSync paces them).
         // They never count as transient animation, so they cannot trigger
         // the Auto resolution downgrade.
