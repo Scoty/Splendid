@@ -172,7 +172,8 @@ fn enabled_by_default(s: &Setting) -> bool {
     if s.destructive() {
         return false;
     }
-    matches!(s.page, Page::TvControls | Page::Ambient)
+    s.tv_control()
+        || s.page == Page::Ambient
         || matches!(
             s.id,
             "screen_time.on"
@@ -203,9 +204,10 @@ fn component(s: &Setting) -> &'static str {
 
 /// The entity's name: the TV controls' own, the rest with their page ("Privacy: Ad tracking").
 fn entity_name(s: &Setting) -> String {
-    match s.page {
-        Page::TvControls => s.name.to_owned(),
-        page => format!("{}: {}", settings::page_info(page).title, s.name),
+    if s.tv_control() {
+        s.name.to_owned()
+    } else {
+        format!("{}: {}", settings::page_info(s.page).title, s.name)
     }
 }
 
@@ -778,7 +780,7 @@ impl Bridge {
         }
         if matches!(s.kind, Kind::Info) {
             c["entity_category"] = json!("diagnostic");
-        } else if !matches!(s.page, Page::TvControls | Page::Ambient) {
+        } else if !(s.tv_control() || s.page == Page::Ambient) {
             c["entity_category"] = json!("config");
         }
         if !enabled_by_default(s) {
@@ -1422,6 +1424,12 @@ mod tests {
             "Screen time: Each day"
         );
         assert_eq!(entity_name(find("tv.backlight")), "OLED light");
+        // The TV's own controls are told by their ids, so they keep their plain names and
+        // start enabled whichever settings page shows them.
+        for s in SETTINGS.iter().filter(|s| s.tv_control()) {
+            assert_eq!(entity_name(s), s.name);
+            assert_eq!(enabled_by_default(s), !s.destructive(), "{}", s.id);
+        }
         assert!(
             enabled_by_default(find("tv.backlight")) && !enabled_by_default(find("remote.netflix"))
         );

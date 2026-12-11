@@ -1794,6 +1794,12 @@ pub fn schema() -> Value {
 }
 
 impl Setting {
+    /// One of the TV's own controls (picture, sound, power, screen care): the `tv.` ids,
+    /// whichever page shows them.
+    pub fn tv_control(&self) -> bool {
+        self.id.starts_with("tv.")
+    }
+
     /// Changing it asks first.
     pub fn destructive(&self) -> bool {
         matches!(self.kind, Kind::Action { confirm: Some(_) })
