@@ -158,14 +158,9 @@ pub fn launcher_users(system: &impl System) -> Vec<u32> {
         return vec![];
     };
     let exe = system.path(Path::new(&format!("{dir}/{EXE}")));
-    system::processes(system)
+    system::running(&system::executables(system), &exe)
         .into_iter()
-        .filter(|(_, _, path)| {
-            path.as_deref().is_some_and(|p| {
-                Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)")) == exe
-            })
-        })
-        .filter_map(|(pid, ..)| system::owner(system, format!("/proc/{pid}")))
+        .filter_map(|pid| system::owner(system, format!("/proc/{pid}")))
         .collect()
 }
 

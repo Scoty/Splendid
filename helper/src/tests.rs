@@ -1527,6 +1527,30 @@ fn splendid_as_an_app_is_left_alone_while_lg_has_home() {
     assert!(!f.calls().iter().any(|c| c.starts_with("kill")));
 }
 
+/// The supervisor finds its launchers by what each process runs alone (one `readlink` each), never
+/// by reading every process's command line: a launcher replaced by an update still counts, a
+/// kernel thread (no executable) and another program don't.
+#[test]
+fn launchers_are_found_by_their_executable_alone() {
+    let f = Fixture::new();
+    let launcher = f.launcher();
+    let old = f.spawn(&format!("{DIR}/{EXE} (deleted)"), &["splendid"]);
+    let other = f.spawn("/usr/bin/luna-send", &["luna-send"]);
+    // A kernel thread: an empty command line and no executable.
+    let kernel = f.next_pid.get();
+    f.next_pid.set(kernel + 1);
+    fs::create_dir_all(f.p(&format!("/proc/{kernel}"))).unwrap();
+    fs::write(f.p(&format!("/proc/{kernel}/cmdline")), b"").unwrap();
+
+    let seen = system::executables(&f);
+    let pids: Vec<u32> = seen.iter().map(|(pid, _)| *pid).collect();
+    assert!(pids.contains(&launcher) && pids.contains(&old) && pids.contains(&other));
+    assert!(!pids.contains(&kernel));
+    assert!(pids.windows(2).all(|w| w[0] < w[1]), "in pid order");
+    let exe = f.p(&format!("{DIR}/{EXE}"));
+    assert_eq!(system::running(&seen, &exe), vec![launcher, old]);
+}
+
 #[test]
 fn after_an_update_the_old_launcher_ends_while_another_app_is_in_front() {
     let f = Fixture::new();
