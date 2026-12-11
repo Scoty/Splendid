@@ -130,6 +130,9 @@ pub struct Recorder {
     pub videos: Videos,
     current: Option<String>,
     dirty: bool,
+    /// Where a video stopped, or another video started: saved at once, not with the minute's
+    /// save. Home reads the record as YouTube leaves the front, which is when it pauses.
+    urgent: bool,
     saved: Option<Instant>,
 }
 
@@ -156,6 +159,7 @@ impl Recorder {
                 if !valid_video(id) {
                     return;
                 }
+                self.urgent |= self.current.as_deref() != Some(id);
                 self.current = Some(id.to_owned());
                 self.update(data, now);
             }
@@ -170,6 +174,14 @@ impl Recorder {
         };
         let position = number(&data["currentTime"]);
         let duration = number(&data["duration"]);
+        // The player's states: 1 playing, 3 buffering; anything else (2 paused, 0 ended, -1 not
+        // started) means it stopped where it is.
+        let state = data["state"]
+            .as_str()
+            .map(str::trim)
+            .map(str::to_owned)
+            .or_else(|| data["state"].as_i64().map(|n| n.to_string()));
+        self.urgent |= state.is_some_and(|s| s != "1" && s != "3");
         let list = &mut self.videos.videos;
         let index = list.iter().position(|v| v.id == id);
         let mut video = index.map(|i| list.remove(i)).unwrap_or(Video {
@@ -189,14 +201,18 @@ impl Recorder {
         self.dirty = true;
     }
 
-    /// Saves when something changed and a minute has passed (or `now` is set).
+    /// Saves when something changed and a minute has passed, at once when a video stopped or
+    /// another one started, or when `force` is set.
     pub fn save(&mut self, system: &impl System, force: bool) {
-        if !self.dirty || (!force && self.saved.is_some_and(|at| at.elapsed() < SAVE_EVERY)) {
+        if !self.dirty
+            || (!force && !self.urgent && self.saved.is_some_and(|at| at.elapsed() < SAVE_EVERY))
+        {
             return;
         }
         let _ = system::mkdir(system, crate::STATE);
         if system::write_json(system, VIDEOS, &self.videos).is_ok() {
             self.dirty = false;
+            self.urgent = false;
             self.saved = Some(Instant::now());
         }
     }

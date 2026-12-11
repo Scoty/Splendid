@@ -1902,6 +1902,40 @@ fn the_youtube_lounge_stream_is_read_chunk_by_chunk() {
     assert_eq!(recorder.videos.videos.len(), 1);
 }
 
+#[test]
+fn where_a_youtube_video_stopped_is_saved_at_once() {
+    use crate::youtube::{Recorder, Session, Videos, load};
+    let f = Fixture::new();
+    let mut recorder = Recorder::new(Videos::default());
+    let mut session = Session::default();
+    let t = 1_800_000_000;
+    let mut play = |kind: &str, data: serde_json::Value, at: u64| {
+        recorder.event(&mut session, &json!([1, [kind, data]]), at);
+        recorder.save(&f, false);
+        let saved = load(&f).videos[0].clone();
+        (saved.id, saved.position)
+    };
+    let video = "dQw4w9WgXcQ";
+    let started = json!({"videoId": video, "currentTime": "0", "duration": "212", "state": "3"});
+    assert_eq!(play("nowPlaying", started, t), (video.into(), 0.));
+    // While it plays, positions wait for the minute's save (flash wear)…
+    let playing = json!({"currentTime": "5.5", "duration": "212", "state": "1"});
+    assert_eq!(play("onStateChange", playing, t + 5), (video.into(), 0.));
+    // …but where it stopped (YouTube pauses as it leaves the front) is saved at once, before
+    // Home reads it.
+    let paused = json!({"currentTime": "95", "duration": "212", "state": "2"});
+    assert_eq!(play("onStateChange", paused, t + 95), (video.into(), 95.));
+    let again = json!({"currentTime": "96", "duration": "212", "state": 1});
+    assert_eq!(play("onStateChange", again, t + 96), (video.into(), 95.));
+    // Another video is saved at once too.
+    let next =
+        json!({"videoId": "aaaaaaaaaaa", "currentTime": "0", "duration": "60", "state": "1"});
+    assert_eq!(
+        play("nowPlaying", next, t + 200),
+        ("aaaaaaaaaaa".into(), 0.)
+    );
+}
+
 // ---------------------------------------------------------------- companion apps
 
 const PLAYER_DIR: &str = "/media/developer/apps/usr/palm/applications/uk.scoty.splendid.player";
