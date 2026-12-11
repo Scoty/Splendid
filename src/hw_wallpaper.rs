@@ -165,6 +165,10 @@ pub struct Player {
     closing: Option<Closing>,
     /// Clips whose hand-over is in the launcher log already.
     shown: HashSet<usize>,
+    /// Ids the decoder session opens under, the one that opened last first.
+    app_ids: Vec<CString>,
+    /// A switch of id after a failure is in the launcher log already.
+    switch_logged: bool,
     first_playing: Option<Instant>,
     prepared: Option<Prepared>,
     next_choice_cache: crate::video_catalog::NextChoiceCache,
@@ -243,6 +247,15 @@ impl Player {
                 return Err(e);
             }
         };
+        let app_ids = decoder_app_ids();
+        eprintln!(
+            "Video wallpaper: the TV's decoder opens for {}",
+            app_ids
+                .iter()
+                .map(|id| id.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(", then ")
+        );
         Ok(Self {
             lib,
             open,
@@ -263,6 +276,8 @@ impl Player {
             failures: Failures::default(),
             closing: None,
             shown: HashSet::new(),
+            app_ids,
+            switch_logged: false,
             first_playing: None,
             prepared: None,
             next_choice_cache: crate::video_catalog::NextChoiceCache::default(),
@@ -484,7 +499,6 @@ impl Player {
         if !url.starts_with("https://") || url.len() > 2048 || url.contains(['\n', '\r', '\0']) {
             return Err("Invalid streaming URL".into());
         }
-        let app = CString::new("uk.scoty.splendid").unwrap();
         let codec = if entry.source == "Amazon" {
             "H265"
         } else {
@@ -496,7 +510,7 @@ impl Player {
         } else {
             H264Tuning::default()
         };
-        let handle = unsafe { (self.open)(app.as_ptr(), 1920, 1080, codec_c.as_ptr()) };
+        let handle = self.open_decoder(&codec_c);
         if handle.is_null() {
             if let Some(mut child) = cached {
                 let _ = child.kill();
@@ -679,6 +693,25 @@ impl Player {
         );
         Ok(())
     }
+    /// Opens the decoder session under the first id that works, and keeps that id first.
+    fn open_decoder(&mut self, codec: &CString) -> *mut c_void {
+        for at in 0..self.app_ids.len() {
+            let handle =
+                unsafe { (self.open)(self.app_ids[at].as_ptr(), 1920, 1080, codec.as_ptr()) };
+            if handle.is_null() {
+                continue;
+            }
+            if at > 0 {
+                eprintln!(
+                    "Video wallpaper: the TV's decoder opened for {} only",
+                    self.app_ids[at].to_string_lossy()
+                );
+                self.app_ids[..=at].rotate_right(1);
+            }
+            return handle;
+        }
+        std::ptr::null_mut()
+    }
     pub fn tick(
         &mut self,
         wanted: Option<usize>,
@@ -756,9 +789,12 @@ impl Player {
                     self.first_playing = Some(now);
                     if self.shown.insert(index) {
                         eprintln!(
-                            "Video wallpaper {index} ({}): plays, {} ms after it opened ({} frames, {} packets); its still gives way",
+                            "Video wallpaper {index} ({}): plays, {} ms after it opened for {} ({} frames, {} packets); its still gives way",
                             self.name(index),
                             started_after.unwrap_or_default().as_millis(),
+                            self.app_ids
+                                .first()
+                                .map_or_else(Default::default, |id| id.to_string_lossy()),
                             sample.frames,
                             sample.fed
                         );
@@ -805,6 +841,21 @@ impl Player {
         self.stop_session();
         if let (Closing::Failed(failure), Some(clip)) = (close, clip) {
             self.record_failure(clip, failure, &detail);
+            // The decoder opened but gave no lasting picture: the next try opens for the other
+            // id, in case the TV's media policy wants that one.
+            if matches!(
+                failure,
+                Failure::Decoder | Failure::NoPicture | Failure::Stalled
+            ) && self.app_ids.len() > 1
+            {
+                self.app_ids.rotate_left(1);
+                if !std::mem::replace(&mut self.switch_logged, true) {
+                    eprintln!(
+                        "Video wallpaper: the next try opens the decoder for {}",
+                        self.app_ids[0].to_string_lossy()
+                    );
+                }
+            }
         }
     }
     /// What the open session did, for the launcher log.
@@ -818,7 +869,10 @@ impl Player {
             .as_ref()
             .map_or(Duration::ZERO, |watch| watch.age(now));
         format!(
-            " ({} frames shown, {} packets taken, {:.1} s after it opened)",
+            " (opened for {}: {} frames shown, {} packets taken, {:.1} s after it opened)",
+            self.app_ids
+                .first()
+                .map_or_else(Default::default, |id| id.to_string_lossy()),
             frames.max(0),
             self.fed.load(Ordering::Relaxed),
             opened.as_secs_f64()
@@ -840,4 +894,26 @@ fn dlerror() -> String {
             std::ffi::CStr::from_ptr(s).to_string_lossy().into_owned()
         }
     }
+}
+
+/// Ids the wallpaper's decoder session may open under: first the one SDL gave the window (as Home
+/// that is LG Home's, `com.webos.app.home`), so the TV's media policy sees the video belong to the
+/// app in front; then Splendid's own, which the session always used before.
+fn decoder_app_ids() -> Vec<CString> {
+    let mut ids = Vec::new();
+    for id in [
+        std::env::var("APPID").ok(),
+        Some(crate::platform::APP_ID.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if crate::model::valid_app_id(&id)
+            && let Ok(id) = CString::new(id)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids
 }
