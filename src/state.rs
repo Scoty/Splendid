@@ -501,6 +501,10 @@ pub enum Effect {
     Ambient(Option<crate::tv_controls::Change>),
     /// Safety-net command run as root (enable, disable, lg-home, resume, rollback, stock).
     Safety(&'static str),
+    /// Splendid as Home, asked in a copy opened as an app: the root helper hands what this copy
+    /// saved over to the launcher that becomes Home, then takes over as `enable` does. Done,
+    /// this copy ends: Home carries on (the setup too).
+    HomeHandOver,
     /// Look for Splendid servers on the network.
     ServerFind,
     /// Ask the server at this address to connect this TV (as root, through the helper).
@@ -1545,7 +1549,11 @@ impl State {
                     vec![]
                 } else {
                     self.notify("Making Splendid your Home…");
-                    vec![Effect::Safety("enable")]
+                    vec![if self.as_home {
+                        Effect::Safety("enable")
+                    } else {
+                        Effect::HomeHandOver
+                    }]
                 }
             }
             1 => {

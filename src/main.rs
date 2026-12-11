@@ -309,6 +309,19 @@ fn effects(
                     eprintln!("Splendid preferences: {error}");
                 }
             }
+            Effect::HomeHandOver => {
+                let folder = preferences
+                    .parent()
+                    .map(|folder| folder.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                eprintln!(
+                    "Splendid as Home from this copy opened as an app: handing {folder} over"
+                );
+                platform.send(Request::HandOver {
+                    pid: std::process::id(),
+                    folder,
+                });
+            }
             Effect::Safety(word) => {
                 // A running supervisor takes "open LG Home" through its request file (no root
                 // shell needed); everything else goes through splendidctl as root.
@@ -2004,6 +2017,15 @@ fn run() -> Result<(), String> {
     } else {
         default_preferences.clone()
     };
+    // Started as Home just after Splendid was made Home in a copy opened as an app: what that
+    // copy saved, handed over by the root helper (it may have saved where this one can't see).
+    if webos
+        && options.webos_home
+        && let Some(run) = safety_link::run_dir(webos)
+        && let Some(outcome) = storage::take_hand_over(&run.join("hand-over"), &preferences_path)
+    {
+        eprintln!("Splendid settings hand-over: {outcome}");
+    }
     // Start the preview with the user's current choices, but keep test favorites
     // and hidden placeholders out of their normal preferences file.
     let (initial_preferences, preferences_note) = if options.test_extra_apps > 0
@@ -3057,6 +3079,19 @@ fn run() -> Result<(), String> {
                             state.notify(error);
                         }
                     }
+                    state.safety = safety_link::read_status(run_dir.as_deref());
+                    state.dirty = true;
+                }
+                Response::HandedOver(Ok(_)) => {
+                    // Home took over and was handed what this copy saved: it carries on from
+                    // here, the setup too. This copy would only hold memory behind it and could
+                    // save over Home's settings, so it ends (the supervisor would end it soon).
+                    eprintln!("Splendid: Home took over from this copy opened as an app; it ends");
+                    running = false;
+                }
+                Response::HandedOver(Err(error)) => {
+                    eprintln!("Splendid safety net (enable): {error}");
+                    state.notify(error);
                     state.safety = safety_link::read_status(run_dir.as_deref());
                     state.dirty = true;
                 }

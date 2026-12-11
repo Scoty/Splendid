@@ -1347,6 +1347,93 @@ fn unjailed_app_copy(f: &Fixture) -> u32 {
     )
 }
 
+/// What a copy sees as `/`: `/proc/<pid>/root`, its jail's root or the TV's.
+fn sees(f: &Fixture, pid: u32, root: &str) {
+    std::os::unix::fs::symlink(f.p(root), f.p(&format!("/proc/{pid}/root"))).unwrap();
+}
+
+#[test]
+fn the_settings_a_copy_opened_as_an_app_saved_are_handed_to_home() {
+    use crate::hand_over::{self, DIR as HANDED};
+    const TEMP: &str = "/media/developer/temp/uk.scoty.splendid";
+    const JAIL: &str = "/var/palm/jail/uk.scoty.splendid";
+    let f = Fixture::new();
+    // The setup ran in a copy in LG's jail, whose settings folder is its own, not the one root
+    // sees under the same name (which holds nothing yet).
+    let copy = app_copy(&f);
+    sees(&f, copy, JAIL);
+    let saved = br#"{"language":"de","setup_pending":true,"setup_at":"home"}"#;
+    f.put(&format!("{JAIL}{TEMP}/preferences.json"), saved);
+    f.put(&format!("{JAIL}{TEMP}/ha-auth.json"), br#"{"token":"x"}"#);
+    let reply = hand_over::run(&f, Some(copy), TEMP).unwrap();
+    assert_eq!(reply["handedOver"], true);
+    assert_eq!(reply["same"], false);
+    assert_eq!(reply["pid"], copy);
+    assert_eq!(f.read(&format!("{HANDED}/preferences.json")), saved);
+    assert_eq!(
+        f.read(&format!("{HANDED}/ha-auth.json")),
+        br#"{"token":"x"}"#
+    );
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &str| fs::metadata(f.p(path)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(HANDED), 0o700, "root's alone");
+        assert_eq!(mode(&format!("{HANDED}/preferences.json")), 0o600);
+    }
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(
+        log.contains(&format!(
+            "settings hand-over from launcher {copy} (opened as an app): \
+             {TEMP}/preferences.json as it sees it is not what Home sees there; copied for \
+             Home: preferences.json, ha-auth.json"
+        )),
+        "{log}"
+    );
+    // A copy that sees the TV's own folder: the same file; a sign-in it never had is not
+    // carried over from the last hand-over.
+    let f = Fixture::new();
+    let copy = unjailed_app_copy(&f);
+    sees(&f, copy, "/");
+    f.put(&format!("{TEMP}/preferences.json"), saved);
+    f.put(&format!("{HANDED}/ha-auth.json"), b"stale");
+    let reply = hand_over::run(&f, Some(copy), TEMP).unwrap();
+    assert_eq!(reply["same"], true);
+    assert_eq!(reply["files"], json!(["preferences.json"]));
+    assert!(!system::exists(&f, format!("{HANDED}/ha-auth.json")));
+    let log = system::text(&f, safety::LOG).unwrap_or_default();
+    assert!(
+        log.contains("as it sees it is the file Home sees there too"),
+        "{log}"
+    );
+    // A process id that is not a copy of Splendid (another namespace's, say): the copy that
+    // saved last is found.
+    assert_eq!(hand_over::run(&f, Some(4242), TEMP).unwrap()["pid"], copy);
+    // Only Splendid's settings folders, never a link for one.
+    assert!(hand_over::run(&f, Some(copy), "/etc").is_err());
+    let f = Fixture::new();
+    let copy = app_copy(&f);
+    sees(&f, copy, JAIL);
+    fs::create_dir_all(f.p("/var/lib/elsewhere")).unwrap();
+    fs::create_dir_all(f.p(&format!("{JAIL}/media/developer/temp"))).unwrap();
+    std::os::unix::fs::symlink(f.p("/var/lib/elsewhere"), f.p(&format!("{JAIL}{TEMP}"))).unwrap();
+    f.put("/var/lib/elsewhere/preferences.json", b"{}");
+    assert_eq!(
+        hand_over::run(&f, Some(copy), TEMP).unwrap()["handedOver"],
+        false
+    );
+    assert!(!system::exists(&f, HANDED));
+    // No copy opened as an app runs (only Home): nothing to hand over.
+    let f = Fixture::new();
+    let home = f.launcher();
+    sees(&f, home, "/");
+    f.put(&format!("{TEMP}/preferences.json"), saved);
+    assert_eq!(
+        hand_over::run(&f, Some(home), TEMP).unwrap()["handedOver"],
+        false
+    );
+    assert!(!system::exists(&f, HANDED));
+}
+
 #[test]
 fn a_copy_opened_as_an_app_before_the_takeover_ends_once_it_is_not_in_front() {
     let f = Fixture::new();

@@ -18,6 +18,8 @@ Home takeover (root):
   enable                 Make Splendid the TV's Home (installs the safety net and boot hook)
   disable                Give Home back to LG for good (removes the boot hook)
   status                 Safety-net state as JSON
+  hand-over PID FOLDER   Before enable: copy the settings the Splendid opened as an app (PID)
+                         saved in FOLDER, as it sees it, for Home to take as it starts
 
 Recovery (root):
   lg-home                Open LG Home now; Splendid takes Home back when another app opens
@@ -251,6 +253,11 @@ fn run() -> Result<Option<Value>> {
             system::root(&system)?;
             match command {
                 "enable" => enable(&system).map(Some),
+                "hand-over" => {
+                    let pid = arg(1).and_then(|pid| pid.parse().ok());
+                    let folder = arg(2).ok_or("Missing settings folder")?;
+                    splendid_helper::hand_over::run(&system, pid, folder).map(Some)
+                }
                 "disable" => disable(&system).map(Some),
                 "lg-home" | "stock" | "resume" | "restart" | "rollback" => {
                     request(&system, command).map(Some)

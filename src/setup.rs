@@ -901,7 +901,7 @@ impl State {
     ///
     /// Taking over starts a new launcher as Home, beside this copy opened as an app: the setup
     /// carries on there after this step (a setup run again from Settings too), so it is saved
-    /// as still to finish, at this step, before Home starts.
+    /// as still to finish, at this step, and handed over to Home before Home starts.
     fn setup_home_choose(&mut self, splendid: bool) -> Vec<Effect> {
         let on = self.setup_home_on();
         if splendid && !on {
@@ -915,7 +915,7 @@ impl State {
                 self.preferences.setup_pending = true;
                 self.preferences.setup_at = Some(Step::Home.key().into());
             }
-            vec![Effect::Save, Effect::Safety("enable")]
+            vec![Effect::Save, Effect::HomeHandOver]
         } else if !splendid && on {
             let language = self.preferences.language;
             if self.confirmed(&Target::SetupChoice(1), language.t("setupHomeGiveBack")) {

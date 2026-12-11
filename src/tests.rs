@@ -4622,11 +4622,9 @@ fn splendid_as_home_follows_the_favorites_and_takes_over_on_ok() {
     state.focus = Target::SetupChoice(0);
     assert!(state.setup_shown_home());
     assert!(state.setup_preview_pending());
-    // Saved first (as still to finish, at this step): Home carries the setup on.
-    assert_eq!(
-        state.activate(),
-        vec![Effect::Save, Effect::Safety("enable")]
-    );
+    // Saved first (as still to finish, at this step), then handed over to Home as it is
+    // taken over: Home carries the setup on.
+    assert_eq!(state.activate(), vec![Effect::Save, Effect::HomeHandOver]);
     assert_eq!(state.preferences.setup_at.as_deref(), Some("home"));
     // The helper says it took over: nothing is pending, Continue reaches privacy, and Done
     // there ends the setup.
@@ -4640,6 +4638,21 @@ fn splendid_as_home_follows_the_favorites_and_takes_over_on_ok() {
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(state.setup.is_none());
     assert!(!state.preferences.setup_pending);
+}
+
+#[test]
+fn splendid_as_home_from_settings_hands_this_copys_settings_over() {
+    let mut state = ready();
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        release: Some("webOS TV release 11.2.0".into()),
+        ..Default::default()
+    });
+    // Opened as an app: what it saved goes to Home with the takeover.
+    state.focus = Target::HomeRow(0);
+    assert_eq!(state.activate(), vec![Effect::HomeHandOver]);
+    // Already Home: nothing to hand over.
+    state.as_home = true;
+    assert_eq!(state.activate(), vec![Effect::Safety("enable")]);
 }
 
 #[test]
@@ -4771,10 +4784,11 @@ fn answers_survive_choosing_splendid_as_home_and_home_carries_the_setup_on() {
     answer(&mut app, Target::SetupApp(0));
     answer(&mut app, Target::SetupNext);
     assert_eq!(app.setup.as_ref().unwrap().step, crate::setup::Step::Home);
-    // Splendid as Home: saved as a setup still to finish, after this step, then taken over.
+    // Splendid as Home: saved as a setup still to finish, after this step, then handed over
+    // and taken over.
     app.focus = Target::SetupChoice(0);
     let effects = app.activate();
-    assert_eq!(effects, vec![Effect::Save, Effect::Safety("enable")]);
+    assert_eq!(effects, vec![Effect::Save, Effect::HomeHandOver]);
     save(&mut app, effects);
     // The launcher that is Home now starts on the same settings file: every answer is there and
     // the setup does not start again from the language.
@@ -4819,6 +4833,114 @@ fn answers_survive_choosing_splendid_as_home_and_home_carries_the_setup_on() {
     retry.resume_setup();
     assert_eq!(retry.setup.as_ref().unwrap().step, crate::setup::Step::Home);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn home_takes_the_settings_a_copy_opened_as_an_app_handed_over() {
+    let base = std::env::temp_dir().join(format!("splendid-hand-over-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = base.join("settings");
+    let handed = base.join("hand-over");
+    let path = folder.join("preferences.json");
+    let auth = folder.join("ha-auth.json");
+    std::fs::create_dir_all(&folder).unwrap();
+    // What the copy opened as an app saved (in its jail): answers, and the setup to carry on.
+    let app = Preferences {
+        language: crate::i18n::Language::ALL[1],
+        ui_sounds: false,
+        setup_pending: true,
+        setup_at: Some("home".into()),
+        ..Preferences::default()
+    };
+    let hand_over = || {
+        std::fs::create_dir_all(&handed).unwrap();
+        storage::save(&handed.join("preferences.json"), &app).unwrap();
+        std::fs::write(handed.join("ha-auth.json"), r#"{"token":"x"}"#).unwrap();
+    };
+    let age = |path: &std::path::Path, seconds: u64| {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds))
+            .unwrap();
+    };
+    // No hand-over: nothing to say.
+    assert_eq!(storage::take_hand_over(&handed, &path), None);
+    // Home has no settings of its own yet (its folder is not the jail's): it takes them, with
+    // the Home Assistant sign-in, and the setup carries on after Splendid as Home.
+    hand_over();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(
+        said.contains("took the settings the app saved (Home had none yet)"),
+        "{said}"
+    );
+    let loaded = storage::load(&path).unwrap();
+    assert_eq!(loaded.language, crate::i18n::Language::ALL[1]);
+    assert!(!loaded.ui_sounds);
+    assert_eq!(loaded.setup_at.as_deref(), Some("home"));
+    assert_eq!(std::fs::read_to_string(&auth).unwrap(), r#"{"token":"x"}"#);
+    assert!(!handed.exists(), "taken once");
+    // The same file (no jail between them): nothing to take.
+    hand_over();
+    std::fs::copy(handed.join("preferences.json"), &path).unwrap();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("nothing to take"), "{said}");
+    // Home saved after the hand-over: its own are kept.
+    hand_over();
+    age(&handed.join("preferences.json"), 30);
+    storage::save(&path, &Preferences::default()).unwrap();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("newer: kept"), "{said}");
+    assert_eq!(
+        storage::load(&path).unwrap().language,
+        crate::i18n::Language::En
+    );
+    // Older settings Home had of its own (a setup finished long ago): the app's are taken and
+    // Home's are kept beside them, nothing lost.
+    let older = Preferences {
+        greeting_name: "Ana".into(),
+        ..Preferences::default()
+    };
+    storage::save(&path, &older).unwrap();
+    std::fs::write(&auth, r#"{"token":"old"}"#).unwrap();
+    age(&path, 3600);
+    hand_over();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("Home's own were older; kept as"), "{said}");
+    assert_eq!(
+        storage::load(&path).unwrap().language,
+        crate::i18n::Language::ALL[1]
+    );
+    let kept = storage::load(&folder.join("preferences.json.before-hand-over")).unwrap();
+    assert_eq!(kept.greeting_name, "Ana");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("ha-auth.json.before-hand-over")).unwrap(),
+        r#"{"token":"old"}"#
+    );
+    // A first setup Home never finished is not worth keeping.
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let unfinished = Preferences {
+        setup_pending: true,
+        ..Preferences::default()
+    };
+    storage::save(&path, &unfinished).unwrap();
+    age(&path, 60);
+    hand_over();
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("an unfinished first setup"), "{said}");
+    assert!(!folder.join("preferences.json.before-hand-over").exists());
+    // One left over from long ago is not taken, and goes.
+    hand_over();
+    age(&handed.join("preferences.json"), 3600);
+    storage::save(&path, &Preferences::default()).unwrap();
+    age(&path, 7200);
+    let said = storage::take_hand_over(&handed, &path).unwrap();
+    assert!(said.contains("ignored"), "{said}");
+    assert_eq!(
+        storage::load(&path).unwrap().language,
+        crate::i18n::Language::En
+    );
+    assert!(!handed.exists());
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]

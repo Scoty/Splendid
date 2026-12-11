@@ -28,7 +28,8 @@ use std::{
 use tungstenite::{Message, client::IntoClientRequest, stream::MaybeTlsStream};
 
 pub const LAUNCHER_LOG: &str = "/var/run/splendid/inbox/launcher.log";
-const PREFERENCE_DIRS: [&str; 3] = [
+/// Splendid's settings folders (src/storage.rs `tv_path`), in the order the launcher probes them.
+pub const PREFERENCE_DIRS: [&str; 3] = [
     "/media/developer/uk.scoty.splendid",
     "/media/developer/temp/uk.scoty.splendid",
     "/media/internal/.uk.scoty.splendid",

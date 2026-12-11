@@ -63,6 +63,13 @@ pub enum Request {
     /// A safety-net command through splendidctl as root (enable, disable, lg-home, resume,
     /// rollback, stock).
     Safety(&'static str),
+    /// Splendid as Home asked in a copy opened as an app: as root, this package's helper first
+    /// hands over what this copy (`pid`) saved in its settings `folder`, as it sees it, for Home
+    /// to take as it starts; then `enable`.
+    HandOver {
+        pid: u32,
+        folder: String,
+    },
     /// Read the player catalog, the installed players and the helper's progress.
     Packages,
     /// Install (in the background) or remove a player, as root.
@@ -105,6 +112,8 @@ pub enum Response {
     /// PicCap and Hue Sync after a read or change; the error of a refused change.
     Ambient(crate::tv_controls::TvState, Option<String>),
     Safety(&'static str, Result<String, String>),
+    /// `enable` after the settings hand-over: done, or why not.
+    HandedOver(Result<String, String>),
     Packages(crate::packages::Packages),
     Package(PackageAction, String, Result<(), String>),
     /// The helper's answer (its JSON) or why it failed.
@@ -186,11 +195,16 @@ impl Platform {
                     Request::Safety(word) => Response::Safety(
                         word,
                         if webos {
-                            safety_command(word)
+                            safety_command(word, "")
                         } else {
                             Err("Desktop preview: the safety net runs on the TV".into())
                         },
                     ),
+                    Request::HandOver { pid, folder } => Response::HandedOver(if webos {
+                        hand_over_command(pid, &folder)
+                    } else {
+                        Err("Desktop preview: the safety net runs on the TV".into())
+                    }),
                     Request::Signals => Response::Signals(if webos {
                         hdmi_signals().unwrap_or_default()
                     } else {
@@ -598,8 +612,25 @@ impl crate::tv_controls::Luna for TvLuna {
     }
 }
 
-/// Runs splendidctl as root: the recovery copy when installed, else the package's own.
-fn safety_command(word: &'static str) -> Result<String, String> {
+/// Splendid as Home from a copy opened as an app: this package's helper (the same build as this
+/// launcher, whatever recovery copy is installed) copies what this copy saved for Home, then
+/// `enable` runs. How the hand-over went is in supervisor.log; it never stops the takeover.
+fn hand_over_command(pid: u32, folder: &str) -> Result<String, String> {
+    let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+    let app = app_dir()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let helper = quote(&format!("{app}/splendid-helper"));
+    let folder = quote(folder);
+    safety_command(
+        "enable",
+        &format!("{helper} hand-over {pid} {folder} >/dev/null 2>&1; "),
+    )
+}
+
+/// Runs splendidctl as root: the recovery copy when installed, else the package's own. `before`
+/// is shell run first, as root.
+fn safety_command(word: &'static str, before: &str) -> Result<String, String> {
     if !matches!(
         word,
         "enable" | "disable" | "lg-home" | "resume" | "rollback" | "stock"
@@ -613,7 +644,7 @@ fn safety_command(word: &'static str) -> Result<String, String> {
     let quoted = format!("'{}'", app.replace('\'', "'\\''"));
     let command = format!(
         "[ \"$(id -u)\" = 0 ] || {{ echo 'Splendid as Home needs a rooted TV (Homebrew Channel)' >&2; exit 1; }}; \
-         S=/var/lib/splendid/bin/splendidctl; [ -x \"$S\" ] || S={quoted}/tv/splendidctl; sh \"$S\" {word} 2>&1"
+         {before}S=/var/lib/splendid/bin/splendidctl; [ -x \"$S\" ] || S={quoted}/tv/splendidctl; sh \"$S\" {word} 2>&1"
     );
     let envelope = call(
         "luna://org.webosbrew.hbchannel.service/exec",

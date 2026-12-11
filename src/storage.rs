@@ -360,6 +360,106 @@ fn import_legacy(legacy: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The settings files a hand-over carries (helper/src/hand_over.rs `FILES`).
+const HAND_OVER_FILES: [&str; 2] = ["ha-auth.json", "preferences.json"];
+/// A hand-over is for the Home that starts right after it; one older than this is left over.
+const HAND_OVER_FRESH: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Settings handed to Home as it starts by the root helper (`splendid-helper hand-over`): what
+/// the copy opened as an app that made Splendid Home saved, read through that copy's own view of
+/// its folder, which, from LG's jail, may not be the folder Home sees. Taken into the settings
+/// folder of `preferences` unless Home already has the same settings or newer ones; Home's own
+/// older settings are kept beside as `*.before-hand-over` (unless they were only a first setup
+/// not finished yet), so nothing is lost. The hand-over goes either way. Says what was done,
+/// for the log; None without a hand-over.
+pub fn take_hand_over(dir: &Path, preferences: &Path) -> Option<String> {
+    let folder = fs::symlink_metadata(dir).ok()?;
+    // Only the helper's own (root's; only root can write the run directory on the TV).
+    #[cfg(all(unix, feature = "webos"))]
+    let theirs = std::os::unix::fs::MetadataExt::uid(&folder) != 0;
+    #[cfg(not(all(unix, feature = "webos")))]
+    let theirs = false;
+    if !folder.is_dir() || theirs {
+        return Some(format!(
+            "{} is not root's folder: left alone",
+            dir.display()
+        ));
+    }
+    let outcome = take_handed(dir, preferences);
+    for name in HAND_OVER_FILES {
+        let _ = fs::remove_file(dir.join(name));
+    }
+    let _ = fs::remove_dir(dir);
+    Some(outcome)
+}
+
+fn take_handed(dir: &Path, preferences: &Path) -> String {
+    let given_path = dir.join("preferences.json");
+    let given = match read_file(&given_path, PREFERENCES_MAX) {
+        Ok(bytes) => bytes,
+        Err(error) => return format!("no settings in it ({error})"),
+    };
+    if serde_json::from_slice::<Preferences>(&given).is_err() {
+        return "not settings this build can read: ignored".into();
+    }
+    let modified = |path: &Path| fs::symlink_metadata(path).and_then(|m| m.modified()).ok();
+    let given_at = modified(&given_path);
+    if let Some(age) = given_at.and_then(|at| at.elapsed().ok())
+        && age > HAND_OVER_FRESH
+    {
+        return format!("left from {} minutes ago: ignored", age.as_secs() / 60);
+    }
+    let own = match read_file(preferences, PREFERENCES_MAX) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return format!("Home's own settings could not be read ({error}): kept"),
+    };
+    let unfinished = |bytes: &[u8]| {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .is_ok_and(|value| value["setup_pending"] == true)
+    };
+    let (how, keep) = match &own {
+        None => ("Home had none yet", false),
+        Some(own) if *own == given => {
+            return "Home's settings are the file the app saved: nothing to take".into();
+        }
+        Some(_) if modified(preferences) > given_at => {
+            return "Home's own settings are newer: kept".into();
+        }
+        Some(own) if unfinished(own) => ("Home's own were an unfinished first setup", false),
+        Some(_) => ("Home's own were older", true),
+    };
+    let mut kept = vec![];
+    // The sign-in first, the preferences that use it last.
+    for name in HAND_OVER_FILES {
+        let Ok(bytes) = read_file(&dir.join(name), PREFERENCES_MAX) else {
+            continue;
+        };
+        let path = preferences.with_file_name(name);
+        if keep && let Ok(old) = read_file(&path, PREFERENCES_MAX) {
+            let backup = preferences.with_file_name(format!("{name}.before-hand-over"));
+            if let Err(error) = replace_file(&backup, &old, 0o600) {
+                return format!("{how}, but {} could not be kept: {error}", path.display());
+            }
+            kept.push(backup.display().to_string());
+        }
+        if let Err(error) = replace_file(&path, &bytes, 0o600) {
+            return format!(
+                "{how}, but {} could not be written: {error}",
+                path.display()
+            );
+        }
+    }
+    if kept.is_empty() {
+        format!("took the settings the app saved ({how})")
+    } else {
+        format!(
+            "took the settings the app saved ({how}; kept as {})",
+            kept.join(", ")
+        )
+    }
+}
+
 pub fn load(path: &Path) -> Result<Preferences, String> {
     match read_file(path, PREFERENCES_MAX) {
         Ok(bytes) => {
