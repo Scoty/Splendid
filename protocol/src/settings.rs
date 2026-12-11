@@ -83,7 +83,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::HomeApps,
         title: "Home and apps",
         path: "Settings › System › TV controls",
-        summary: "Ready apps, remote battery, OLED care on Home, idle power-off, watch time",
+        summary: "Ready apps, remote battery, OLED care on Home, idle power-off",
     },
     PageInfo {
         page: Page::Playback,
@@ -131,7 +131,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::ScreenTime,
         title: "Screen time",
         path: "Settings › System › Screen time",
-        summary: "A daily limit, a bedtime and limits for apps",
+        summary: "Watch time, a daily limit, a bedtime and limits for apps",
     },
     PageInfo {
         page: Page::ServiceMenu,
@@ -993,15 +993,6 @@ pub const SETTINGS: &[Setting] = &[
         pref("/idle_off_hours", Raw::Number(0)),
     )
     .desc("After this long without the remote on Splendid"),
-    s(
-        "home.watch_time",
-        HomeApps,
-        "Record watch time",
-        TOGGLE,
-        pref("/watch_time", Raw::Flag(false)),
-    )
-    .desc("Time per app and input, kept 35 days on the TV for the server's Metrics. Off deletes it")
-    .root(),
     // Remote buttons: kept in the launcher's preferences, carried out by the root helper.
     s(
         "remote.netflix",
@@ -1745,6 +1736,16 @@ pub const SETTINGS: &[Setting] = &[
     )
     .desc("A minute after an app's limit")
     .root(),
+    s(
+        "home.watch_time",
+        ScreenTime,
+        "Record watch time",
+        TOGGLE,
+        pref("/watch_time", Raw::Flag(false)),
+    )
+    .group("WATCH TIME")
+    .desc("Time per app and input, kept 35 days on the TV for the server's Metrics. Off deletes it")
+    .root(),
     // Service menu: LG's own menus for service. Opening them, or changing their lock, only while
     // "Allow opening" is on ([`needs`]), and each open is confirmed besides.
     s(
@@ -2244,11 +2245,12 @@ mod tests {
         changes.insert("screen_time.on".into(), json!(true));
         let checked = check_changes(&changes).unwrap();
         let ids: Vec<&str> = checked.iter().map(|(s, _)| s.id).collect();
-        assert_eq!(ids, ["home.watch_time", "screen_time.on"]);
+        assert_eq!(ids, ["screen_time.on", "home.watch_time"]);
         // Asked for together, the person's own choice stands.
         changes.insert("home.watch_time".into(), json!(false));
         let checked = check_changes(&changes).unwrap();
-        assert_eq!(checked[0].1, json!(false));
+        assert_eq!(checked[1].0.id, "home.watch_time");
+        assert_eq!(checked[1].1, json!(false));
         changes.clear();
         changes.insert("screen_time.on".into(), json!(false));
         assert_eq!(check_changes(&changes).unwrap().len(), 1);

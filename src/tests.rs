@@ -6580,9 +6580,12 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
         crate::state::SettingsLevel::ScreenTime
     );
     assert_eq!(state.focus, Target::ScreenTimeRow(0));
-    // No bedtime, no apps: their follow-on rows stay away.
-    assert_eq!(rows(&state), 7);
+    // No bedtime, no apps: their follow-on rows stay away. Record watch time, which the limits
+    // are counted with, closes the page instead of sitting under TV controls.
+    assert_eq!(rows(&state), 8);
     assert!(shows(&state, "SCREEN TIME") && shows(&state, "APPS"));
+    assert!(shows(&state, "WATCH TIME") && shows(&state, "Record watch time"));
+    assert_eq!(row(&state, "home.watch_time"), 7);
     assert!(!shows(&state, "Bedtime ends"));
 
     // The switch brings Record watch time with it, and says so.
@@ -6631,7 +6634,7 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
     }
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(state.preferences.screen_time.bedtime, "21:30");
-    assert_eq!(rows(&state), 8);
+    assert_eq!(rows(&state), 9);
     assert!(shows(&state, "Bedtime ends") && shows(&state, "07:00"));
 
     // An app: the inputs, then the TV's apps by name, without Splendid.
@@ -6659,7 +6662,7 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
     assert_eq!(state.preferences.screen_time.app_1, "org.jellyfin.webos");
     assert_eq!(state.focus, Target::ScreenTimeRow(app_row));
     // Its time and what happens at its limit come in.
-    assert_eq!(rows(&state), 10);
+    assert_eq!(rows(&state), 11);
     assert!(shows(&state, "Jellyfin") && shows(&state, "App 1 each day"));
     assert!(shows(&state, "Go to Home"));
     // "Then" lists carry their page's sense.
@@ -6688,6 +6691,11 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
         ..Default::default()
     });
     assert!(shows(&state, "Paused: Record watch time is off"));
+    // Record watch time is switched on this page too.
+    state.focus = Target::ScreenTimeRow(row(&state, "home.watch_time"));
+    assert!(state.preferences.watch_time);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.watch_time);
 
     state.back();
     assert_eq!(state.focus, Target::Setting(crate::state::SCREEN_TIME_ROW));
