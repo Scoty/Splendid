@@ -56,9 +56,7 @@ pub fn moonlight_note(state: &State) -> String {
             was: Some(was),
             ..
         }) => {
-            let mode = settings::find("tv.picture_mode")
-                .map(|s| s.label(&serde_json::Value::from(was.as_str())))
-                .unwrap_or_else(|| was.clone());
+            let mode = settings::picture_mode_name(was);
             format!("In Game Optimizer now; {mode} comes back after")
         }
         Some(HelperStatus { on: true, .. }) => "In a game mode now".into(),

@@ -186,6 +186,10 @@ fn enabled_by_default(s: &Setting) -> bool {
         )
 }
 
+/// Discovery an earlier server published that this one no longer does: (component, key). The
+/// picture mode was a select of LG's mode ids, wrong for most TVs; it only reads out now.
+const RETIRED: [(&str, &str); 1] = [("select", "tv.picture_mode")];
+
 fn component(s: &Setting) -> &'static str {
     match s.kind {
         Kind::Toggle => "switch",
@@ -665,7 +669,7 @@ impl Bridge {
                 continue;
             }
             let snapshot = self.app.hub.snapshot(&device.id);
-            let tv = Tv {
+            let mut tv = Tv {
                 name: device.name,
                 online: snapshot["online"] == true,
                 hello: serde_json::from_value(snapshot["hello"].clone()).ok(),
@@ -677,6 +681,12 @@ impl Bridge {
                 next_read: Some(Instant::now()),
                 ..Tv::default()
             };
+            // Entities an earlier server offered under another kind: counted as published, so the
+            // first publish takes them out of Home Assistant (their config is retained).
+            tv.discovered = RETIRED
+                .iter()
+                .map(|(component, key)| self.discovery_topic(&device.id, component, key))
+                .collect();
             self.tvs.insert(device.id.clone(), tv);
             self.publish_tv(&device.id, out).await?;
         }
@@ -1403,6 +1413,10 @@ mod tests {
             .collect();
         assert!(labels.contains(&"Jellyfin (com.example.b)".to_owned()));
         assert_eq!(component(find("tv.power_off")), "button");
+        // The picture mode reads out (an older TV sends LG's id, a newer one the name).
+        assert_eq!(component(find("tv.picture_mode")), "sensor");
+        assert_eq!(snap.state(find("tv.picture_mode")), "filmMaker");
+        assert!(snap.command(find("tv.picture_mode"), "Vivid").is_err());
         assert_eq!(
             entity_name(find("screen_time.daily")),
             "Screen time: Each day"

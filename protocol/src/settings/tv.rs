@@ -226,7 +226,13 @@ pub fn read<'a>(luna: &impl Luna, settings: impl IntoIterator<Item = &'a Setting
         };
         for (id, key, form) in entries {
             if let Some(raw) = found.get(key) {
-                let value = decode(form, raw);
+                let mut value = decode(form, raw);
+                // Read out only, by name: see `picture_mode_name`.
+                if id == "tv.picture_mode"
+                    && let Some(mode) = value.as_str().filter(|m| !m.is_empty())
+                {
+                    value = Value::from(super::picture_mode_name(mode));
+                }
                 if !value.is_null() {
                     out.values.insert(id, value);
                 }
@@ -583,7 +589,8 @@ mod tests {
         let fake = Fake::default();
         let r = read(&fake, on_page(Page::TvControls));
         assert!(r.root);
-        assert_eq!(r.values["tv.picture_mode"], json!("cinema"));
+        // Read out by name, never offered as a list (see `picture_mode_name`).
+        assert_eq!(r.values["tv.picture_mode"], json!("Cinema"));
         assert_eq!(r.values["tv.backlight"], json!(85));
         assert_eq!(r.values["tv.sleep_timer"], json!(30));
         assert_eq!(r.values["tv.screen_shift"], json!(true));
@@ -644,6 +651,15 @@ mod tests {
         write(&fake, find("tv.restart").unwrap(), &Value::Null).unwrap();
         assert!(fake.shell.borrow().last().unwrap().contains("/sbin/reboot"));
         assert!(write(&fake, find("general.hour_24").unwrap(), &json!(true)).is_err());
+        // The picture mode only reads out: nothing is written for it.
+        let calls = fake.calls.borrow().len();
+        assert!(
+            find("tv.picture_mode")
+                .unwrap()
+                .check(&json!("vivid"))
+                .is_err()
+        );
+        assert_eq!(fake.calls.borrow().len(), calls);
         // Smart Tips: this TV has neither key, so nothing is written.
         assert!(write(&fake, find("tv.smart_tips").unwrap(), &json!(false)).is_err());
     }

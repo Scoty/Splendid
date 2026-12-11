@@ -2325,7 +2325,8 @@ fn settings_reach_the_page_from_preferences_and_the_tv() {
         values["general.language"], "en",
         "absent: the launcher's default"
     );
-    assert_eq!(values["tv.picture_mode"], "cinema");
+    // Read out by name for the page and Home Assistant, never offered as a list.
+    assert_eq!(values["tv.picture_mode"], "Cinema");
     assert_eq!(values["tv.backlight"], 85);
     // The game input's settings, as the TV gives them for what is on screen.
     assert_eq!(values["game.genre"], "FPS");

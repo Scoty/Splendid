@@ -466,15 +466,53 @@ pub const SKIP_SOURCES: &[Choice] = &[
     c("server", "Server only"),
     c("chapters", "Chapters only"),
 ];
-pub const PICTURE_MODES: &[Choice] = &[
-    c("standard", "Standard"),
-    c("vivid", "Vivid"),
-    c("eco", "Eco"),
-    c("cinema", "Cinema"),
-    c("filmMaker", "Filmmaker"),
-    c("game", "Game"),
-    c("sports", "Sports"),
-];
+/// The name of one of LG's picture mode ids, for reading out only. Which modes a TV offers
+/// depends on the model, the input and the kind of picture (SDR, HDR10, Dolby Vision, HLG), and
+/// a mode the person saved under a name of their own is only an id here: LG's own picture
+/// settings are the place to choose one (Home's TV settings button opens them). An id this
+/// table does not know is spelled out from its parts ("hdrCinemaBright": "HDR Cinema bright").
+pub fn picture_mode_name(id: &str) -> String {
+    let (kind, rest) = if let Some(rest) = id.strip_prefix("dolbyHdr") {
+        ("Dolby Vision ", rest)
+    } else if let Some(rest) = id.strip_prefix("hdr") {
+        ("HDR ", rest)
+    } else {
+        ("", id)
+    };
+    let known = match rest.to_ascii_lowercase().as_str() {
+        "standard" => Some("Standard"),
+        "vivid" => Some("Vivid"),
+        "eco" => Some("Eco"),
+        "cinema" => Some("Cinema"),
+        "cinemabright" => Some("Cinema Home"),
+        "filmmaker" => Some("Filmmaker"),
+        "game" => Some("Game Optimizer"),
+        "sports" => Some("Sports"),
+        "expert1" => Some("Expert (bright room)"),
+        "expert2" => Some("Expert (dark room)"),
+        "personal" | "user" => Some("Personal"),
+        _ => None,
+    };
+    let base = known.map(str::to_owned).unwrap_or_else(|| {
+        let mut words = String::new();
+        for (i, ch) in rest.chars().enumerate() {
+            if i > 0 && ch.is_uppercase() {
+                words.push(' ');
+                words.extend(ch.to_lowercase());
+            } else if i == 0 {
+                words.extend(ch.to_uppercase());
+            } else {
+                words.push(ch);
+            }
+        }
+        words
+    });
+    if base.is_empty() {
+        id.to_owned()
+    } else {
+        format!("{kind}{base}")
+    }
+}
 pub const ENERGY: &[Choice] = &[
     c("auto", "Auto"),
     c("off", "Off"),
@@ -1188,14 +1226,6 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Live preview tile of an HDMI input"),
     // TV controls
     s(
-        "tv.picture_mode",
-        TvControls,
-        "Picture mode",
-        choice(PICTURE_MODES),
-        lg("picture", "pictureMode", Form::Text),
-    )
-    .group("PICTURE AND SOUND"),
-    s(
         "tv.backlight",
         TvControls,
         "OLED light",
@@ -1207,7 +1237,20 @@ pub const SETTINGS: &[Setting] = &[
             presets: &[20, 40, 60, 80, 90, 100],
         },
         lg("picture", "backlight", Form::NumberText),
-    ),
+    )
+    .group("PICTURE AND SOUND"),
+    // Read out only (the server page and Home Assistant): a fixed list of LG's mode ids was
+    // wrong for most TVs and pictures, and missed the modes people save. Its value is the mode's
+    // name (`picture_mode_name`). The launcher leaves it out: Home's TV settings button opens
+    // LG's own picture settings, which know this TV's modes.
+    s(
+        "tv.picture_mode",
+        TvControls,
+        "Picture mode",
+        Kind::Info,
+        lg("picture", "pictureMode", Form::Text),
+    )
+    .desc("The mode of what is on screen now · change it in the TV's own picture settings"),
     s(
         "tv.energy_saving",
         TvControls,
@@ -2045,8 +2088,10 @@ mod tests {
         assert_eq!(sleep.check(&json!("30")).unwrap(), json!(30));
         assert_eq!(sleep.check(&json!(30)).unwrap(), json!(30));
         assert!(sleep.check(&json!(31)).is_err());
+        // Read out only: LG's own picture settings choose the mode.
         let mode = find("tv.picture_mode").unwrap();
-        assert_eq!(mode.check(&json!("FILMMAKER")).unwrap(), json!("filmMaker"));
+        assert!(mode.check(&json!("filmMaker")).is_err());
+        assert_eq!(mode.next(&json!("Cinema")), None);
         let light = find("tv.backlight").unwrap();
         assert_eq!(light.check(&json!(85.4)).unwrap(), json!(85));
         assert!(light.check(&json!(101)).is_err());
@@ -2067,9 +2112,6 @@ mod tests {
 
     #[test]
     fn ok_moves_to_the_next_value_and_wraps() {
-        let mode = find("tv.picture_mode").unwrap();
-        assert_eq!(mode.next(&json!("sports")), Some(json!("standard")));
-        assert_eq!(mode.next(&json!("expert1")), Some(json!("standard")));
         let light = find("tv.backlight").unwrap();
         assert_eq!(light.next(&json!("85")), Some(json!(90)));
         assert_eq!(light.next(&json!("100")), Some(json!(20)));
@@ -2081,14 +2123,39 @@ mod tests {
     }
 
     #[test]
+    fn picture_modes_read_by_name_whatever_the_tv_calls_them() {
+        for (id, name) in [
+            ("filmMaker", "Filmmaker"),
+            ("expert1", "Expert (bright room)"),
+            ("expert2", "Expert (dark room)"),
+            ("game", "Game Optimizer"),
+            ("hdrCinema", "HDR Cinema"),
+            ("dolbyHdrCinemaBright", "Dolby Vision Cinema Home"),
+            ("dolbyHdrGame", "Dolby Vision Game Optimizer"),
+            // Unknown ids are spelled out, never shown as code nor guessed at.
+            ("hdrCinemaUser", "HDR Cinema user"),
+            ("aiPicture", "Ai picture"),
+            ("hdr", "hdr"),
+        ] {
+            assert_eq!(picture_mode_name(id), name, "{id}");
+        }
+        // Never a choice: no fixed list is offered anywhere.
+        let mode = find("tv.picture_mode").unwrap();
+        assert!(matches!(mode.kind, Kind::Info));
+        assert!(mode.description.is_some());
+    }
+
+    #[test]
     fn labels_read_like_the_tv() {
         assert_eq!(
             find("tv.sleep_timer").unwrap().label(&json!("30")),
             "30 min"
         );
         assert_eq!(
-            find("tv.picture_mode").unwrap().label(&json!("expert1")),
-            "expert1"
+            find("tv.picture_mode")
+                .unwrap()
+                .label(&json!("Expert (dark room)")),
+            "Expert (dark room)"
         );
         assert_eq!(
             find("home.ready_limit").unwrap().label(&json!(80)),

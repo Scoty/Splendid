@@ -672,6 +672,7 @@ fn settings_reply(id: u64, backlight: i64) -> AgentMessage {
             "schema": splendid_protocol::settings::schema(),
             "values": {
                 "tv.backlight": backlight,
+                "tv.picture_mode": "Filmmaker",
                 "tv.screen_shift": true,
                 "general.hour_24": false,
                 "service.allowed": true,
@@ -778,6 +779,20 @@ async fn home_assistant_sees_and_changes_a_tv_over_mqtt() {
     );
     let state = format!("splendid/{id}/state/tv.backlight");
     assert_eq!(broker.until(&state, |_| true).await, "80");
+    let mode = broker
+        .until(
+            &format!("homeassistant/sensor/splendid_{object}/tv_picture_mode/config"),
+            |_| true,
+        )
+        .await;
+    let mode: Value = serde_json::from_str(&mode).unwrap();
+    assert!(mode["command_topic"].is_null() && mode["options"].is_null());
+    assert_eq!(
+        broker
+            .until(&format!("splendid/{id}/state/tv.picture_mode"), |_| true)
+            .await,
+        "Filmmaker"
+    );
     let hour = broker
         .until(
             &format!("homeassistant/switch/splendid_{object}/general_hour_24/config"),
@@ -791,6 +806,16 @@ async fn home_assistant_sees_and_changes_a_tv_over_mqtt() {
     assert!(
         !broker.seen.keys().any(|t| t.contains("service")),
         "the service menu is never offered"
+    );
+    // The picture mode reads out only; the select an earlier server offered is taken away.
+    assert_eq!(
+        broker
+            .until(
+                &format!("homeassistant/select/splendid_{object}/tv_picture_mode/config"),
+                |_| true,
+            )
+            .await,
+        ""
     );
     assert!(!broker.seen.values().any(|p| p.contains("broker-password")));
 
