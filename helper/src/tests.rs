@@ -2136,6 +2136,40 @@ fn the_youtube_lounge_stream_is_read_chunk_by_chunk() {
     assert_eq!(recorder.videos.videos.len(), 1);
 }
 
+#[test]
+fn where_a_youtube_video_stopped_is_saved_at_once() {
+    use crate::youtube::{Recorder, Session, Videos, load};
+    let f = Fixture::new();
+    let mut recorder = Recorder::new(Videos::default());
+    let mut session = Session::default();
+    let t = 1_800_000_000;
+    let mut play = |kind: &str, data: serde_json::Value, at: u64| {
+        recorder.event(&mut session, &json!([1, [kind, data]]), at);
+        recorder.save(&f, false);
+        let saved = load(&f).videos[0].clone();
+        (saved.id, saved.position)
+    };
+    let video = "dQw4w9WgXcQ";
+    let started = json!({"videoId": video, "currentTime": "0", "duration": "212", "state": "3"});
+    assert_eq!(play("nowPlaying", started, t), (video.into(), 0.));
+    // While it plays, positions wait for the minute's save (flash wear)…
+    let playing = json!({"currentTime": "5.5", "duration": "212", "state": "1"});
+    assert_eq!(play("onStateChange", playing, t + 5), (video.into(), 0.));
+    // …but where it stopped (YouTube pauses as it leaves the front) is saved at once, before
+    // Home reads it.
+    let paused = json!({"currentTime": "95", "duration": "212", "state": "2"});
+    assert_eq!(play("onStateChange", paused, t + 95), (video.into(), 95.));
+    let again = json!({"currentTime": "96", "duration": "212", "state": 1});
+    assert_eq!(play("onStateChange", again, t + 96), (video.into(), 95.));
+    // Another video is saved at once too.
+    let next =
+        json!({"videoId": "aaaaaaaaaaa", "currentTime": "0", "duration": "60", "state": "1"});
+    assert_eq!(
+        play("nowPlaying", next, t + 200),
+        ("aaaaaaaaaaa".into(), 0.)
+    );
+}
+
 // ---------------------------------------------------------------- companion apps
 
 const PLAYER_DIR: &str = "/media/developer/apps/usr/palm/applications/uk.scoty.splendid.player";
@@ -5042,8 +5076,8 @@ fn youtube_log_lines_never_carry_lounge_tokens() {
 }
 
 /// A DIAL server like LG's (C4, webOS 11.2): the YouTube app's state only for a request with an
-/// Origin header, 403 with no body otherwise.
-fn lg_dial_server() -> String {
+/// Origin header, 403 with no body otherwise. Without `screen`, YouTube has no screen id yet.
+fn lg_dial_server(screen: bool) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -5060,11 +5094,15 @@ fn lg_dial_server() -> String {
                     .to_ascii_lowercase()
                     .starts_with("origin: https://www.youtube.com");
             }
-            let screen = "a".repeat(64);
+            let screen = if screen {
+                format!("<screenId>{}</screenId>", "a".repeat(64))
+            } else {
+                String::new()
+            };
             let body = format!(
                 "<?xml version=\"1.0\"?><service xmlns=\"urn:dial-multiscreen-org:schemas:dial\" \
                  dialVer=\"2.2\"><name>YouTube</name><state>running</state><additionalData>\
-                 <brand>LG</brand><screenId>{screen}</screenId></additionalData></service>"
+                 <brand>LG</brand>{screen}</additionalData></service>"
             );
             let reply = if origin {
                 format!(
@@ -5091,8 +5129,13 @@ fn the_youtube_screen_is_read_from_a_dial_server_that_wants_an_origin() {
         .build()
         .into();
     assert_eq!(
-        screen_from_app_url(&agent, &lg_dial_server()).as_deref(),
-        Some("a".repeat(64).as_str())
+        screen_from_app_url(&agent, &lg_dial_server(true)).as_deref(),
+        Ok("a".repeat(64).as_str())
+    );
+    // YouTube still starting: the log says so (and never carries an id).
+    assert_eq!(
+        screen_from_app_url(&agent, &lg_dial_server(false)),
+        Err("DIAL YouTube state (running) has no screen id yet".into())
     );
 }
 

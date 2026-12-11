@@ -1221,23 +1221,34 @@ impl<'a, S: System> Supervisor<'a, S> {
         let front = self.home().foreground().unwrap_or_default();
         self.played.update(system, &front, system.now_s());
         if let Some(child) = &mut self.youtube
-            && let Ok(Some(_)) = child.try_wait()
+            && let Ok(Some(status)) = child.try_wait()
         {
             self.youtube = None;
             // It gave up (no network, no screen): try again in a minute.
             self.youtube_next = now + 60_000;
+            safety::log(system, &format!("youtube: the follower stopped ({status})"));
         }
         if front == crate::youtube::APP {
             self.youtube_away = None;
             if self.youtube.is_none() && now >= self.youtube_next && crate::ON_TV {
                 let program = format!("{}/{HELPER}", safety::BIN);
-                self.youtube = Command::new(&program)
+                match Command::new(&program)
                     .arg("youtube")
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn()
-                    .ok();
+                {
+                    // One line each time it starts: the log shows whether YouTube was followed.
+                    Ok(child) => {
+                        self.youtube = Some(child);
+                        safety::log(system, "youtube: in front, following it");
+                    }
+                    Err(error) => {
+                        self.youtube_next = now + 60_000;
+                        safety::log(system, &format!("youtube: follower not started: {error}"));
+                    }
+                }
             }
         } else if self.youtube.is_some() {
             let away = *self.youtube_away.get_or_insert(now);

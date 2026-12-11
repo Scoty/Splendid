@@ -1662,6 +1662,28 @@ fn youtube_info_service() -> &'static continue_watching::InfoService {
     })
 }
 
+/// Continue watching: the helper's YouTube record is read again when it changed, looked at every
+/// few seconds while Splendid is on screen (a look is one `stat`).
+fn continue_recheck(state: &mut State, at: &mut Option<Instant>, visible: bool) {
+    if !visible
+        || !state.addon_on(addons::Addon::ContinueWatching)
+        || at.is_some_and(|t| t.elapsed() < continue_watching::RECHECK)
+    {
+        return;
+    }
+    *at = Some(Instant::now());
+    let dir = continue_watching::state_dir(cfg!(feature = "webos"));
+    if continue_watching::recheck(state, dir.as_deref()) {
+        let videos = &state.continue_sources.youtube_local;
+        eprintln!(
+            "Continue watching: the helper's YouTube record changed ({} videos, {} unfinished)",
+            videos.len(),
+            videos.iter().filter(|v| v.unfinished()).count()
+        );
+        youtube_info_service().send(continue_watching::missing_info(state));
+    }
+}
+
 /// Continue watching: the YouTube videos the root helper recorded, the servers' unfinished
 /// titles and YouTube titles still unknown; the row is rebuilt as each arrives.
 fn continue_refresh(state: &mut State) {
@@ -1671,7 +1693,7 @@ fn continue_refresh(state: &mut State) {
         state.continue_meta.clear();
         return;
     }
-    state.continue_sources.youtube_local = continue_watching::read_youtube(dir.as_deref());
+    continue_watching::load_youtube(&mut state.continue_sources, dir.as_deref());
     if state.preferences.jellyfin.linked() && state.addon_on(addons::Addon::Jellyfin) {
         jellyfin_service().send(jellyfin::Command::Continue(
             state.preferences.jellyfin.clone(),
@@ -2101,6 +2123,7 @@ fn run() -> Result<(), String> {
     let mut screen_time_at: Option<Instant> = None;
     let mut telemetry_at: Option<Instant> = None;
     let mut safety_at: Option<Instant> = None;
+    let mut youtube_at: Option<Instant> = None;
     let mut remote_settings = shared_settings::Remote::default();
     #[cfg(debug_assertions)]
     if std::env::var_os("SPLENDID_STACK_PREVIEW").is_some() && state.preferences.stacks.is_empty() {
@@ -3039,7 +3062,11 @@ fn run() -> Result<(), String> {
                         options.test_extra_apps,
                         state.preferences.language,
                     );
-                    state.set_inventory(inventory, warning);
+                    if state.set_inventory(inventory, warning)
+                        && let Err(error) = storage::save(&preferences_path, &state.preferences)
+                    {
+                        eprintln!("Splendid preferences: {error}");
+                    }
                     ready_flag(&state);
                     if initial_focus
                         && state.focus == Target::Nav(0)
@@ -3336,6 +3363,7 @@ fn run() -> Result<(), String> {
         jellyfin_tick(&mut state, &preferences_path, &platform);
         plex_tick(&mut state, &preferences_path, &platform);
         continue_tick(&mut state, &preferences_path);
+        continue_recheck(&mut state, &mut youtube_at, visible);
         server_link_tick(&mut state, &platform);
         // Poll a native worker rather than doing any media I/O in the render loop.
         while let Some(update) = player_backend::poll() {

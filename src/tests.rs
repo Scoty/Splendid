@@ -606,6 +606,8 @@ fn tv_boxes_have_their_own_input_icon() {
     // The icon Home draws for an input the TV names `title`, renamed to `custom` if given.
     let icon = |title: &str, custom: Option<&str>| {
         let mut state = ready();
+        // A TV that never saw a device named on HDMI 1.
+        state.preferences.seen_input_names.clear();
         let id = "com.webos.app.hdmi1";
         let mut inventory = demo_inventory();
         inventory.inputs = vec![Input {
@@ -1763,6 +1765,95 @@ fn hdmi_cec_devices_name_their_inputs() {
     assert_eq!(titles, ["PlayStation 5", "Apple TV, Switch", "Blu-ray"]);
     let preferences = Preferences::default();
     assert_eq!(preferences.input_title(&inputs[0]), "PlayStation 5");
+}
+
+#[test]
+fn lg_labels_name_inputs_and_port_names_do_not() {
+    let raw = json!([
+        // LG's own label, CEC silent (the C4's HDMI 1 with its box off).
+        {"appId": "com.webos.app.hdmi1", "id": "HDMI_1", "port": 1, "label": "A1 Set-Top Box",
+         "hdmiPlugIn": true, "subList": []},
+        // Port names in any spelling are no names; LG's device name is.
+        {"appId": "com.webos.app.hdmi2", "id": "HDMI_2", "port": 2, "label": "HDMI2",
+         "deviceName": "Blu-ray", "hdmiPlugIn": true},
+        {"appId": "com.webos.app.hdmi3", "id": "HDMI_3", "port": 3, "label": "hdmi 3",
+         "deviceName": "HDMI_3", "hdmiPlugIn": true},
+        {"appId": "com.webos.app.hdmi4", "id": "HDMI_4", "port": 4, "label": "HDMI 4",
+         "hdmiPlugIn": true}
+    ]);
+    let inputs = normalize_inputs(&raw).unwrap();
+    let titles: Vec<&str> = inputs.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(titles, ["A1 Set-Top Box", "Blu-ray", "HDMI 3", "HDMI 4"]);
+}
+
+#[test]
+fn a_box_that_is_off_keeps_the_name_and_icon_it_had_when_on() {
+    // The G5's HDMI 4: an A1 box that names itself over HDMI-CEC only while it is on, on a port
+    // LG left as "HDMI 4".
+    let inventory = |cec: Option<&str>| {
+        let sub = cec.map_or_else(Vec::new, |name| {
+            vec![json!({"id": "SIMPLINK", "osdName": name, "depth": 1})]
+        });
+        let raw = json!([
+            {"appId": "com.webos.app.hdmi4", "id": "HDMI_4", "port": 4, "label": "HDMI 4",
+             "hdmiPlugIn": true, "subList": sub}
+        ]);
+        crate::model::Inventory {
+            inputs: normalize_inputs(&raw).unwrap(),
+            ..demo_inventory()
+        }
+    };
+    let id = "com.webos.app.hdmi4";
+    let header = |state: &State| {
+        view::header_circle_targets(state)
+            .into_iter()
+            .find(|(target, ..)| *target == Target::Input(id.into()))
+            .map(|(_, icon, caption)| (icon, caption))
+            .unwrap()
+    };
+    let mut state = State::new(Preferences::default());
+    state
+        .preferences
+        .input_modes
+        .insert(id.into(), InputMode::On);
+    // Never seen on: only the port, whatever happens later.
+    assert!(!state.set_inventory(inventory(None), None));
+    assert_eq!(
+        header(&state),
+        ("input-hdmi".to_owned(), "HDMI 4".to_owned())
+    );
+    // Powered on once: remembered (and saved).
+    assert!(state.set_inventory(inventory(Some("A1 TV Box")), None));
+    assert_eq!(state.preferences.seen_input_names[id], "A1 TV Box");
+    // Off again: CEC says nothing, the name and the set-top box icon stay; nothing to save.
+    assert!(!state.set_inventory(inventory(None), None));
+    let off = (
+        "input-set-top-box".to_owned(),
+        "A1 TV Box · HDMI 4".to_owned(),
+    );
+    assert_eq!(header(&state), off);
+    // Kept across restarts.
+    let path =
+        std::env::temp_dir().join(format!("splendid-seen-inputs-{}.json", std::process::id()));
+    storage::save(&path, &state.preferences).unwrap();
+    let mut state = State::new(storage::load(&path).unwrap());
+    let _ = std::fs::remove_file(&path);
+    assert!(!state.set_inventory(inventory(None), None));
+    assert_eq!(header(&state), off);
+    // The person's own name comes first.
+    state.preferences.set_input_name(id, "Living room box");
+    assert_eq!(header(&state).1, "Living room box · HDMI 4");
+    state.preferences.set_input_name(id, "");
+    // Another device on that port replaces the name.
+    assert!(state.set_inventory(inventory(Some("PlayStation 5")), None));
+    assert!(!state.set_inventory(inventory(None), None));
+    assert_eq!(
+        header(&state),
+        (
+            "input-playstation".to_owned(),
+            "PlayStation 5 · HDMI 4".to_owned()
+        )
+    );
 }
 
 #[test]
@@ -7046,6 +7137,58 @@ fn continue_watching_shows_only_the_titles_of_the_favorite_in_focus() {
     // An app without titles (GeForce NOW, Prime Video…) hides the row again.
     state.direction(Direction::Right, &controls(&state));
     assert!(state.continue_items.is_empty());
+}
+
+#[test]
+fn youtube_titles_show_once_the_helper_saves_where_the_video_stopped() {
+    use crate::continue_watching::{VideoInfo, load_youtube, recheck};
+    let dir = std::env::temp_dir().join(format!("splendid-youtube-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = dir.join("youtube.json");
+    let now = crate::continue_watching::now();
+    let save = |position: f64| {
+        let videos = json!({"videos": [
+            {"id": "aaaaaaaaaaa", "position": position, "duration": 600.0, "at": now}
+        ]});
+        std::fs::write(&record, serde_json::to_vec(&videos).unwrap()).unwrap();
+    };
+    let shown = |state: &State| -> Vec<String> {
+        state
+            .continue_items
+            .iter()
+            .map(|i| i.title.clone())
+            .collect()
+    };
+    let mut state = ready();
+    state.continue_sources.youtube_info.insert(
+        "aaaaaaaaaaa".into(),
+        VideoInfo {
+            title: "A video".into(),
+            ..Default::default()
+        },
+    );
+    state.change_focus(Target::App("youtube.leanback.v4".into()));
+    // Home is back from YouTube and reads the record: the helper has saved the video only as
+    // it started.
+    save(0.);
+    load_youtube(&mut state.continue_sources, Some(&dir));
+    crate::continue_watching::rebuild(&mut state);
+    assert!(shown(&state).is_empty());
+    // Looking again finds nothing new.
+    assert!(!recheck(&mut state, Some(&dir)));
+    // A moment later the helper saves where it stopped: the row shows it.
+    save(240.);
+    assert!(recheck(&mut state, Some(&dir)));
+    assert_eq!(shown(&state), ["A video"]);
+    assert!(!recheck(&mut state, Some(&dir)));
+    // Forgotten (the helper removes the record): the row goes.
+    std::fs::remove_file(&record).unwrap();
+    assert!(recheck(&mut state, Some(&dir)));
+    assert!(shown(&state).is_empty());
+    // No record anywhere (desktop): nothing is read.
+    assert!(!recheck(&mut state, None));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

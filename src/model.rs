@@ -540,6 +540,10 @@ pub struct Preferences {
     pub input_modes: BTreeMap<String, InputMode>,
     /// Custom names by input app ID; the TV's port and label stay visible as detail.
     pub input_names: BTreeMap<String, String>,
+    /// The last name the TV gave each input (its HDMI-CEC device, else LG's label), by input app
+    /// ID: a box that is off or asleep names itself to no one, and keeps this name and its icon
+    /// until another device shows up on that port. Not a setting.
+    pub seen_input_names: BTreeMap<String, String>,
     #[serde(deserialize_with = "crate::weather::deserialize_enabled")]
     pub show_weather: bool,
     #[serde(deserialize_with = "crate::weather::deserialize_location")]
@@ -650,6 +654,7 @@ impl Default for Preferences {
             weather_day_history: Vec::new(),
             input_modes: BTreeMap::new(),
             input_names: BTreeMap::new(),
+            seen_input_names: BTreeMap::new(),
             show_weather: true,
             weather_location: None,
             temperature_unit: Unit::Celsius,
@@ -746,6 +751,26 @@ impl Preferences {
         self.input_name(input).unwrap_or(&input.title)
     }
 
+    /// Inputs as the TV reports them now. A name it gives (the HDMI-CEC device, LG's label) is
+    /// remembered for that port, in place of the one before (another device showed up there);
+    /// an input it gives no name now (a box off or asleep, a port LG left as "HDMI 4") takes the
+    /// name remembered for it. Returns whether the remembered names changed (to be saved).
+    pub fn remember_input_names(&mut self, inputs: &mut [Input]) -> bool {
+        let mut changed = false;
+        for input in inputs.iter_mut().filter(|i| valid_app_id(&i.id)) {
+            if input.title != input.port {
+                let name = clean_input_name(&input.title);
+                if !name.is_empty() && self.seen_input_names.get(&input.id) != Some(&name) {
+                    self.seen_input_names.insert(input.id.clone(), name);
+                    changed = true;
+                }
+            } else if let Some(name) = self.seen_input_names.get(&input.id) {
+                input.title = name.clone();
+            }
+        }
+        changed
+    }
+
     /// Earlier builds saved "BEAST" for HDMI 1 and "Apple TV" for HDMI 2 at every start, as if
     /// they had been typed in. Takes them out once, so those inputs show what the TV detects;
     /// the same name typed in later stays.
@@ -839,13 +864,15 @@ impl Preferences {
         }
         clean(&mut self.hidden);
         self.input_modes.retain(|id, _| valid_app_id(id));
-        self.input_names = std::mem::take(&mut self.input_names)
-            .into_iter()
-            .filter(|(id, _)| valid_app_id(id))
-            .map(|(id, name)| (id, clean_input_name(&name)))
-            .filter(|(_, name)| !name.is_empty())
-            .take(128)
-            .collect();
+        for names in [&mut self.input_names, &mut self.seen_input_names] {
+            *names = std::mem::take(names)
+                .into_iter()
+                .filter(|(id, _)| valid_app_id(id))
+                .map(|(id, name)| (id, clean_input_name(&name)))
+                .filter(|(_, name)| !name.is_empty())
+                .take(128)
+                .collect();
+        }
         if !crate::home_care::IDLE_OFF_HOURS.contains(&self.idle_off_hours) {
             self.idle_off_hours = 0;
         }
