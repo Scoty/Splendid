@@ -31,7 +31,7 @@ pub fn is_hub(section: usize) -> bool {
 /// A section's rows, in order. Empty for a section that is not a menu.
 pub fn ids(state: &State, section: usize) -> Vec<usize> {
     match section {
-        0 => vec![0, 1, 2, 4, 6, RUN_SETUP_ROW],
+        0 => vec![0, 1, 4, 6, RUN_SETUP_ROW],
         SYSTEM_SECTION => {
             let mut ids = vec![
                 11,
@@ -108,11 +108,6 @@ fn row(state: &State, id: usize) -> Row {
             language.t("clock"),
             None,
             "12 or 24 hours, with or without seconds",
-        ),
-        2 => plain(
-            language.t("reducedMotion"),
-            Some(on_off(state.preferences.reduced_motion)),
-            "Fades in place of slides and zooms",
         ),
         3 => plain(
             language.t(if state.loading {

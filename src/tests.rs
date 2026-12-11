@@ -2862,13 +2862,13 @@ fn settings_preview_illustrations_stay_in_panel_with_centered_copy() {
     state.preferences.reduced_motion = true;
     let mut keys = Vec::new();
     for (section, name, summary) in [
-        (0, "General", "Language, clock and motion"),
+        (0, "General", "Language, clock and greeting"),
         (1, "Wallpaper", "Photo or video behind Home"),
         (2, "Widgets", "Weather, crypto, HDMI and Smart Home on Home"),
         (3, "Inputs", "Connected HDMI devices"),
         (4, "Smart Home", "Home Assistant devices"),
         (5, "System", "Device and launcher controls"),
-        (6, "Appearance", "Accent color and highlights"),
+        (6, "Appearance", "Accent, fonts, motion and screensaver"),
         (7, "Stacks", "Rows of media on Home"),
     ] {
         state.focus = Target::Sidebar(section);
@@ -5924,6 +5924,44 @@ fn the_picture_decoded_while_the_window_opens_is_the_one_the_first_frame_draws_a
             "{background}: {path} is not frosted"
         );
     }
+}
+
+#[test]
+fn appearance_groups_its_rows_and_holds_reduced_motion() {
+    use crate::renderer::Draw;
+    use crate::state::{APPEARANCE_SECTION, REDUCED_MOTION_ROW};
+    let mut state = ready();
+    state.open(2);
+    state.focus = Target::Sidebar(APPEARANCE_SECTION);
+    state.activate();
+    // Under the accent's rows: text, motion and sound, screen, one after the other.
+    state.focus = Target::AccentOption(2);
+    for row in State::appearance_rows() {
+        state.direction(Direction::Down, &controls(&state));
+        state.scroll = state.scroll_goal;
+        assert_eq!(state.focus, row);
+    }
+    for row in State::appearance_rows().into_iter().rev().skip(1) {
+        state.direction(Direction::Up, &controls(&state));
+        assert_eq!(state.focus, row);
+    }
+    let screen = scene(&state);
+    for title in ["TEXT", "MOTION AND SOUND", "SCREEN"] {
+        assert!(
+            screen
+                .draw
+                .iter()
+                .any(|d| matches!(d, Draw::Text(text, ..) if text == title)),
+            "{title}"
+        );
+    }
+    // Reduced motion is switched here, beside Navigation sounds, and no longer in General.
+    state.focus = Target::Setting(REDUCED_MOTION_ROW);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.reduced_motion);
+    assert!(!crate::settings_hub::ids(&state, 0).contains(&REDUCED_MOTION_ROW));
+    let setting = splendid_protocol::settings::find("general.reduced_motion").unwrap();
+    assert_eq!(setting.page, splendid_protocol::settings::Page::Appearance);
 }
 
 #[test]

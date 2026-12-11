@@ -110,7 +110,8 @@ function contains(state, key, language) {
     `Missing rendered ${key}/${language}`,
   );
 }
-const picker = 'settings,down,enter,down,down,down,enter';
+// General: App names, Clock, Language.
+const picker = 'settings,down,enter,down,down,enter';
 const location = 'settings,down,down,down,down,down,enter,down,down,down,enter,down,enter';
 try {
   if (!prebuilt) await run('cargo', buildArgs());

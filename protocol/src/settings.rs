@@ -52,7 +52,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::General,
         title: "General",
         path: "Settings › General",
-        summary: "Language, clock, greeting and motion",
+        summary: "Language, clock and greeting",
     },
     PageInfo {
         page: Page::Wallpaper,
@@ -64,7 +64,7 @@ pub const PAGES: &[PageInfo] = &[
         page: Page::Appearance,
         title: "Appearance",
         path: "Settings › Appearance",
-        summary: "Accent, fonts, sounds and screensavers",
+        summary: "Accent, fonts, motion, sounds and screensavers",
     },
     PageInfo {
         page: Page::Widgets,
@@ -744,15 +744,6 @@ pub const SETTINGS: &[Setting] = &[
         pref("/show_app_names", Raw::Flag(true)),
     ),
     s(
-        "general.reduced_motion",
-        General,
-        "Reduced motion",
-        TOGGLE,
-        pref("/reduced_motion", Raw::Flag(false)),
-    )
-    .group("MOTION")
-    .desc("Fades in place of slides and zooms"),
-    s(
         "general.run_setup",
         General,
         "Run setup again",
@@ -852,13 +843,21 @@ pub const SETTINGS: &[Setting] = &[
         pref("/text_size_pct", Raw::Number(90)),
     ),
     s(
+        "general.reduced_motion",
+        Appearance,
+        "Reduced motion",
+        TOGGLE,
+        pref("/reduced_motion", Raw::Flag(false)),
+    )
+    .group("MOTION AND SOUND")
+    .desc("Fades in place of slides and zooms"),
+    s(
         "appearance.ui_sounds",
         Appearance,
         "Navigation sounds",
         TOGGLE,
         pref("/ui_sounds", Raw::Flag(true)),
     )
-    .group("HOME")
     .desc("Soft clicks on focus moves and OK"),
     s(
         "appearance.ui_resolution",
@@ -867,6 +866,7 @@ pub const SETTINGS: &[Setting] = &[
         choice(UI_RESOLUTIONS),
         pref("/ui_resolution", Raw::Text("1440p")),
     )
+    .group("SCREEN")
     .desc("Sharper text costs memory and start-up time; takes effect at the next start"),
     s(
         "appearance.screensaver",

@@ -565,13 +565,13 @@ fn root(out: &mut Scene, state: &State, assets: &Assets) {
         "Stacks",
     ];
     let hints = [
-        "Language, clock and motion",
+        "Language, clock and greeting",
         "Photo or video behind Home",
         "Weather, crypto, HDMI and Smart Home on Home",
         "Connected HDMI devices",
         "Home Assistant devices",
         "Device and launcher controls",
-        "Accent color and highlights",
+        "Accent, fonts, motion and screensaver",
         "Rows of media on Home",
     ];
     let widgets = &state.preferences.widgets;
@@ -1310,74 +1310,10 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
             },
         );
     }
-    // Independent font selection and bounded size controls, in the SAME component system.
-    for (i, label, value, target) in [
-        (
-            0,
-            "Heading font",
-            state.preferences.heading_font.name(),
-            Target::HeadingFontOpen,
-        ),
-        (
-            1,
-            "Text font",
-            state.preferences.text_font.name(),
-            Target::TextFontOpen,
-        ),
-    ] {
-        cell(
-            out,
-            state,
-            assets,
-            target,
-            Rect::new(
-                x,
-                opt_y + 44. + (4 + i) as f32 * 92.,
-                WIDTH - 2. * S32,
-                ROW_HEIGHT,
-            ),
-            CellContent {
-                name: label,
-                value: Some(value),
-                desc: None,
-                chevron: true,
-                checked: false,
-                partial: false,
-            },
-        );
-    }
+    // The rows under the accent's, in groups, in the same component system. Their order is
+    // `State::appearance_rows`, which the remote follows.
     let heading_size = format!("{}%  •  85–170%", state.preferences.heading_size_pct);
     let text_size = format!("{}%  •  90–150%", state.preferences.text_size_pct);
-    for (i, label, value, target) in [
-        (
-            0,
-            "Heading size",
-            heading_size.as_str(),
-            Target::HeadingSize,
-        ),
-        (1, "Text size", text_size.as_str(), Target::TextSize),
-    ] {
-        cell(
-            out,
-            state,
-            assets,
-            target,
-            Rect::new(
-                x,
-                opt_y + 44. + (6 + i) as f32 * 92.,
-                WIDTH - 2. * S32,
-                ROW_HEIGHT,
-            ),
-            CellContent {
-                name: label,
-                value: Some(value),
-                desc: None,
-                chevron: false,
-                checked: false,
-                partial: false,
-            },
-        );
-    }
     let title_size = format!(
         "{}%  •  {}–{}%",
         state.preferences.phrase_title_pct,
@@ -1390,92 +1326,111 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
         crate::model::PHRASE_PCT_MIN,
         crate::model::PHRASE_PCT_MAX
     );
-    for (i, label, value, target) in [
-        (
-            0,
-            "Headline size",
-            title_size.as_str(),
+    let screensaver = crate::screensaver::row_value(state);
+    let selected_resolution = state.preferences.ui_resolution_value();
+    let on_off = |on: bool| if on { "On" } else { "Off" };
+    let entry = |heading, target, name, value, chevron| Entry {
+        heading,
+        target,
+        content: CellContent {
+            name,
+            value: Some(value),
+            desc: None,
+            chevron,
+            checked: false,
+            partial: false,
+        },
+    };
+    let entries = [
+        entry(
+            Some("TEXT"),
+            Target::HeadingFontOpen,
+            "Heading font",
+            state.preferences.heading_font.name(),
+            true,
+        ),
+        entry(
+            None,
+            Target::TextFontOpen,
+            "Text font",
+            state.preferences.text_font.name(),
+            true,
+        ),
+        entry(
+            None,
+            Target::HeadingSize,
+            "Heading size",
+            &heading_size,
+            false,
+        ),
+        entry(None, Target::TextSize, "Text size", &text_size, false),
+        entry(
+            None,
             Target::PhraseTitleSize,
+            "Headline size",
+            &title_size,
+            false,
         ),
-        (
-            1,
-            "Subtitle size",
-            subtitle_size.as_str(),
+        entry(
+            None,
             Target::PhraseSubtitleSize,
+            "Subtitle size",
+            &subtitle_size,
+            false,
         ),
-    ] {
+        entry(
+            Some("MOTION AND SOUND"),
+            Target::Setting(crate::state::REDUCED_MOTION_ROW),
+            state.preferences.language.t("reducedMotion"),
+            on_off(state.preferences.reduced_motion),
+            false,
+        ),
+        entry(
+            None,
+            Target::UiSounds,
+            "Navigation sounds",
+            on_off(state.preferences.ui_sounds),
+            false,
+        ),
+        entry(
+            Some("SCREEN"),
+            Target::Screensaver,
+            "Screensaver",
+            &screensaver,
+            true,
+        ),
+        entry(
+            None,
+            Target::UiResolutionOpen,
+            "UI resolution",
+            &selected_resolution,
+            true,
+        ),
+    ];
+    // 44px between a group's last row and the next title, as above the accent's rows.
+    let mut row_y = opt_y + 44. + 3. * 92.;
+    for entry in entries {
+        if let Some(title) = entry.heading {
+            row_y += 32.;
+            out.text(
+                title,
+                Rect::new(x + S8, row_y, WIDTH - 2. * S32, 40.),
+                text(25., 600, 0.03),
+                c(0xffffff, 0.55),
+                false,
+            );
+            row_y += 44.;
+        }
         cell(
             out,
             state,
             assets,
-            target,
-            Rect::new(
-                x,
-                opt_y + 44. + (8 + i) as f32 * 92.,
-                WIDTH - 2. * S32,
-                ROW_HEIGHT,
-            ),
-            CellContent {
-                name: label,
-                value: Some(value),
-                desc: None,
-                chevron: false,
-                checked: false,
-                partial: false,
-            },
+            entry.target,
+            Rect::new(x, row_y, WIDTH - 2. * S32, ROW_HEIGHT),
+            entry.content,
         );
+        row_y += 92.;
     }
-    cell(
-        out,
-        state,
-        assets,
-        Target::UiSounds,
-        Rect::new(x, opt_y + 44. + 10. * 92., WIDTH - 2. * S32, ROW_HEIGHT),
-        CellContent {
-            name: "Navigation sounds",
-            value: Some(if state.preferences.ui_sounds {
-                "On"
-            } else {
-                "Off"
-            }),
-            desc: None,
-            chevron: false,
-            checked: false,
-            partial: false,
-        },
-    );
-    let screensaver = crate::screensaver::row_value(state);
-    cell(
-        out,
-        state,
-        assets,
-        Target::Screensaver,
-        Rect::new(x, opt_y + 44. + 11. * 92., WIDTH - 2. * S32, ROW_HEIGHT),
-        CellContent {
-            name: "Screensaver",
-            value: Some(&screensaver),
-            desc: None,
-            chevron: true,
-            checked: false,
-            partial: false,
-        },
-    );
-    let selected_resolution = state.preferences.ui_resolution_value();
-    cell(
-        out,
-        state,
-        assets,
-        Target::UiResolutionOpen,
-        Rect::new(x, opt_y + 44. + 3. * 92., WIDTH - 2. * S32, ROW_HEIGHT),
-        CellContent {
-            name: "UI resolution",
-            value: Some(&selected_resolution),
-            desc: None,
-            chevron: true,
-            checked: false,
-            partial: false,
-        },
-    );
     // Clip only Appearance content; miniature preview and Back stay unaffected.
     out.draw.push(Draw::Clip(None));
     // Live 16:9 miniature with current wallpaper, tvOS navigation and Rude

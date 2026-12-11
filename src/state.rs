@@ -37,6 +37,8 @@ pub const CAMERA_WAIT: f32 = 8.;
 pub const SCENE_FIRED: f32 = 2.;
 pub const SMART_REVEAL_TOP: f32 = 186.;
 pub const SYSTEM_SECTION: usize = 5;
+/// Settings › Appearance › Reduced motion.
+pub const REDUCED_MOTION_ROW: usize = 2;
 /// Settings › General › Run setup again.
 pub const RUN_SETUP_ROW: usize = 16;
 /// Settings › System › TV status.
@@ -2968,6 +2970,23 @@ impl State {
         }
     }
 
+    /// Settings › Appearance: the rows under the accent's, top to bottom (text, motion and sound,
+    /// screen).
+    pub(crate) fn appearance_rows() -> [Target; 10] {
+        [
+            Target::HeadingFontOpen,
+            Target::TextFontOpen,
+            Target::HeadingSize,
+            Target::TextSize,
+            Target::PhraseTitleSize,
+            Target::PhraseSubtitleSize,
+            Target::Setting(REDUCED_MOTION_ROW),
+            Target::UiSounds,
+            Target::Screensaver,
+            Target::UiResolutionOpen,
+        ]
+    }
+
     /// A section's menu is open (`settings_hub`), with no subpage over it.
     fn on_hub(&self) -> bool {
         self.page == Page::Settings
@@ -3786,40 +3805,18 @@ impl State {
                     }
                     _ => {}
                 }
-                if matches!(
-                    self.focus,
-                    Target::HeadingFontOpen
-                        | Target::TextFontOpen
-                        | Target::HeadingSize
-                        | Target::TextSize
-                        | Target::PhraseTitleSize
-                        | Target::PhraseSubtitleSize
-                        | Target::UiSounds
-                        | Target::Screensaver
-                        | Target::UiResolutionOpen
-                ) && self.section == APPEARANCE_SECTION
+                // The rows under the accent's are one vertical list.
+                let rows = Self::appearance_rows();
+                if self.section == APPEARANCE_SECTION
                     && self.settings_level == SettingsLevel::Section
+                    && let Some(at) = rows.iter().position(|row| *row == self.focus)
                 {
-                    let next = match (&self.focus, direction) {
-                        (Target::HeadingFontOpen, Direction::Up) => Target::UiResolutionOpen,
-                        (Target::HeadingFontOpen, Direction::Down) => Target::TextFontOpen,
-                        (Target::TextFontOpen, Direction::Up) => Target::HeadingFontOpen,
-                        (Target::TextFontOpen, Direction::Down) => Target::HeadingSize,
-                        (Target::HeadingSize, Direction::Up) => Target::TextFontOpen,
-                        (Target::HeadingSize, Direction::Down) => Target::TextSize,
-                        (Target::TextSize, Direction::Up) => Target::HeadingSize,
-                        (Target::TextSize, Direction::Down) => Target::PhraseTitleSize,
-                        (Target::PhraseTitleSize, Direction::Up) => Target::TextSize,
-                        (Target::PhraseTitleSize, Direction::Down) => Target::PhraseSubtitleSize,
-                        (Target::PhraseSubtitleSize, Direction::Up) => Target::PhraseTitleSize,
-                        (Target::PhraseSubtitleSize, Direction::Down) => Target::UiSounds,
-                        (Target::UiSounds, Direction::Up) => Target::PhraseSubtitleSize,
-                        (Target::UiSounds, Direction::Down) => Target::Screensaver,
-                        (Target::Screensaver, Direction::Up) => Target::UiSounds,
-                        (Target::UiResolutionOpen, Direction::Up) => Target::AccentOption(2),
-                        (Target::UiResolutionOpen, Direction::Down) => Target::HeadingFontOpen,
-                        (_, Direction::Left) => Target::SettingsBack,
-                        _ => self.focus.clone(),
+                    let next = match direction {
+                        Direction::Up if at == 0 => Target::AccentOption(2),
+                        Direction::Up => rows[at - 1].clone(),
+                        Direction::Down => rows[(at + 1).min(rows.len() - 1)].clone(),
+                        Direction::Left => Target::SettingsBack,
+                        Direction::Right => self.focus.clone(),
                     };
                     self.focus(next, controls);
                     return vec![];
@@ -3847,7 +3844,7 @@ impl State {
                         Direction::Left if i == 0 => Target::SettingsBack,
                         Direction::Up if i == 0 => Target::AccentChoice(8),
                         Direction::Up => Target::AccentOption(i.saturating_sub(1)),
-                        Direction::Down if i == 2 => Target::UiResolutionOpen,
+                        Direction::Down if i == 2 => Target::HeadingFontOpen,
                         Direction::Down => Target::AccentOption((i + 1).min(2)),
                         _ => Target::AccentOption(i),
                     },
@@ -5578,7 +5575,9 @@ impl State {
                         self.focus = Target::ClockFormat;
                         return vec![];
                     }
-                    2 => self.preferences.reduced_motion = !self.preferences.reduced_motion,
+                    REDUCED_MOTION_ROW => {
+                        self.preferences.reduced_motion = !self.preferences.reduced_motion
+                    }
                     4 => {
                         self.subpage = Some(Subpage::Language);
                         self.focus = Target::Choice(self.preferences.language.index());

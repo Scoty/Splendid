@@ -159,7 +159,8 @@ try {
   assert.equal(profiled.render.profile.presented, 24);
   assert.ok(profiled.render.profile.pacing.samples > 0);
   assert.ok(profiled.render.profile.cpu_submission.mean_ms >= 0);
-  const greetingEditor = 'settings,down,enter,down,down,down,down,enter';
+  // General: App names, Clock, Language, Greeting, Run setup again.
+  const greetingEditor = 'settings,down,enter,down,down,down,enter';
   for (const name of ['Ana', 'Bob']) {
     const named = await scenario(
       `greeting-${name}`,
@@ -178,7 +179,7 @@ try {
   }
   const greeting = await scenario(
     'greeting-settings',
-    'settings,down,enter,down,down,down,down,enter,down,down',
+    `${greetingEditor},down,down`,
   );
   assert.equal(greeting.subpage, 'Greeting');
   assert.equal(greeting.focus, 'GreetingNameClear');
