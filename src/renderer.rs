@@ -1,7 +1,7 @@
 //! A small GLES2-compatible GPU painter. Rust owns vector glyphs and the draw list;
 //! SDL only supplies the context. No browser, LVGL or Qt runtime.
 use crate::{
-    font::Font,
+    font::{self, Font},
     raster::{Size, Viewport},
     state::Rect,
     typography::{HeadingFont, TextFont},
@@ -380,7 +380,18 @@ struct TextKey {
     // Logical size, tracking, line height, available width and height.
     layout: [u32; 5],
     flags: u8,
+    // The letters' outline detail class (font::detail_class): one run is built per drawn size.
+    detail: u16,
 }
+
+/// A compiled icon: its header, and the meshes drawn so far (`None`: could not be loaded).
+struct VectorArt {
+    artwork: vector::Artwork,
+    meshes: HashMap<MeshKey, Option<vector::Mesh>>,
+}
+
+/// One mesh of an icon: its detail level, and whether it is only the fill (the icon rim test).
+type MeshKey = (usize, bool);
 
 struct TextRun {
     mesh: Option<vector::Mesh>,
@@ -483,6 +494,7 @@ enum BatchKind {
     },
     Vector {
         path: String,
+        mesh: MeshKey,
         rect: Rect,
         tint: Color,
     },
@@ -705,12 +717,13 @@ pub struct Renderer {
     text_pct: u8,
     fonts: HashMap<u16, Font>,
     failed_fonts: HashSet<u16>,
-    glyphs: HashMap<(char, u16), Glyph>,
+    // By character, font id and outline detail class.
+    glyphs: HashMap<(char, u16, u16), Glyph>,
     text_runs: HashMap<TextKey, TextRun>,
     textures: HashMap<String, Option<Texture>>,
     stills: StillLoader,
     posters: PosterLoader,
-    vectors: HashMap<String, Option<vector::Mesh>>,
+    vectors: HashMap<String, Option<VectorArt>>,
     artwork_variants: HashMap<String, String>,
     vertices: Vec<f32>,
     batches: Vec<Batch>,
@@ -726,6 +739,8 @@ pub struct Renderer {
     prof_finish: bool,
     // SPLENDID_PROF_OLD: draw without the fill-rate savings, for A/B timing.
     prof_old: bool,
+    // False only for the icon rim test (main.rs): icons drop their soft rim with MSAA.
+    icon_rims: bool,
     // Areas that opaque draws later in this frame will overwrite (see render).
     holes: Vec<Rect>,
     // Blurred 240x135 RGBA of each frost source, for baked plate variants.
@@ -891,6 +906,7 @@ impl Renderer {
                 .unwrap_or(0),
             prof_finish: std::env::var_os("SPLENDID_PROF_FINISH").is_some_and(|v| v == "1"),
             prof_old: std::env::var_os("SPLENDID_PROF_OLD").is_some_and(|v| v == "1"),
+            icon_rims: true,
             holes: Vec::new(),
             frost_pixels: HashMap::new(),
             cameras: HashMap::new(),
@@ -911,6 +927,13 @@ impl Renderer {
         self.heading_pct = heading_pct.clamp(85, 170);
         self.text_pct = text_pct.clamp(90, 150);
     }
+    /// Whether icons draw their one-pixel soft rim. With `false`, a multisampled target draws only
+    /// their fill, on the true outline, as text does; a single-sample one keeps the rim, its only
+    /// smoothing.
+    pub fn set_icon_rims(&mut self, drawn: bool) {
+        self.icon_rims = drawn;
+    }
+
     fn ensure_font(&mut self, id: u16) -> bool {
         if self.fonts.contains_key(&id) {
             return true;
@@ -931,10 +954,15 @@ impl Renderer {
         }
     }
 
-    fn glyph(&mut self, c: char, font: u16) -> Result<&[splendid_vector_geometry::Vertex], String> {
-        let key = (c, font);
+    fn glyph(
+        &mut self,
+        c: char,
+        font: u16,
+        detail: u16,
+    ) -> Result<&[splendid_vector_geometry::Vertex], String> {
+        let key = (c, font, detail);
         if !self.glyphs.contains_key(&key) {
-            let geometry = self.fonts[&font].geometry(c)?;
+            let geometry = self.fonts[&font].geometry(c, detail)?;
             self.glyphs.insert(
                 key,
                 Glyph {
@@ -1239,8 +1267,9 @@ impl Renderer {
     }
 
     fn text(&mut self, text: &str, rect: Rect, style: TextStyle, color: Color, centered: bool) {
-        // Layout remains logical. Reuse the same run geometry at every density;
-        // its shader snaps insertion origins and computes pixel-sized coverage.
+        // Layout remains logical; the shader snaps insertion origins and computes pixel-sized
+        // coverage. Outlines are flattened for the physical size the letters are drawn at, so a
+        // run is built per detail class and never reused at a density that needs another.
         // Display is semantic: size must never turn nav pills or buttons into headlines.
         let display = style.display.unwrap_or(false);
         let heading = style.heading_override.unwrap_or(self.active_heading);
@@ -1257,11 +1286,10 @@ impl Renderer {
                 body.scale() * self.text_pct as f32 / 100.
             };
         let viewport = self.stats.viewport;
+        let physical_size = size_f * viewport.text_scale();
         self.stats.max_logical_font_px = self.stats.max_logical_font_px.max(size_f);
-        self.stats.max_physical_font_px = self
-            .stats
-            .max_physical_font_px
-            .max(size_f * viewport.text_scale());
+        self.stats.max_physical_font_px = self.stats.max_physical_font_px.max(physical_size);
+        let detail = font::detail_class(physical_size);
         let padded = rect.inset(-size_f);
         if padded.x + padded.w < 0.
             || padded.y + padded.h < 0.
@@ -1295,6 +1323,7 @@ impl Renderer {
                 | (u8::from(centered) << 1)
                 | (u8::from(self.stats.multisample_samples > 1) << 2)
                 | (u8::from(style.tabular_nums) << 3),
+            detail,
         };
         if self.text_runs.contains_key(&key) {
             self.submit_text(key, origin, color);
@@ -1480,7 +1509,7 @@ impl Renderer {
             if self.fonts[&selected].lookup_glyph_index(c) == 0 && !c.is_whitespace() {
                 missing_glyphs += 1;
             }
-            match self.glyph(c, selected) {
+            match self.glyph(c, selected, detail) {
                 Ok(geometry) => {
                     for triangle in geometry.as_chunks::<3>().0 {
                         // True sample coverage needs only the original fill.
@@ -1910,23 +1939,27 @@ impl Renderer {
         if rect.w <= 0. || rect.h <= 0. {
             return;
         }
-        let mesh = self.vectors.entry(path.into()).or_insert_with(|| {
-            match vector::Mesh::load(Path::new(path)) {
-                Ok(mesh) => Some(mesh),
+        let art = self.vectors.entry(path.into()).or_insert_with(|| {
+            match vector::Artwork::read(Path::new(path)) {
+                Ok(artwork) => Some(VectorArt {
+                    artwork,
+                    meshes: HashMap::new(),
+                }),
                 Err(error) => {
                     eprintln!("{error}");
                     None
                 }
             }
         });
-        let Some(mesh) = mesh else {
+        let Some(art) = art else {
             self.stats.missing_images += 1;
             return;
         };
+        let (mesh_width, mesh_height) = (art.artwork.width, art.artwork.height);
         if contain {
-            let scale = (rect.w / mesh.width).min(rect.h / mesh.height);
-            let width = mesh.width * scale;
-            let height = mesh.height * scale;
+            let scale = (rect.w / mesh_width).min(rect.h / mesh_height);
+            let width = mesh_width * scale;
+            let height = mesh_height * scale;
             rect = Rect::new(
                 rect.x + (rect.w - width) / 2.,
                 rect.y + (rect.h - height) / 2.,
@@ -1949,10 +1982,43 @@ impl Renderer {
         if clip.w <= 0. || clip.h <= 0. {
             return;
         }
+        // Physical px per mesh unit, as the vector shader scales it; the larger axis when the
+        // artwork is stretched. Only the levels drawn are read and uploaded.
+        let viewport = self.stats.viewport;
+        let per_unit = (rect.w / mesh_width * viewport.width as f32 / 1920.)
+            .max(rect.h / mesh_height * viewport.height as f32 / 1080.);
+        let level = art.artwork.level(per_unit);
+        let fill_only = !self.icon_rims && self.stats.multisample_samples > 1;
+        let key = (level, fill_only);
+        let mesh = art.meshes.entry(key).or_insert_with(|| {
+            match art
+                .artwork
+                .read_level(Path::new(path), level)
+                .map(|vertices| {
+                    if fill_only {
+                        vector::fill_only(&vertices)
+                    } else {
+                        vertices
+                    }
+                })
+                .and_then(|vertices| vector::Mesh::upload(mesh_width, mesh_height, &vertices))
+            {
+                Ok(mesh) => Some(mesh),
+                Err(error) => {
+                    eprintln!("{error}");
+                    None
+                }
+            }
+        });
+        let Some(mesh) = mesh else {
+            self.stats.missing_images += 1;
+            return;
+        };
         self.stats.vector_triangles += mesh.vertices as usize / 3;
         self.batches.push(Batch {
             kind: BatchKind::Vector {
                 path: path.into(),
+                mesh: key,
                 rect,
                 tint,
             },
@@ -2591,8 +2657,19 @@ impl Renderer {
                             gl::DrawArrays(gl::TRIANGLES, *start as i32, *count as i32);
                             bound.commands += 1;
                         }
-                        BatchKind::Vector { path, rect, tint } => {
-                            let Some(mesh) = self.vectors.get(path).and_then(Option::as_ref) else {
+                        BatchKind::Vector {
+                            path,
+                            mesh,
+                            rect,
+                            tint,
+                        } => {
+                            let Some(mesh) = self
+                                .vectors
+                                .get(path)
+                                .and_then(Option::as_ref)
+                                .and_then(|art| art.meshes.get(mesh))
+                                .and_then(Option::as_ref)
+                            else {
                                 continue;
                             };
                             self.draw_mesh(
@@ -2677,8 +2754,14 @@ impl Renderer {
                 .retain(|source, _| textures.contains_key(&format!("{source}#frost")));
         }
         self.trim_text_geometry();
-        self.stats.vector_meshes = self.vectors.values().flatten().count();
-        self.stats.vector_bytes = self.vectors.values().flatten().map(|mesh| mesh.bytes).sum();
+        let meshes = || {
+            self.vectors
+                .values()
+                .flatten()
+                .flat_map(|art| art.meshes.values().flatten())
+        };
+        self.stats.vector_meshes = meshes().count();
+        self.stats.vector_bytes = meshes().map(|mesh| mesh.bytes).sum();
         self.stats.artwork_bytes = bytes + self.stats.vector_bytes;
         self.stats.draw_calls = self.batches.len();
         self.stats.cpu_submission_ms = started.elapsed().as_secs_f64() * 1000.;
@@ -2731,18 +2814,20 @@ impl Renderer {
                 }
             }
             eprintln!(
-                "SPLENDID_FILL frame={} shapes={:.2} textures={:.2} underlay={:.2} batches={} gl={}",
+                "SPLENDID_FILL frame={} shapes={:.2} textures={:.2} underlay={:.2} batches={} gl={} text_tris={} icon_tris={}",
                 self.frame,
                 fill[0],
                 fill[1],
                 fill[4],
                 self.batches.len(),
-                self.stats.gl_commands
+                self.stats.gl_commands,
+                self.stats.text_triangles,
+                self.stats.vector_triangles
             );
         }
         if trace_gl && self.frame.is_multiple_of(30) {
             eprintln!(
-                "SPLENDID_GL_PROFILE frame={} target={}x{} effect_ms={:.3} crisp_ms={:.3} total_ms={:.3} cached={} calls={} gl={}",
+                "SPLENDID_GL_PROFILE frame={} target={}x{} effect_ms={:.3} crisp_ms={:.3} total_ms={:.3} cached={} calls={} gl={} tris={}",
                 self.frame,
                 width,
                 height,
@@ -2751,7 +2836,8 @@ impl Renderer {
                 self.stats.cpu_submission_ms,
                 self.stats.cached_effect,
                 self.stats.draw_calls,
-                self.stats.gl_commands
+                self.stats.gl_commands,
+                self.stats.text_triangles + self.stats.vector_triangles
             );
         }
     }
