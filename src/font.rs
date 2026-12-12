@@ -67,7 +67,8 @@ impl Font {
         None
     }
 
-    pub fn geometry(&self, character: char) -> Result<Vec<Vertex>, String> {
+    /// The glyph's outline in em units (y down), or `None` for a glyph without one (a space).
+    fn outline(&self, character: char) -> Option<Path> {
         let face = self.face.as_face_ref();
         let mut outline = GlyphOutline {
             builder: Path::builder(),
@@ -75,16 +76,35 @@ impl Font {
             open: false,
         };
         let glyph = GlyphId(self.lookup_glyph_index(character));
-        if face.outline_glyph(glyph, &mut outline).is_none() {
-            return Ok(Vec::new());
-        }
+        face.outline_glyph(glyph, &mut outline)?;
         if outline.open {
             outline.builder.end(true);
         }
-        // Flatten at subpixel precision for glyphs up to 256 physical px/em,
-        // covering the current 1080p and 4K typography with the same geometry.
-        geometry::tessellate(&outline.builder.build(), 0.15 / 256., FillRule::NonZero)
+        Some(outline.builder.build())
     }
+
+    /// Triangles of a glyph, in em units, flattened for drawing at up to `per_em` physical pixels
+    /// per em (a [`detail_class`]): curves stay within 0.15 physical px of the true outline.
+    pub fn geometry(&self, character: char, per_em: u16) -> Result<Vec<Vertex>, String> {
+        match self.outline(character) {
+            Some(path) => geometry::tessellate(&path, 0.15 / f32::from(per_em), FillRule::NonZero),
+            None => Ok(Vec::new()),
+        }
+    }
+}
+
+/// Outline detail classes in physical pixels per em, coarsest first.
+pub const DETAIL_CLASSES: [u16; 4] = [32, 64, 128, 256];
+
+/// The detail class for letters drawn at `physical_px_per_em`: the smallest class at least that
+/// size, so curves stay within 0.15 physical px of the true outline. Above the largest class (or
+/// for a size that is not a number) the largest, whose 0.15 / 256 em was the one precision for
+/// every size before classes.
+pub fn detail_class(physical_px_per_em: f32) -> u16 {
+    DETAIL_CLASSES
+        .into_iter()
+        .find(|&class| physical_px_per_em <= f32::from(class))
+        .unwrap_or(DETAIL_CLASSES[DETAIL_CLASSES.len() - 1])
 }
 
 struct GlyphOutline {
@@ -121,6 +141,70 @@ impl OutlineBuilder for GlyphOutline {
         if self.open {
             self.builder.end(true);
             self.open = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn font() -> Font {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/inter.ttf");
+        Font::from_bytes(std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn letters_get_the_smallest_detail_class_at_least_their_drawn_size() {
+        assert_eq!(detail_class(0.), 32);
+        assert_eq!(detail_class(18.), 32);
+        assert_eq!(detail_class(32.), 32);
+        assert_eq!(detail_class(32.5), 64);
+        assert_eq!(detail_class(64.), 64);
+        // The clock at 1080p, then in 4K mode (every size x2 physical).
+        assert_eq!(detail_class(68.), 128);
+        assert_eq!(detail_class(136.), 256);
+        assert_eq!(detail_class(128.), 128);
+        assert_eq!(detail_class(256.), 256);
+        // Above the largest class, and nonsense sizes: the largest, as before classes.
+        assert_eq!(detail_class(257.), 256);
+        assert_eq!(detail_class(1000.), 256);
+        assert_eq!(detail_class(f32::NAN), 256);
+        assert_eq!(detail_class(f32::INFINITY), 256);
+    }
+
+    #[test]
+    fn coarser_classes_flatten_curves_into_fewer_triangles() {
+        let font = font();
+        for c in ['O', 'S', 'g', '8'] {
+            let counts = DETAIL_CLASSES.map(|class| font.geometry(c, class).unwrap().len());
+            assert!(counts.is_sorted(), "{c}: {counts:?}");
+            assert!(counts[0] < counts[3], "{c}: {counts:?}");
+            assert!(
+                counts.iter().all(|&count| count > 0 && count % 3 == 0),
+                "{c}"
+            );
+        }
+        // Straight letters have nothing to flatten.
+        let counts = DETAIL_CLASSES.map(|class| font.geometry('H', class).unwrap().len());
+        assert!(counts.iter().all(|&count| count == counts[0]), "{counts:?}");
+        assert!(font.geometry(' ', 32).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_largest_class_keeps_the_precision_every_letter_had_before() {
+        let font = font();
+        for c in ['O', 'S', 'g', '8', 'H', 'é'] {
+            let before =
+                geometry::tessellate(&font.outline(c).unwrap(), 0.15 / 256., FillRule::NonZero)
+                    .unwrap();
+            let now = font.geometry(c, 256).unwrap();
+            assert_eq!(now.len(), before.len(), "{c}");
+            for (a, b) in now.iter().zip(&before) {
+                assert_eq!(a.position, b.position, "{c}");
+                assert_eq!(a.offset, b.offset, "{c}");
+                assert_eq!(a.coverage.to_bits(), b.coverage.to_bits(), "{c}");
+            }
         }
     }
 }

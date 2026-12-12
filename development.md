@@ -253,9 +253,12 @@ names are visible. `Brand::artwork_size()` sets optical sizing per brand, keepin
 such as Hulu, Joyn and Plex closer to the visual weight of Apple TV, YouTube, Das Erste and ARTE.
 
 Text reads the bundled TTF's advances, kerning and line metrics lazily. Only needed glyph outlines
-are tessellated in font-em coordinates. Complete text runs are cached in static GPU buffers,
-independent of position/color/drawable density, avoiding a draw call per letter. CJK fonts open
-only when needed; there are no glyph bitmap atlases or full-font mesh exports.
+are tessellated in font-em coordinates, flattened for the physical size the letters are drawn at:
+detail classes of 32, 64, 128 and 256 px per em, each run using the smallest class at least its
+size (256 above that), so curves stay within 0.15 physical px of the outline. Complete text runs
+are cached in static GPU buffers, independent of position/color, one per detail class, avoiding a
+draw call per letter. CJK fonts open only when needed; there are no glyph bitmap atlases or
+full-font mesh exports.
 
 The window requests 4× MSAA, with 2×/single-sample fallbacks if EGL rejects a configuration.
 Multisampled text draws intact glyph fills without inward offsets/fringe triangles, which can
