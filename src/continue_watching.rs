@@ -9,8 +9,10 @@
 //!   remote would see them (`/var/lib/splendid/youtube.json`), and from the user's YouTube
 //!   history when they signed in (Settings › Media › Continue watching).
 //!
-//! The row follows the remote at once. Under the pointer a tile counts once the pointer rests on
-//! it, so passing over other tiles on the way down to the row does not change it.
+//! The row shows only while that app's tile has focus, or focus is in the rows under Favorites
+//! (so Down reaches its titles); elsewhere on Home it goes. It follows the remote at once. Under
+//! the pointer a tile counts once the pointer rests on it, so passing over other tiles on the way
+//! down to the row does not change it.
 use crate::stacks::{CardShape, StackConfig, StackItem};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -197,21 +199,25 @@ pub fn rebuild(state: &mut crate::state::State) {
     state.dirty = true;
 }
 
-/// Follows the Favorites tile in focus on Home. Anywhere else on Home (the row itself, the
-/// widgets, the top bar) the row keeps the app last in focus.
+/// Shows the row only for the Favorites tile in focus on Home. In the rows under Favorites (the
+/// row itself first) it stays, so Down reaches its titles and Home does not move under the
+/// remote; anywhere else on Home (the top bar, the widgets) it goes. While something is open over
+/// Home (a title, a library, a dialog, the setup) it stays as it is.
 pub fn follow_focus(state: &mut crate::state::State) {
-    if state.page != crate::state::Page::Home {
+    if !state.home_quiet() || state.setup.is_some() {
         return;
     }
-    let crate::state::Target::App(id) = &state.focus else {
-        return;
+    let app = match &state.focus {
+        crate::state::Target::App(id) => Some(id),
+        crate::state::Target::StackCard(..) => return,
+        _ => None,
     };
-    if state.continue_app.as_ref() == Some(id)
+    if state.continue_app.as_ref() == app
         || (state.pointer && state.continue_focus_at.elapsed() < POINTER_REST)
     {
         return;
     }
-    state.continue_app = Some(id.clone());
+    state.continue_app = app.cloned();
     rebuild(state);
 }
 

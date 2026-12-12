@@ -14,7 +14,9 @@ fn rows(state: &State) -> Vec<Row> {
         let mut items = crate::stacks::items(state, i).to_vec();
         items.truncate(crate::stacks::HOME_ROW_MAX);
         let watching = i == crate::continue_watching::STACK;
-        // Continue watching holds one app's titles: its name stands beside the title.
+        // Continue watching holds the titles of the Favorites app in focus. The row's title
+        // leaves its name out (the tile above is that app); its cards use it to say which titles
+        // open elsewhere.
         let source = if watching {
             state
                 .continue_app
@@ -68,7 +70,7 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
         }
         let row_start = out.draw.len();
         let title_start = out.draw.len();
-        stack_title(out, assets, &name, &source, y);
+        stack_title(out, assets, &name, if watching { "" } else { &source }, y);
         out.enter(title_start, state, 0.36 + 0.12 * row as f32, 22.);
         let (w, h) = shape.size();
         let card_y = y + SECTION_TITLE_H + SECTION_TITLE_GAP;
@@ -170,8 +172,8 @@ pub(super) fn home_stacks(out: &mut Scene, state: &State, assets: &Assets, top: 
 }
 
 /// Continue watching: title, where it is and how far it got, over the card's lower part. The
-/// row's title names the app; a card that opens elsewhere (a Litefin row's title without a TMDB
-/// id opens Splendid's Jellyfin page) says where.
+/// row is the app in focus; a card that opens elsewhere (a Litefin row's title without a TMDB id
+/// opens Splendid's Jellyfin page) says where.
 fn watching_overlay(
     out: &mut Scene,
     assets: &Assets,

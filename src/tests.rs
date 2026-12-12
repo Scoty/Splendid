@@ -7899,6 +7899,64 @@ fn youtube_titles_show_once_the_helper_saves_where_the_video_stopped() {
 }
 
 #[test]
+fn continue_watching_shows_only_while_its_app_has_focus() {
+    use crate::stacks::{StackConfig, StackItem};
+    let mut state = ready();
+    youtube_watched(&mut state);
+    // A row of its own under Continue watching.
+    state.preferences.stacks = vec![StackConfig {
+        name: "Recently added".into(),
+        source: "jellyfin".into(),
+        collection: "fresh".into(),
+        ..Default::default()
+    }];
+    state.stack_items = vec![vec![StackItem {
+        title: "A film".into(),
+        poster: None,
+        id: 1,
+    }]];
+    let youtube = Target::App("youtube.leanback.v4".into());
+    state.change_focus(youtube.clone());
+    assert!(state.continue_row_first());
+    // In the row, and in the rows under it, it stays: Home does not move under the remote.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::StackCard(0, 0));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::StackCard(1, 0));
+    assert!(state.continue_row_first());
+    state.direction(Direction::Up, &controls(&state));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, youtube);
+    // Up to the top bar or the widgets: YouTube is no longer selected, so the row goes.
+    state.direction(Direction::Up, &controls(&state));
+    assert!(!matches!(
+        state.focus,
+        Target::App(_) | Target::StackCard(..)
+    ));
+    assert!(state.continue_items.is_empty());
+    assert!(!state.continue_row_first());
+    // Back on YouTube it comes back.
+    state.change_focus(youtube.clone());
+    assert_eq!(state.continue_items.len(), 2);
+    // A dialog over Home leaves it as it is.
+    state.overlay = Some(crate::state::Overlay::Running {
+        restore: youtube.clone(),
+    });
+    state.change_focus(Target::CloseDialog);
+    assert_eq!(state.continue_items.len(), 2);
+}
+
+#[test]
+fn continue_watching_title_leaves_out_the_app_in_focus() {
+    let mut state = ready();
+    youtube_watched(&mut state);
+    state.change_focus(Target::App("youtube.leanback.v4".into()));
+    let shown = texts(&state);
+    assert!(shown.iter().any(|t| t == "Continue watching"));
+    assert!(!shown.iter().any(|t| t.contains("·  YouTube")), "{shown:?}");
+}
+
+#[test]
 fn continue_watching_follows_the_pointer_once_it_rests_on_a_tile() {
     let mut state = ready();
     youtube_watched(&mut state);
