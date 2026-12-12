@@ -10,7 +10,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Remote buttons",
         crate::remote_buttons::summary(state),
         MAX_HEIGHT,

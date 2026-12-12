@@ -18,7 +18,7 @@ pub(super) const STAGE_H: f32 = 548.;
 thread_local! {
     static NOW: Cell<Option<OffsetDateTime>> = const { Cell::new(None) };
 }
-/// The frame's wall clock, so the General clock matches the header.
+/// The frame's wall clock, so the Home screen illustration's clock matches the header.
 pub(super) fn set_now(now: OffsetDateTime) {
     NOW.with(|n| n.set(Some(now)));
 }
@@ -29,7 +29,7 @@ pub(super) fn now() -> OffsetDateTime {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Art {
-    General,
+    HomeScreen,
     Wallpaper,
     Weather,
     Inputs,
@@ -37,6 +37,7 @@ pub(super) enum Art {
     System,
     Appearance,
     Stacks,
+    Tv,
 }
 impl Art {
     pub(super) fn for_section(section: usize) -> Self {
@@ -45,16 +46,17 @@ impl Art {
             WEATHER_SECTION => Self::Weather,
             INPUTS_SECTION => Self::Inputs,
             SMARTHOME_SECTION => Self::SmartHome,
-            SYSTEM_SECTION | crate::state::TV_SECTION => Self::System,
+            SYSTEM_SECTION => Self::System,
+            crate::state::TV_SECTION => Self::Tv,
             APPEARANCE_SECTION => Self::Appearance,
             STACKS_SECTION | crate::state::MEDIA_SECTION => Self::Stacks,
-            _ => Self::General,
+            _ => Self::HomeScreen,
         }
     }
     /// A calm, representative frame for Reduce Motion.
     fn still(self) -> f64 {
         match self {
-            Self::General => 0.8,
+            Self::HomeScreen => 0.8,
             Self::Wallpaper => 2.,
             Self::Weather => 1.,
             Self::Inputs => 3.4,
@@ -62,6 +64,7 @@ impl Art {
             Self::System => 1.5,
             Self::Appearance => 1.,
             Self::Stacks => 0.,
+            Self::Tv => 2.,
         }
     }
 }
@@ -300,7 +303,7 @@ pub(super) fn draw(out: &mut Scene, state: &State, assets: &Assets, art: Art, st
         s: stage.w / STAGE_W,
     };
     match art {
-        Art::General => general(&mut p, state, t),
+        Art::HomeScreen => home_screen(&mut p, state, t),
         Art::Wallpaper => wallpaper(&mut p, state, assets, t),
         Art::Weather => weather(&mut p, t),
         Art::Inputs => inputs(&mut p, state, t),
@@ -308,6 +311,7 @@ pub(super) fn draw(out: &mut Scene, state: &State, assets: &Assets, art: Art, st
         Art::System => system(&mut p, state, assets, t),
         Art::Appearance => appearance(&mut p, t),
         Art::Stacks => stacks(&mut p, state, assets, t),
+        Art::Tv => tv(&mut p, state, t),
     }
 }
 
@@ -319,7 +323,9 @@ fn stills(state: &State, assets: &Assets) -> [String; 3] {
     [0, 7, 19].map(|step| assets.path(format!("video-stills/{}.jpg", (first + step) % n)))
 }
 
-fn general(p: &mut Pen, state: &State, t: f64) {
+/// Home in small: the clock and the date, the greeting, a row of apps with their names, and
+/// two widgets.
+fn home_screen(p: &mut Pen, state: &State, t: f64) {
     p.fill(Rect::new(78., 40., 480., 468.), 28., c(0xffffff, 0.06));
     p.stroke(Rect::new(78., 40., 480., 468.), 28., 1., c(0xffffff, 0.08));
     let language = state.preferences.language;
@@ -343,95 +349,131 @@ fn general(p: &mut Pen, state: &State, t: f64) {
                 part,
                 x,
                 widths[i] + 8.,
-                140.,
+                124.,
                 style,
                 c(0xffffff, alpha * 0.96),
             );
             x += widths[i];
         }
     } else {
-        p.label_centered(clock, 78., 480., 140., style, WHITE);
+        p.label_centered(clock, 78., 480., 124., style, WHITE);
     }
     let date = now.map_or_else(|| "Sunday, October 25".to_owned(), |now| language.date(now));
     p.label_centered(
         &date,
         78.,
         480.,
-        210.,
+        190.,
         p.style(24., 600, false),
         c(0xffffff, 0.68),
     );
-    // Greetings in every Splendid language, two seconds each, rising in and out.
-    let words = ["Hello", "Hallo", "¡Hola!", "Olá", "你好"];
-    let greet = p.style(56., 700, true);
+    // The day's greetings, three seconds each, rising in and out.
+    let words = ["morning", "afternoon", "evening"].map(|key| language.t(key));
+    let greet = p.style(40., 700, true);
     for (i, word) in words.iter().enumerate() {
-        let q = phase(t - 2. * i as f64, 10.);
-        let (alpha, dy) = if q < 0.04 {
-            let u = smooth(q / 0.04);
+        let q = phase(t - 3. * i as f64, 9.);
+        let (alpha, dy) = if q < 0.045 {
+            let u = smooth(q / 0.045);
             (u, 16. * (1. - u))
-        } else if q < 0.17 {
+        } else if q < 0.29 {
             (1., 0.)
-        } else if q < 0.21 {
-            let u = smooth((q - 0.17) / 0.04);
+        } else if q < 0.333 {
+            let u = smooth((q - 0.29) / 0.043);
             (1. - u, -16. * u)
         } else {
             (0., 0.)
         };
-        p.label_centered(word, 78., 480., 272. + dy, greet, c(0xffffff, 0.96 * alpha));
+        p.label_centered(word, 78., 480., 250. + dy, greet, c(0xffffff, 0.96 * alpha));
     }
-    // The language chip highlight follows the greeting.
+    // Favorites: five apps with their names; the focus steps along the row.
     let q = phase(t, 10.);
-    let hx = keys(
+    let focus = keys(
         q,
         &[
             (0., 0.),
             (0.17, 0.),
-            (0.21, 80.),
-            (0.37, 80.),
-            (0.41, 160.),
-            (0.57, 160.),
-            (0.61, 240.),
-            (0.77, 240.),
-            (0.81, 320.),
-            (0.97, 320.),
+            (0.21, 84.),
+            (0.37, 84.),
+            (0.41, 168.),
+            (0.57, 168.),
+            (0.61, 252.),
+            (0.77, 252.),
+            (0.81, 336.),
+            (0.97, 336.),
             (1., 0.),
         ],
         snappy,
     );
-    p.fill(Rect::new(122. + hx, 340., 72., 48.), 24., c(0xffffff, 0.2));
-    let chip = p.style(20., 700, false);
-    for (i, code) in ["EN", "DE", "ES", "PT", "中文"].iter().enumerate() {
-        p.label_centered(
-            code,
-            122. + 80. * i as f32,
-            72.,
-            364.,
-            chip,
-            c(0xffffff, 0.75),
+    for i in 0..5 {
+        let x = 114. + 84. * i as f32;
+        p.fill(Rect::new(x, 306., 72., 72.), 18., c(0xffffff, 0.12));
+        p.fill(Rect::new(x + 14., 390., 44., 6.), 3., c(0xffffff, 0.26));
+    }
+    p.accent_ring(state, Rect::new(114. + focus, 306., 72., 72.), 18., 4., 1.);
+    // Widgets: the weather, and a small chart.
+    p.fill(Rect::new(150., 426., 150., 52.), 26., c(0xffffff, 0.08));
+    p.disc(182., 452., 22., c(0xffd35a, 1.));
+    p.label(
+        "21°",
+        206.,
+        80.,
+        452.,
+        p.style(24., 700, false),
+        c(0xffffff, 0.92),
+    );
+    p.fill(Rect::new(316., 426., 170., 52.), 26., c(0xffffff, 0.08));
+    for i in 0..6 {
+        let h = 10. + 18. * swing(t + 0.9 * i as f64, 2.6 + 0.3 * i as f64);
+        p.accent(
+            state,
+            Rect::new(346. + 20. * i as f32, 466. - h, 10., h),
+            5.,
+            0.9,
         );
     }
-    // Motion toggle flips on and off.
-    p.label("Motion", 138., 220., 452., p.style(26., 600, false), WHITE);
-    let on = keys(
-        phase(t, 6.),
-        &[
-            (0., 0.),
-            (0.3, 0.),
-            (0.38, 1.),
-            (0.8, 1.),
-            (0.88, 0.),
-            (1., 0.),
-        ],
-        snappy,
+}
+
+/// The TV: its picture follows the light slider under it, and the sound plays beside that.
+fn tv(p: &mut Pen, state: &State, t: f64) {
+    // The light goes up and down, slowly: a quarter to full.
+    let light = 0.25 + 0.75 * swing(t, 4.);
+    p.shadow(Rect::new(68., 36., 500., 300.), 18., 28., 0.35);
+    p.fill(Rect::new(68., 36., 500., 300.), 18., c(0x0b0d10, 1.));
+    p.stroke(Rect::new(68., 36., 500., 300.), 18., 2., c(0xffffff, 0.10));
+    // The picture: the accent as a sky, a sun, and ground along the bottom.
+    p.accent(
+        state,
+        Rect::new(78., 46., 480., 280.),
+        10.,
+        0.18 + 0.82 * light,
     );
-    p.fill(Rect::new(394., 424., 104., 56.), 28., c(0xffffff, 0.16));
-    p.accent(state, Rect::new(394., 424., 104., 56.), 28., on);
-    p.shadow(Rect::new(400. + 48. * on, 430., 44., 44.), 22., 6., 0.25);
-    p.fill(
-        Rect::new(400. + 48. * on, 430., 44., 44.),
-        22.,
-        c(0xffffff, 1.),
+    p.disc(446., 128., 64., c(0xffffff, 0.35 + 0.6 * light));
+    p.vgrad(
+        Rect::new(78., 236., 480., 90.),
+        10.,
+        c(0x0b0d10, 0.),
+        c(0x0b0d10, 0.72),
     );
+    // Stand.
+    p.fill(Rect::new(298., 336., 40., 22.), 0., c(0x0b0d10, 1.));
+    p.fill(Rect::new(228., 354., 180., 10.), 5., c(0x0b0d10, 1.));
+    // The light slider, from dim to bright.
+    p.disc(112., 430., 12., c(0xffffff, 0.45));
+    p.disc(524., 430., 22., c(0xffffff, 0.92));
+    p.fill(Rect::new(140., 426., 356., 8.), 4., c(0xffffff, 0.14));
+    p.accent(state, Rect::new(140., 426., 356. * light, 8.), 4., 1.);
+    let thumb = 140. + 356. * light;
+    p.shadow(Rect::new(thumb - 15., 415., 30., 30.), 15., 8., 0.3);
+    p.disc(thumb, 430., 30., c(0xffffff, 1.));
+    // Sound: seven bars, each at its own calm pace.
+    for i in 0..7 {
+        let h = 10. + 30. * swing(t + 0.7 * i as f64, 1.9 + 0.25 * i as f64);
+        p.fill(
+            Rect::new(258. + 18. * i as f32, 508. - h, 10., h),
+            5.,
+            c(0xffffff, 0.5),
+        );
+    }
 }
 
 fn wallpaper(p: &mut Pen, state: &State, assets: &Assets, t: f64) {
@@ -902,7 +944,11 @@ fn system(p: &mut Pen, state: &State, assets: &Assets, t: f64) {
         p.style(56., 800, true),
         accent_ink(state),
     );
-    // Version and root badges share one width.
+    // Version and root badges share one width. The small preview beside a list page has no
+    // room for them at the interface's smallest text size, so the chip stands alone there.
+    if p.s < 0.8 {
+        return;
+    }
     let style = p.style(22., 700, false);
     let root = state.root.is_some();
     let version = format!("Splendid {}", assets.version.trim());

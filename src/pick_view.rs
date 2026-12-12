@@ -13,7 +13,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets, id: &str) 
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         crate::shared_settings::pick_title(setting),
         "Press OK to choose",
         MAX_HEIGHT,

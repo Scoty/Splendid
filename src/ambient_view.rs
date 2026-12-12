@@ -10,7 +10,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Ambient light",
         &summary,
         MAX_HEIGHT,
