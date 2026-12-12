@@ -1854,10 +1854,34 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
             },
         },
     ];
-    // What the TV opens when it turns on: the Homebrew Channel's root does this, so the rows
-    // are there only with it. They sit above the server row, as `State::home_rows` has them.
-    if state.root.is_some() {
+    // The TV's own updates can take root away, and Splendid as Home with it.
+    let updates = splendid_protocol::settings::find("tv.block_updates");
+    let updates_value = match (&state.tv, updates) {
+        (Some(tv), Some(setting)) => tv.value(setting),
+        _ => Some("…".to_owned()),
+    };
+    if let Some(setting) = updates {
         let at = entries.len() - 1;
+        entries.insert(
+            at,
+            Entry {
+                heading: Some("TV UPDATES"),
+                target: Target::HomeRow(crate::state::HOME_BLOCK_UPDATES_ROW),
+                content: CellContent {
+                    name: setting.name,
+                    value: updates_value.as_deref(),
+                    desc: setting.description,
+                    chevron: false,
+                    checked: false,
+                    partial: false,
+                },
+            },
+        );
+    }
+    // What the TV opens when it turns on: the Homebrew Channel's root does this, so the rows
+    // are there only with it. They sit above the TV's updates, as `State::home_rows` has them.
+    if state.root.is_some() {
+        let at = entries.len() - 2;
         entries.splice(
             at..at,
             [
@@ -2125,35 +2149,39 @@ fn youtube_link(out: &mut Scene, state: &State, assets: &Assets) {
     );
 }
 
-fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
+fn tv_page(out: &mut Scene, state: &State, assets: &Assets, page: crate::home_care::TvPage) {
+    use crate::home_care::{TvPage, TvPageRow};
     panels(out, MAX_HEIGHT);
     let start = out.draw.len();
+    // The page's name and what is in it, as its row in the section's menu says them.
+    let row = crate::settings_hub::row(state, page.row());
     art_preview(
         out,
         state,
         assets,
-        Art::System,
-        "TV controls",
-        if state.tv.as_ref().is_some_and(|t| t.root) {
-            "Picture, sound, power and OLED care"
-        } else {
-            "Some controls need a rooted TV"
+        Art::for_section(state.section),
+        &row.name,
+        match page {
+            TvPage::Apps => row.hint,
+            _ if state.tv.as_ref().is_some_and(|t| t.root) => row.hint,
+            _ if state.tv.is_none() => row.hint,
+            _ => "Some controls need a rooted TV",
         },
         MAX_HEIGHT,
     );
     out.settings_sidebar_range = start..out.draw.len();
-    use crate::home_care::TvPageRow;
     let tv = state.tv.clone().unwrap_or_default();
-    let rows: Vec<(TvPageRow, Option<String>)> = crate::home_care::tv_page()
+    let rows: Vec<(TvPageRow, Option<String>)> = crate::home_care::tv_page(page)
         .map(|row| {
             let value = match row {
-                TvPageRow::Tv(setting) if state.tv.is_none() => {
+                TvPageRow::Setting(setting) if !setting.tv_control() => {
+                    Some(crate::shared_settings::label(state, setting))
+                }
+                TvPageRow::Setting(setting) if state.tv.is_none() => {
                     (!setting.is_action()).then(|| "…".into())
                 }
-                TvPageRow::Tv(setting) => tv.value(setting),
+                TvPageRow::Setting(setting) => tv.value(setting),
                 TvPageRow::RunningApps => None,
-                TvPageRow::ServiceMenu => Some(crate::service_menu::row_value(state).into()),
-                TvPageRow::Home(setting) => Some(crate::shared_settings::label(state, setting)),
             };
             (row, value)
         })
@@ -2163,16 +2191,11 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
         .enumerate()
         .map(|(i, (row, value))| {
             let (heading, name, desc) = match row {
-                TvPageRow::Tv(s) | TvPageRow::Home(s) => (s.group, s.name, s.description),
+                TvPageRow::Setting(s) => (s.group, s.name, s.description),
                 TvPageRow::RunningApps => (
-                    Some("HOME AND APPS"),
+                    None,
                     "Apps in memory",
                     Some("See and close apps kept in memory · also Back on Home"),
-                ),
-                TvPageRow::ServiceMenu => (
-                    Some("SERVICE"),
-                    "Service menu",
-                    Some("LG's In Start and EZ Adjust, behind two confirmations"),
                 ),
             };
             Entry {
@@ -2182,7 +2205,7 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                     name,
                     value: value.as_deref(),
                     desc,
-                    chevron: matches!(row, TvPageRow::RunningApps | TvPageRow::ServiceMenu),
+                    chevron: matches!(row, TvPageRow::RunningApps),
                     checked: false,
                     partial: false,
                 },
@@ -3003,7 +3026,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::StackAdd => stack_add(out, state, assets),
         SettingsLevel::Addons => addons_page(out, state, assets),
         SettingsLevel::HomeTakeover => home_page(out, state, assets),
-        SettingsLevel::Tv => tv_page(out, state, assets),
+        SettingsLevel::Tv(page) => tv_page(out, state, assets, page),
         SettingsLevel::TvStatus => tv_status::render(out, state, assets),
         SettingsLevel::RemoteButtons => remote_buttons::render(out, state, assets),
         SettingsLevel::Pick(id) => pick::render(out, state, assets, id),

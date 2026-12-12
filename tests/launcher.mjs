@@ -35,6 +35,7 @@ const sections = [
   'Stacks',
   'Inputs',
   'Smart Home',
+  'TV',
   'System',
 ];
 

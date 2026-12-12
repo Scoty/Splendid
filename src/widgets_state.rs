@@ -518,11 +518,11 @@ impl State {
                 return vec![];
             }
             Kind::Telemetry => {
-                // The TV status opens the TV controls (Settings › System).
+                // The TV status widget leads to its page's row (Settings › System › TV status).
                 self.open_settings();
                 self.section = crate::state::SYSTEM_SECTION;
                 self.settings_level = SettingsLevel::Section;
-                self.change_focus(Target::Setting(13));
+                self.change_focus(Target::Setting(crate::state::TV_STATUS_ROW));
                 return vec![];
             }
             Kind::Hdmi => {

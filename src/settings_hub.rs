@@ -1,11 +1,13 @@
 //! How Settings is laid out: the sections it opens on, and the menus of the sections that are a
-//! list of pages and switches (Home screen, System): which rows a section has, in order, and
-//! what each one says. A row is a `Target::Setting` id, and keeps that id wherever it is shown.
+//! list of pages and switches (Home screen, TV, System): which rows a section has, in order,
+//! and what each one says. A row is a `Target::Setting` id, and keeps that id wherever it is
+//! shown.
 use crate::addons::Addon;
 use crate::state::{
-    AMBIENT_ROW, APPEARANCE_SECTION, GAME_ROW, HOME_SCREEN_SECTION, INPUTS_SECTION, PRIVACY_ROW,
-    REMOTE_BATTERY_ROW, REMOTE_BUTTONS_ROW, RUN_SETUP_ROW, SCREEN_TIME_ROW, SMARTHOME_SECTION,
-    STACKS_SECTION, SYSTEM_SECTION, State, TV_STATUS_ROW, WEATHER_SECTION, WIDGETS_ROW,
+    AMBIENT_ROW, APPEARANCE_SECTION, APPS_ROW, GAME_ROW, HOME_SCREEN_SECTION, INPUTS_SECTION,
+    PICTURE_ROW, POWER_ROW, PRIVACY_ROW, REMOTE_BATTERY_ROW, REMOTE_BUTTONS_ROW, RUN_SETUP_ROW,
+    SCREEN_CARE_ROW, SCREEN_TIME_ROW, SERVICE_MENU_ROW, SMARTHOME_SECTION, STACKS_SECTION,
+    SYSTEM_SECTION, State, TV_SECTION, TV_STATUS_ROW, WEATHER_SECTION, WIDGETS_ROW,
 };
 
 /// A section's name and what is inside it, as Settings' first list and its preview say them.
@@ -18,6 +20,7 @@ pub fn title(section: usize) -> (&'static str, &'static str) {
         SMARTHOME_SECTION => ("Smart Home", "Home Assistant devices"),
         APPEARANCE_SECTION => ("Appearance", "Accent, fonts, motion and screensaver"),
         STACKS_SECTION => ("Stacks", "Rows of media on Home"),
+        TV_SECTION => ("TV", "Picture, sound, power, game and privacy"),
         _ => ("System", "Language, add-ons and Splendid as Home"),
     }
 }
@@ -55,7 +58,7 @@ pub struct Row {
 
 /// The sections drawn as such a menu.
 pub fn is_hub(section: usize) -> bool {
-    matches!(section, HOME_SCREEN_SECTION | SYSTEM_SECTION)
+    matches!(section, HOME_SCREEN_SECTION | TV_SECTION | SYSTEM_SECTION)
 }
 
 /// A section's rows, in order. Empty for a section that is not a menu.
@@ -63,25 +66,31 @@ pub fn ids(section: usize) -> Vec<usize> {
     match section {
         // What Home shows, top to bottom.
         HOME_SCREEN_SECTION => vec![1, 6, WIDGETS_ROW, 0, REMOTE_BATTERY_ROW],
-        SYSTEM_SECTION => {
-            vec![
-                4,
-                11,
-                12,
-                13,
-                TV_STATUS_ROW,
-                REMOTE_BUTTONS_ROW,
-                PRIVACY_ROW,
-                GAME_ROW,
-                AMBIENT_ROW,
-                SCREEN_TIME_ROW,
-                14,
-                15,
-                3,
-                RUN_SETUP_ROW,
-                5,
-            ]
-        }
+        // The TV's own settings first, then what Splendid adds for the TV; set-once care last.
+        TV_SECTION => vec![
+            PICTURE_ROW,
+            POWER_ROW,
+            GAME_ROW,
+            REMOTE_BUTTONS_ROW,
+            AMBIENT_ROW,
+            SCREEN_TIME_ROW,
+            PRIVACY_ROW,
+            SCREEN_CARE_ROW,
+        ],
+        // Splendid itself; what is rarely needed is last, under ADVANCED.
+        SYSTEM_SECTION => vec![
+            4,
+            11,
+            12,
+            APPS_ROW,
+            TV_STATUS_ROW,
+            14,
+            15,
+            3,
+            SERVICE_MENU_ROW,
+            RUN_SETUP_ROW,
+            5,
+        ],
         _ => vec![],
     }
 }
@@ -104,7 +113,8 @@ pub fn opens(state: &State, id: usize) -> bool {
     row(state, id).opens
 }
 
-fn row(state: &State, id: usize) -> Row {
+/// What a menu row says, wherever it is shown.
+pub fn row(state: &State, id: usize) -> Row {
     let language = state.preferences.language;
     let page = |name: &str, value: Option<String>, hint: &'static str| Row {
         id,
@@ -130,15 +140,18 @@ fn row(state: &State, id: usize) -> Row {
             None,
             "12 or 24 hours, with or without seconds",
         ),
-        3 => plain(
-            language.t(if state.loading {
-                "refreshNotice"
-            } else {
-                "refreshApps"
-            }),
-            None,
-            "Reads the TV's apps and inputs again",
-        ),
+        3 => Row {
+            heading: Some("ADVANCED"),
+            ..plain(
+                language.t(if state.loading {
+                    "refreshNotice"
+                } else {
+                    "refreshApps"
+                }),
+                None,
+                "Reads the TV's apps and inputs again",
+            )
+        },
         4 => page(
             language.t("language"),
             Some(language.name().to_owned()),
@@ -170,7 +183,31 @@ fn row(state: &State, id: usize) -> Row {
             ),
             "The Home button opens Splendid, with a safety net",
         ),
-        13 => page("TV controls", None, "Picture, sound, power and OLED care"),
+        PICTURE_ROW => page(
+            "Picture and sound",
+            None,
+            "OLED light, energy saving and where the sound plays",
+        ),
+        POWER_ROW => page(
+            "Power",
+            None,
+            "Sleep timer, idle power-off, screen off and restart",
+        ),
+        SCREEN_CARE_ROW => page(
+            "Screen care",
+            None,
+            "Screen shift, logo dimming and the panel's hours",
+        ),
+        APPS_ROW => page(
+            "Apps",
+            None,
+            "Apps in memory, and the ones kept ready to open at once",
+        ),
+        SERVICE_MENU_ROW => page(
+            "Service menu",
+            Some(crate::service_menu::row_value(state).to_owned()),
+            "LG's In Start and EZ Adjust, behind two confirmations",
+        ),
         14 => page(
             "Playback",
             Some(crate::playback::summary(&state.preferences.playback)),

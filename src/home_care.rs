@@ -2,7 +2,7 @@
 //! the apps-in-memory panel on Back, the remote's battery after the date, a slow pixel shift
 //! for OLED panels, handing a playing video wallpaper over to the TV's screen saver, and
 //! turning the TV off after hours without the remote.
-use crate::state::{Effect, Overlay, Page, SettingsLevel, State, Target};
+use crate::state::{Effect, Overlay, Page, State, Target};
 use crate::tv_controls::Change;
 use crate::view::Scene;
 use serde::{Deserialize, Serialize};
@@ -22,36 +22,83 @@ pub enum RemoteBattery {
 /// Idle power-off choices in hours (0 = never).
 pub const IDLE_OFF_HOURS: [u8; 4] = [0, 1, 2, 4];
 
-/// A row of Settings › System › TV controls: the TV's own settings, then Home and apps (the
-/// apps-in-memory panel and Splendid's settings of the schema's Home and apps page).
+/// A Settings page whose rows are a page of the settings schema, the TV's own settings and
+/// Splendid's side by side: `SettingsLevel::Tv(page)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum TvPage {
+    /// Settings › TV › Picture and sound.
+    Picture,
+    /// Settings › TV › Power.
+    Power,
+    /// Settings › TV › Screen care.
+    ScreenCare,
+    /// Settings › System › Apps.
+    Apps,
+}
+
+impl TvPage {
+    pub const ALL: [Self; 4] = [Self::Picture, Self::Power, Self::ScreenCare, Self::Apps];
+
+    /// The schema page its rows come from.
+    pub fn schema(self) -> schema::Page {
+        match self {
+            Self::Picture => schema::Page::Picture,
+            Self::Power => schema::Page::Power,
+            Self::ScreenCare => schema::Page::ScreenCare,
+            Self::Apps => schema::Page::Apps,
+        }
+    }
+
+    /// The menu row (`Target::Setting`) that opens it, and that Back returns to.
+    pub fn row(self) -> usize {
+        match self {
+            Self::Picture => crate::state::PICTURE_ROW,
+            Self::Power => crate::state::POWER_ROW,
+            Self::ScreenCare => crate::state::SCREEN_CARE_ROW,
+            Self::Apps => crate::state::APPS_ROW,
+        }
+    }
+
+    /// The page a menu row opens.
+    pub fn of_row(row: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|page| page.row() == row)
+    }
+
+    /// One of its rows asks the TV: opening the page reads the TV's settings.
+    pub fn reads_tv(self) -> bool {
+        tv_page(self).any(|row| matches!(row, TvPageRow::Setting(s) if s.tv_control()))
+    }
+}
+
+/// A row of a [`TvPage`].
 #[derive(Clone, Copy, Debug)]
 pub enum TvPageRow {
-    Tv(&'static Setting),
+    /// One of the TV's own settings (`Setting::tv_control`) or one of Splendid's.
+    Setting(&'static Setting),
+    /// Apps: opens the apps-in-memory panel.
     RunningApps,
-    Home(&'static Setting),
-    /// Opens Settings › System › TV controls › Service menu.
-    ServiceMenu,
 }
 
-fn home_rows() -> impl Iterator<Item = &'static Setting> {
-    schema::on_page(schema::Page::HomeApps)
+/// A page's rows, in order. The picture mode is not one: LG's list of modes depends on the
+/// model, the input and the kind of picture, and holds the modes people save, so Home's TV
+/// settings button opens LG's own picture settings for it (the server page reads it out).
+pub fn tv_page(page: TvPage) -> impl Iterator<Item = TvPageRow> {
+    (page == TvPage::Apps)
+        .then_some(TvPageRow::RunningApps)
+        .into_iter()
+        .chain(
+            schema::on_page(page.schema())
+                .filter(|s| s.id != "tv.picture_mode")
+                .map(TvPageRow::Setting),
+        )
 }
 
-/// The TV controls page's rows, in order.
-pub fn tv_page() -> impl Iterator<Item = TvPageRow> {
-    crate::tv_controls::rows()
-        .map(TvPageRow::Tv)
-        .chain([TvPageRow::RunningApps])
-        .chain(home_rows().map(TvPageRow::Home))
-        .chain([TvPageRow::ServiceMenu])
+pub fn tv_page_rows(page: TvPage) -> usize {
+    tv_page(page).count()
 }
 
-pub fn tv_page_rows() -> usize {
-    tv_page().count()
-}
-
-pub fn tv_page_row(index: usize) -> Option<TvPageRow> {
-    tv_page().nth(index)
+pub fn tv_page_row(page: TvPage, index: usize) -> Option<TvPageRow> {
+    tv_page(page).nth(index)
 }
 
 /// What the root helper is asked for ready apps (`inbox/warmup`, see helper/src/warmup.rs): how
@@ -304,19 +351,15 @@ impl State {
         self.dirty = true;
     }
 
-    /// OK on a row of the TV controls page.
-    pub fn tv_row_activate(&mut self, index: usize) -> Vec<Effect> {
-        match tv_page_row(index) {
+    /// OK on a row of a [`TvPage`].
+    pub fn tv_row_activate(&mut self, page: TvPage, index: usize) -> Vec<Effect> {
+        match tv_page_row(page, index) {
             None => vec![],
             Some(TvPageRow::RunningApps) => self.open_running(),
-            Some(TvPageRow::ServiceMenu) => {
-                self.settings_push(SettingsLevel::ServiceMenu, Target::ServiceRow(0));
-                vec![]
-            }
-            Some(TvPageRow::Home(setting)) => crate::shared_settings::activate(self, setting),
-            Some(TvPageRow::Tv(setting)) => {
+            Some(TvPageRow::Setting(setting)) if setting.tv_control() => {
                 self.tv_setting_activate(setting, &Target::TvRow(index))
             }
+            Some(TvPageRow::Setting(setting)) => crate::shared_settings::activate(self, setting),
         }
     }
 
@@ -469,28 +512,31 @@ mod tests {
             serde_json::json!({"apps": 3, "limit": 80, "favourites": ["netflix", "youtube.leanback.v4"]})
         );
         let row = |id| {
-            tv_page()
-                .position(|r| matches!(r, TvPageRow::Home(s) if s.id == id))
+            tv_page(TvPage::Apps)
+                .position(|r| matches!(r, TvPageRow::Setting(s) if s.id == id))
                 .unwrap()
         };
         let value =
             |state: &State, id| crate::shared_settings::label(state, schema::find(id).unwrap());
         let (apps, limit) = (row("home.ready_apps"), row("home.ready_limit"));
         assert_eq!(value(&state, "home.ready_apps"), "Last 3 apps");
-        assert_eq!(state.tv_row_activate(apps), vec![Effect::Save]);
+        assert_eq!(
+            state.tv_row_activate(TvPage::Apps, apps),
+            vec![Effect::Save]
+        );
         assert_eq!(value(&state, "home.ready_apps"), "Last 2 apps");
-        state.tv_row_activate(apps);
+        state.tv_row_activate(TvPage::Apps, apps);
         assert_eq!(value(&state, "home.ready_apps"), "Last app");
-        state.tv_row_activate(apps);
+        state.tv_row_activate(TvPage::Apps, apps);
         assert_eq!(value(&state, "home.ready_apps"), "Off");
-        state.tv_row_activate(apps);
+        state.tv_row_activate(TvPage::Apps, apps);
         assert_eq!(state.preferences.ready_apps, 3);
         assert_eq!(value(&state, "home.ready_limit"), "Up to 80 %");
-        state.tv_row_activate(limit);
+        state.tv_row_activate(TvPage::Apps, limit);
         assert_eq!(state.preferences.ready_limit, 90);
-        state.tv_row_activate(limit);
+        state.tv_row_activate(TvPage::Apps, limit);
         assert_eq!(state.preferences.ready_limit, 70);
-        state.tv_row_activate(limit);
+        state.tv_row_activate(TvPage::Apps, limit);
         assert_eq!(state.preferences.ready_limit, 80);
     }
 

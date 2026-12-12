@@ -41,24 +41,36 @@ pub const SYSTEM_SECTION: usize = 5;
 pub const FULL_SCREEN_VIDEOS_ROW: usize = 8;
 /// Settings › Appearance › Reduced motion.
 pub const REDUCED_MOTION_ROW: usize = 2;
+/// Settings › TV › Picture and sound.
+pub const PICTURE_ROW: usize = 13;
 /// Settings › System › Run setup again.
 pub const RUN_SETUP_ROW: usize = 16;
 /// Settings › System › TV status.
 pub const TV_STATUS_ROW: usize = 17;
-/// Settings › System › Remote buttons.
+/// Settings › TV › Remote buttons.
 pub const REMOTE_BUTTONS_ROW: usize = 18;
-/// Settings › System › Privacy.
+/// Settings › TV › Privacy.
 pub const PRIVACY_ROW: usize = 19;
-/// Settings › System › Game.
+/// Settings › TV › Game.
 pub const GAME_ROW: usize = 20;
-/// Settings › System › Ambient light.
+/// Settings › TV › Ambient light.
 pub const AMBIENT_ROW: usize = 21;
-/// Settings › System › Screen time.
+/// Settings › TV › Screen time.
 pub const SCREEN_TIME_ROW: usize = 22;
+/// Settings › TV › Power.
+pub const POWER_ROW: usize = 25;
+/// Settings › TV › Screen care.
+pub const SCREEN_CARE_ROW: usize = 26;
+/// Settings › System › Apps.
+pub const APPS_ROW: usize = 27;
+/// Settings › System › Service menu.
+pub const SERVICE_MENU_ROW: usize = 28;
 /// Splendid as Home › Open Splendid at power on (a `Target::HomeRow`).
 pub const HOME_WAKE_ROW: usize = 5;
 /// Splendid as Home › LG Home Auto Launch (a `Target::HomeRow`).
 pub const HOME_AUTO_LAUNCH_ROW: usize = 6;
+/// Splendid as Home › Block TV updates (a `Target::HomeRow`).
+pub const HOME_BLOCK_UPDATES_ROW: usize = 7;
 /// Settings › Home screen › Widgets.
 pub const WIDGETS_ROW: usize = 23;
 /// Settings › Home screen › Remote battery.
@@ -68,10 +80,12 @@ pub const HOME_SCREEN_SECTION: usize = 0;
 pub const APPEARANCE_SECTION: usize = 6;
 /// Settings › Stacks (rows of media on Home).
 pub const STACKS_SECTION: usize = 7;
+/// Settings › TV: the TV's own settings, and what Splendid does about the TV.
+pub const TV_SECTION: usize = 8;
 /// The sections Settings opens on, top to bottom. A section keeps its id wherever it is
 /// shown; one that is not here opens from another section's menu (`settings_hub::parent`).
-pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 7, 3, 4, 5];
-pub const SECTION_COUNT: usize = 7;
+pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 7, 3, 4, 8, 5];
+pub const SECTION_COUNT: usize = 8;
 pub const APPS_COLUMNS: usize = 6;
 pub const HOME_STRIP_LEFT: f32 = 84.;
 pub const HOME_STRIP_RIGHT: f32 = 1836.;
@@ -148,7 +162,7 @@ pub enum Target {
     AddonRow(usize),
     /// Settings › System › Splendid as Home row.
     HomeRow(usize),
-    /// Settings › System › TV controls row (index in `home_care::tv_page`).
+    /// A row of a Settings page drawn from the schema (index in `home_care::tv_page`).
     TvRow(usize),
     /// Settings › System › TV status row (index in `tv_status::rows`).
     TvStatusRow(usize),
@@ -337,23 +351,24 @@ pub enum SettingsLevel {
     HomeTakeover,
     /// Splendid as Home › Splendid server: find a server and ask it to connect this TV.
     ServerLink,
-    /// Settings › System › TV controls.
-    Tv,
+    /// A page of the TV's and Splendid's settings side by side: Settings › TV › Picture and
+    /// sound, Power, Screen care; Settings › System › Apps.
+    Tv(crate::home_care::TvPage),
     /// Settings › System › TV status (CPU, memory, temperature, storage, network).
     TvStatus,
-    /// Settings › System › Remote buttons.
+    /// Settings › TV › Remote buttons.
     RemoteButtons,
     /// A setting's list of choices (its id): what a remote button opens, a screen time limit.
     Pick(&'static str),
-    /// Settings › System › Privacy.
+    /// Settings › TV › Privacy.
     Privacy,
-    /// Settings › System › Game.
+    /// Settings › TV › Game.
     Game,
-    /// Settings › System › Ambient light.
+    /// Settings › TV › Ambient light.
     Ambient,
-    /// Settings › System › Screen time.
+    /// Settings › TV › Screen time.
     ScreenTime,
-    /// Settings › System › TV controls › Service menu.
+    /// Settings › System › Service menu.
     ServiceMenu,
     /// Settings › Appearance › Screensaver.
     Screensaver,
@@ -1699,19 +1714,21 @@ impl State {
             .unwrap_or(0)
     }
 
-    /// The rows of Settings › System › Splendid as Home, in the order shown. The two power-on
-    /// rows need the Homebrew Channel's root, and are left out without it.
+    /// The rows of Settings › System › Splendid as Home, in the order shown: the takeover, the
+    /// safety net, power on, the TV's updates, remote debugging. The two power-on rows need the
+    /// Homebrew Channel's root, and are left out without it.
     pub fn home_rows(&self) -> Vec<usize> {
         let mut rows = vec![0, 1, 2, 3];
         if self.root.is_some() {
             rows.extend([HOME_WAKE_ROW, HOME_AUTO_LAUNCH_ROW]);
         }
-        rows.push(4);
+        rows.extend([HOME_BLOCK_UPDATES_ROW, 4]);
         rows
     }
 
     /// Settings › System › Splendid as Home: 0 takeover, 1 safe mode, 2 version/rollback,
-    /// 3 open LG Home now, 4 remote debugging, 5 and 6 what the TV opens at power on.
+    /// 3 open LG Home now, 4 remote debugging, 5 and 6 what the TV opens at power on, 7 the
+    /// TV's own updates.
     fn home_row_activate(&mut self, index: usize) -> Vec<Effect> {
         let status = self.safety.clone().unwrap_or_default();
         match index {
@@ -1782,6 +1799,11 @@ impl State {
                 self.dirty = true;
                 vec![Effect::Root(Some(change))]
             }
+            HOME_BLOCK_UPDATES_ROW => splendid_protocol::settings::find("tv.block_updates")
+                .map(|setting| {
+                    self.tv_setting_activate(setting, &Target::HomeRow(HOME_BLOCK_UPDATES_ROW))
+                })
+                .unwrap_or_default(),
             _ => self.server_open(),
         }
     }
@@ -2647,7 +2669,7 @@ impl State {
                 SettingsLevel::StackAdd => Target::StackSource(0),
                 SettingsLevel::Addons => Target::AddonRow(0),
                 SettingsLevel::HomeTakeover => Target::HomeRow(0),
-                SettingsLevel::Tv => Target::TvRow(0),
+                SettingsLevel::Tv(_) => Target::TvRow(0),
                 SettingsLevel::TvStatus => Target::TvStatusRow(0),
                 SettingsLevel::RemoteButtons => Target::RemoteRow(0),
                 SettingsLevel::Pick(_) => Target::Pick(0),
@@ -2793,7 +2815,7 @@ impl State {
                                 | SettingsLevel::StackShape(_)
                                 | SettingsLevel::Addons
                                 | SettingsLevel::HomeTakeover
-                                | SettingsLevel::Tv
+                                | SettingsLevel::Tv(_)
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
                                 | SettingsLevel::Pick(_)
@@ -2836,7 +2858,7 @@ impl State {
                                 | SettingsLevel::StackShape(_)
                                 | SettingsLevel::Addons
                                 | SettingsLevel::HomeTakeover
-                                | SettingsLevel::Tv
+                                | SettingsLevel::Tv(_)
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
                                 | SettingsLevel::Pick(_)
@@ -3662,7 +3684,13 @@ impl State {
                         i,
                         crate::addons::Addon::ALL.len() + self.packages.catalog.len(),
                     )),
-                    Target::TvRow(i) => Some((i, crate::home_care::tv_page_rows())),
+                    Target::TvRow(i) => Some((
+                        i,
+                        match self.settings_level {
+                            SettingsLevel::Tv(page) => crate::home_care::tv_page_rows(page),
+                            _ => 1,
+                        },
+                    )),
                     Target::TvStatusRow(i) => Some((i, crate::tv_status::ROWS)),
                     Target::RemoteRow(i) => Some((i, crate::remote_buttons::rows().len())),
                     Target::PrivacyRow(i) => Some((i, crate::privacy::ROWS)),
@@ -4896,7 +4924,12 @@ impl State {
                 self.dirty = true;
                 return vec![Effect::Save];
             }
-            Target::TvRow(index) => return self.tv_row_activate(index),
+            Target::TvRow(index) => {
+                return match self.settings_level {
+                    SettingsLevel::Tv(page) => self.tv_row_activate(page, index),
+                    _ => vec![],
+                };
+            }
             // The TV status rows only read out; OK does nothing.
             Target::TvStatusRow(_) => return vec![],
             Target::PrivacyRow(row) => return crate::privacy::activate(self, row),
@@ -5664,10 +5697,23 @@ impl State {
                     }
                     12 => {
                         self.settings_push(SettingsLevel::HomeTakeover, Target::HomeRow(0));
-                        return vec![];
+                        // Block TV updates is the TV's to answer, each time the page opens.
+                        return vec![Effect::Tv(None)];
                     }
-                    13 => {
-                        self.settings_push(SettingsLevel::Tv, Target::TvRow(0));
+                    PICTURE_ROW | POWER_ROW | SCREEN_CARE_ROW | APPS_ROW => {
+                        let Some(page) = crate::home_care::TvPage::of_row(index) else {
+                            return vec![];
+                        };
+                        self.settings_push(SettingsLevel::Tv(page), Target::TvRow(0));
+                        // The TV's own settings are read each time their page opens.
+                        return if page.reads_tv() {
+                            vec![Effect::Tv(None)]
+                        } else {
+                            vec![]
+                        };
+                    }
+                    SERVICE_MENU_ROW => {
+                        self.settings_push(SettingsLevel::ServiceMenu, Target::ServiceRow(0));
                         return vec![Effect::Tv(None)];
                     }
                     TV_STATUS_ROW => {
@@ -6121,7 +6167,9 @@ impl State {
                 SettingsLevel::HomeTakeover => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(12))
                 }
-                SettingsLevel::Tv => self.settings_pop(SettingsLevel::Section, Target::Setting(13)),
+                SettingsLevel::Tv(page) => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(page.row()))
+                }
                 SettingsLevel::TvStatus => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(TV_STATUS_ROW))
                 }
@@ -6145,10 +6193,7 @@ impl State {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(SCREEN_TIME_ROW))
                 }
                 SettingsLevel::ServiceMenu => {
-                    let row = crate::home_care::tv_page()
-                        .position(|r| matches!(r, crate::home_care::TvPageRow::ServiceMenu))
-                        .unwrap_or(0);
-                    self.settings_pop(SettingsLevel::Tv, Target::TvRow(row))
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(SERVICE_MENU_ROW))
                 }
                 SettingsLevel::Screensaver => {
                     self.settings_pop(SettingsLevel::Section, Target::Screensaver)

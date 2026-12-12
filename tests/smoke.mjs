@@ -223,22 +223,29 @@ try {
   assert.equal(clockFocus.subpage, 'ClockFormat');
   assert.deepEqual(clockFocus.focus, { Choice: 0 });
   const system = await scenario('system-settings', `${openSection('System')},down`);
-  // Splendid's rows lead the System page: Language, Add-ons, Splendid as Home, TV controls,
-  // TV status, Remote buttons, Privacy, Game, Playback.
+  // System is Splendid itself: Language, Add-ons, Splendid as Home, Apps, TV status.
   assert.deepEqual(system.focus, { Setting: 11 });
-  for (const title of [
-    'Language',
-    'Add-ons',
-    'Splendid as Home',
-    'TV controls',
-    'TV status',
-    'Remote buttons',
-    'Privacy',
-    'Game',
-    'Playback',
-  ]) {
+  for (const title of ['Language', 'Add-ons', 'Splendid as Home', 'Apps', 'TV status', 'Playback'])
     assert.ok(system.ui_text.includes(title), title);
+  // The TV's own settings have their section.
+  const tv = await scenario('tv-settings', `${openSection('TV')},down`);
+  assert.deepEqual(tv.focus, { Setting: 25 });
+  for (const title of [
+    'Picture and sound',
+    'Power',
+    'Game',
+    'Remote buttons',
+    'Ambient light',
+    'Screen time',
+    'Privacy',
+    'Screen care',
+  ]) {
+    assert.ok(tv.ui_text.includes(title), title);
+    assert.ok(!system.ui_text.includes(title), `${title} is not in System`);
   }
+  const power = await scenario('tv-power', `${openSection('TV')},down,enter`);
+  for (const title of ['Sleep timer', 'Turn TV off when idle', 'Turn screen off', 'Restart TV'])
+    assert.ok(power.ui_text.includes(title), title);
   assert.ok(system.ui_text.includes('Refresh apps & inputs'));
   assert.ok(system.ui_text.includes('Quit app'));
   console.log(

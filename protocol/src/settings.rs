@@ -27,16 +27,18 @@ pub enum Page {
     Wallpaper,
     Appearance,
     Screensaver,
-    HomeApps,
     Playback,
-    System,
-    Addons,
-    TvControls,
-    RemoteButtons,
-    Privacy,
+    Picture,
+    Power,
     Game,
+    RemoteButtons,
     Ambient,
     ScreenTime,
+    Privacy,
+    ScreenCare,
+    System,
+    Addons,
+    Apps,
     ServiceMenu,
 }
 
@@ -81,22 +83,64 @@ pub const PAGES: &[PageInfo] = &[
         summary: "When Splendid's screensaver starts and how it looks, and LG's own screen saver",
     },
     PageInfo {
-        page: Page::HomeApps,
-        title: "Home and apps",
-        path: "Settings › System › TV controls",
-        summary: "Ready apps, OLED care on Home, idle power-off",
-    },
-    PageInfo {
         page: Page::Playback,
         title: "Playback",
         path: "Settings › System › Playback",
         summary: "Player and skipping intros, credits, recaps",
     },
     PageInfo {
+        page: Page::Picture,
+        title: "Picture and sound",
+        path: "Settings › TV › Picture and sound",
+        summary: "OLED light, picture mode, energy saving and where the sound plays",
+    },
+    PageInfo {
+        page: Page::Power,
+        title: "Power",
+        path: "Settings › TV › Power",
+        summary: "Sleep timer, idle power-off, Quick Start+, screen off, restart and off",
+    },
+    PageInfo {
+        page: Page::Game,
+        title: "Game",
+        path: "Settings › TV › Game",
+        summary: "Frame rate and VRR on screen, LG's Game Optimizer, Moonlight",
+    },
+    PageInfo {
+        page: Page::RemoteButtons,
+        title: "Remote buttons",
+        path: "Settings › TV › Remote buttons",
+        summary: "What the Magic Remote's app buttons, Guide and ? open",
+    },
+    PageInfo {
+        page: Page::Ambient,
+        title: "Ambient light",
+        path: "Settings › TV › Ambient light",
+        summary: "Lights that follow the picture: PicCap and Philips Hue Sync",
+    },
+    PageInfo {
+        page: Page::ScreenTime,
+        title: "Screen time",
+        path: "Settings › TV › Screen time",
+        summary: "Watch time, a daily limit, a bedtime and limits for apps",
+    },
+    PageInfo {
+        page: Page::Privacy,
+        title: "Privacy",
+        path: "Settings › TV › Privacy",
+        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; the ad blocker, LG's ads and tips; unwanted apps",
+    },
+    PageInfo {
+        page: Page::ScreenCare,
+        title: "Screen care",
+        path: "Settings › TV › Screen care",
+        summary: "What protects the OLED panel: screen shift, pixel shift on Home, logo dimming",
+    },
+    PageInfo {
         page: Page::System,
         title: "System",
         path: "Settings › System",
-        summary: "Language and the first-run setup",
+        summary: "Language, the TV's updates and the first-run setup",
     },
     PageInfo {
         page: Page::Addons,
@@ -105,45 +149,15 @@ pub const PAGES: &[PageInfo] = &[
         summary: "Features you can switch off entirely",
     },
     PageInfo {
-        page: Page::TvControls,
-        title: "TV controls",
-        path: "Settings › System › TV controls",
-        summary: "Picture, sound, power, OLED care and the TV's own system switches",
-    },
-    PageInfo {
-        page: Page::RemoteButtons,
-        title: "Remote buttons",
-        path: "Settings › System › Remote buttons",
-        summary: "What the Magic Remote's app buttons, Guide and ? open",
-    },
-    PageInfo {
-        page: Page::Privacy,
-        title: "Privacy",
-        path: "Settings › System › Privacy",
-        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; the ad blocker, LG's ads and tips; unwanted apps",
-    },
-    PageInfo {
-        page: Page::Game,
-        title: "Game",
-        path: "Settings › System › Game",
-        summary: "Frame rate and VRR on screen, LG's Game Optimizer, Moonlight",
-    },
-    PageInfo {
-        page: Page::Ambient,
-        title: "Ambient light",
-        path: "Settings › System › Ambient light",
-        summary: "Lights that follow the picture: PicCap and Philips Hue Sync",
-    },
-    PageInfo {
-        page: Page::ScreenTime,
-        title: "Screen time",
-        path: "Settings › System › Screen time",
-        summary: "Watch time, a daily limit, a bedtime and limits for apps",
+        page: Page::Apps,
+        title: "Apps",
+        path: "Settings › System › Apps",
+        summary: "Apps kept ready in the background, and how much memory they may use",
     },
     PageInfo {
         page: Page::ServiceMenu,
         title: "Service menu",
-        path: "Settings › System › TV controls › Service menu",
+        path: "Settings › System › Service menu",
         summary: "LG's In Start and EZ Adjust, behind two confirmations",
     },
 ];
@@ -948,10 +962,10 @@ pub const SETTINGS: &[Setting] = &[
         choice(UNITS),
         pref("/temperature_unit", Raw::Text("celsius")),
     ),
-    // Home and apps
+    // Apps: the apps Splendid keeps ready (helper/src/warmup.rs).
     s(
         "home.ready_apps",
-        HomeApps,
+        Apps,
         "Keep apps ready",
         choice(READY_APPS),
         pref("/ready_apps", Raw::Number(3)),
@@ -960,29 +974,13 @@ pub const SETTINGS: &[Setting] = &[
     .root(),
     s(
         "home.ready_limit",
-        HomeApps,
+        Apps,
         "Memory for ready apps",
         choice(READY_LIMITS),
         pref("/ready_limit", Raw::Number(80)),
     )
     .desc("They load only below this memory use and close when the app in front needs it")
     .root(),
-    s(
-        "home.pixel_shift",
-        HomeApps,
-        "Pixel shift on Home",
-        TOGGLE,
-        pref("/pixel_shift", Raw::Flag(true)),
-    )
-    .desc("Moves Home by 2 px every 2 minutes to protect the panel"),
-    s(
-        "home.idle_off_hours",
-        HomeApps,
-        "Turn TV off when idle",
-        choice(IDLE_OFF_HOURS),
-        pref("/idle_off_hours", Raw::Number(0)),
-    )
-    .desc("After this long without the remote on Splendid"),
     // Remote buttons: kept in the launcher's preferences, carried out by the root helper.
     s(
         "remote.netflix",
@@ -1155,6 +1153,16 @@ pub const SETTINGS: &[Setting] = &[
         pref("/language", Raw::Text("en")),
     ),
     s(
+        "tv.block_updates",
+        System,
+        "Block TV updates",
+        TOGGLE,
+        Store::Special,
+    )
+    .group("TV UPDATES")
+    .desc("Keeps root (and Splendid) working · Homebrew Channel")
+    .root(),
+    s(
         "general.run_setup",
         System,
         "Run setup again",
@@ -1241,10 +1249,10 @@ pub const SETTINGS: &[Setting] = &[
         pref("/addons/hdmi", Raw::Flag(true)),
     )
     .desc("Live preview tile of an HDMI input"),
-    // TV controls
+    // Picture and sound: the TV's own settings, read from the TV and written to it.
     s(
         "tv.backlight",
-        TvControls,
+        Picture,
         "OLED light",
         Kind::Number {
             min: 0,
@@ -1255,14 +1263,14 @@ pub const SETTINGS: &[Setting] = &[
         },
         lg("picture", "backlight", Form::NumberText),
     )
-    .group("PICTURE AND SOUND"),
+    .group("PICTURE"),
     // Read out only (the server page and Home Assistant): a fixed list of LG's mode ids was
     // wrong for most TVs and pictures, and missed the modes people save. Its value is the mode's
     // name (`picture_mode_name`). The launcher leaves it out: Home's TV settings button opens
     // LG's own picture settings, which know this TV's modes.
     s(
         "tv.picture_mode",
-        TvControls,
+        Picture,
         "Picture mode",
         Kind::Info,
         lg("picture", "pictureMode", Form::Text),
@@ -1270,81 +1278,55 @@ pub const SETTINGS: &[Setting] = &[
     .desc("The mode of what is on screen now · change it in the TV's own picture settings"),
     s(
         "tv.energy_saving",
-        TvControls,
+        Picture,
         "Energy saving",
         choice(ENERGY),
         lg("picture", "energySaving", Form::Text),
     ),
     s(
         "tv.sound_output",
-        TvControls,
+        Picture,
         "Sound output",
         choice(SOUND_OUTPUTS),
         lg("sound", "soundOutput", Form::Text),
-    ),
+    )
+    .group("SOUND"),
+    // Power: when the TV turns off by itself, how it starts, and turning it off now.
     s(
         "tv.sleep_timer",
-        TvControls,
+        Power,
         "Sleep timer",
         choice(SLEEP),
         lg("time", "sleepTimer", Form::NumberText),
-    )
-    .group("POWER"),
+    ),
     s(
-        "tv.screen_off",
-        TvControls,
-        "Turn screen off",
-        action(None),
-        Store::Action { by: Actor::Tv },
+        "home.idle_off_hours",
+        Power,
+        "Turn TV off when idle",
+        choice(IDLE_OFF_HOURS),
+        pref("/idle_off_hours", Raw::Number(0)),
     )
-    .desc("Picture off, sound keeps playing · any key turns it on"),
-    s(
-        "tv.screen_shift",
-        TvControls,
-        "Screen shift",
-        TOGGLE,
-        lg("picture", "screenShift", Form::OnOff),
-    )
-    .group("OLED CARE")
-    .desc("Moves the picture slightly to protect the OLED panel"),
-    s(
-        "tv.logo_luminance",
-        TvControls,
-        "Logo luminance",
-        choice(LOGO),
-        lg("picture", "logoLuminanceAdjust", Form::Text),
-    )
-    .desc("Dims static logos to protect the OLED panel"),
-    s(
-        "tv.panel_hours",
-        TvControls,
-        "Panel hours",
-        Kind::Info,
-        Store::Special,
-    )
-    .desc("Power-on time of the panel")
-    .root(),
+    .desc("After this long without the remote on Splendid"),
     s(
         "tv.quick_start",
-        TvControls,
+        Power,
         "Quick Start+",
         TOGGLE,
         lg("option", "quickStartMode", Form::OnOff),
     )
-    .group("SYSTEM")
     .desc("Faster power-on; Splendid's Home stays ready"),
     s(
-        "tv.block_updates",
-        TvControls,
-        "Block TV updates",
-        TOGGLE,
-        Store::Special,
+        "tv.screen_off",
+        Power,
+        "Turn screen off",
+        action(None),
+        Store::Action { by: Actor::Tv },
     )
-    .desc("Keeps root (and Splendid) working · Homebrew Channel")
-    .root(),
+    .group("NOW")
+    .desc("Picture off, sound keeps playing · any key turns it on"),
     s(
         "tv.restart",
-        TvControls,
+        Power,
         "Restart TV",
         action(Some("Restart the TV now?")),
         Store::Action { by: Actor::Tv },
@@ -1352,11 +1334,45 @@ pub const SETTINGS: &[Setting] = &[
     .root(),
     s(
         "tv.power_off",
-        TvControls,
+        Power,
         "Turn TV off",
         action(Some("Turn the TV off now?")),
         Store::Action { by: Actor::Tv },
     ),
+    // Screen care: what protects the OLED panel, LG's and Splendid's.
+    s(
+        "tv.screen_shift",
+        ScreenCare,
+        "Screen shift",
+        TOGGLE,
+        lg("picture", "screenShift", Form::OnOff),
+    )
+    .desc("Moves the picture slightly to protect the OLED panel"),
+    s(
+        "home.pixel_shift",
+        ScreenCare,
+        "Pixel shift on Home",
+        TOGGLE,
+        pref("/pixel_shift", Raw::Flag(true)),
+    )
+    .desc("Moves Home by 2 px every 2 minutes to protect the panel"),
+    s(
+        "tv.logo_luminance",
+        ScreenCare,
+        "Logo luminance",
+        choice(LOGO),
+        lg("picture", "logoLuminanceAdjust", Form::Text),
+    )
+    .desc("Dims static logos to protect the OLED panel"),
+    s(
+        "tv.panel_hours",
+        ScreenCare,
+        "Panel hours",
+        Kind::Info,
+        Store::Special,
+    )
+    .desc("Power-on time of the panel")
+    .root(),
     // Privacy: kept in the launcher's preferences; the root helper keeps them off
     // (helper/src/privacy.rs). Turning one back on is LG's menus' job.
     s(
