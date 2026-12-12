@@ -114,6 +114,23 @@ impl Artwork {
     }
 }
 
+/// Only the fill of an icon's vertices: the triangles whose three corners are fully covered, with
+/// their edge offsets zeroed, so that the true outline is drawn, as text is with MSAA. The soft
+/// rim (corners with coverage below 1) is left out.
+pub fn fill_only(vertices: &[f32]) -> Vec<f32> {
+    let mut fill = Vec::with_capacity(vertices.len() / 3);
+    for triangle in vertices.as_chunks::<27>().0 {
+        let corners = triangle.as_chunks::<9>().0;
+        if corners.iter().all(|vertex| vertex[8] >= 1.) {
+            for vertex in corners {
+                fill.extend_from_slice(&[vertex[0], vertex[1], 0., 0.]);
+                fill.extend_from_slice(&vertex[4..]);
+            }
+        }
+    }
+    fill
+}
+
 fn decode(bytes: &[u8]) -> Result<Vec<f32>, String> {
     let vertices: Vec<f32> = bytes
         .as_chunks::<4>()
@@ -239,6 +256,59 @@ mod tests {
         assert!(artwork.read_level(&path, 0).is_ok());
         assert!(artwork.read_level(&path, 1).is_err());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_fill_alone_has_only_fully_covered_triangles_on_the_true_outline() {
+        // position, edge offset, colour, coverage
+        let vertex = |x: f32, offset: f32, coverage: f32| {
+            [x, x + 1., offset, -offset, 0.2, 0.4, 0.6, 0.8, coverage]
+        };
+        let triangles = [
+            // The fill, its corners pulled half a pixel inward.
+            [
+                vertex(0., -0.5, 1.),
+                vertex(1., 0., 1.),
+                vertex(2., -0.5, 1.),
+            ],
+            // The rim: a quad from the inner to the outer edge.
+            [
+                vertex(0., -0.5, 1.),
+                vertex(0., 0.5, 0.),
+                vertex(2., -0.5, 1.),
+            ],
+            [
+                vertex(2., -0.5, 1.),
+                vertex(0., 0.5, 0.),
+                vertex(2., 0.5, 0.),
+            ],
+            // A rim triangle split for a gradient: coverage 0.5 at its midpoints.
+            [
+                vertex(0., -0.5, 1.),
+                vertex(0.5, 0., 0.5),
+                vertex(1., -0.5, 1.),
+            ],
+            // A second fill triangle.
+            [
+                vertex(3., -0.5, 1.),
+                vertex(4., -0.5, 1.),
+                vertex(5., 0., 1.),
+            ],
+        ];
+        let vertices: Vec<f32> = triangles.as_flattened().as_flattened().to_vec();
+        let fill = fill_only(&vertices);
+        assert_eq!(fill.len(), 2 * 27);
+        for (kept, original) in fill
+            .as_chunks::<9>()
+            .0
+            .iter()
+            .zip([triangles[0], triangles[4]].as_flattened())
+        {
+            assert_eq!(kept[..2], original[..2]);
+            assert_eq!(kept[2..4], [0., 0.]);
+            assert_eq!(kept[4..], original[4..]);
+        }
+        assert!(fill_only(&vertices[27..4 * 27]).is_empty());
     }
 
     #[test]

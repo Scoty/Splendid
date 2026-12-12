@@ -384,12 +384,14 @@ struct TextKey {
     detail: u16,
 }
 
-/// A compiled icon: its header, and the meshes of the detail levels drawn so far (`None`: the
-/// level could not be loaded).
+/// A compiled icon: its header, and the meshes drawn so far (`None`: could not be loaded).
 struct VectorArt {
     artwork: vector::Artwork,
-    meshes: HashMap<usize, Option<vector::Mesh>>,
+    meshes: HashMap<MeshKey, Option<vector::Mesh>>,
 }
+
+/// One mesh of an icon: its detail level, and whether it is only the fill (the icon rim test).
+type MeshKey = (usize, bool);
 
 struct TextRun {
     mesh: Option<vector::Mesh>,
@@ -492,7 +494,7 @@ enum BatchKind {
     },
     Vector {
         path: String,
-        level: usize,
+        mesh: MeshKey,
         rect: Rect,
         tint: Color,
     },
@@ -737,6 +739,8 @@ pub struct Renderer {
     prof_finish: bool,
     // SPLENDID_PROF_OLD: draw without the fill-rate savings, for A/B timing.
     prof_old: bool,
+    // False only for the icon rim test (main.rs): icons drop their soft rim with MSAA.
+    icon_rims: bool,
     // Areas that opaque draws later in this frame will overwrite (see render).
     holes: Vec<Rect>,
     // Blurred 240x135 RGBA of each frost source, for baked plate variants.
@@ -902,6 +906,7 @@ impl Renderer {
                 .unwrap_or(0),
             prof_finish: std::env::var_os("SPLENDID_PROF_FINISH").is_some_and(|v| v == "1"),
             prof_old: std::env::var_os("SPLENDID_PROF_OLD").is_some_and(|v| v == "1"),
+            icon_rims: true,
             holes: Vec::new(),
             frost_pixels: HashMap::new(),
             cameras: HashMap::new(),
@@ -922,6 +927,13 @@ impl Renderer {
         self.heading_pct = heading_pct.clamp(85, 170);
         self.text_pct = text_pct.clamp(90, 150);
     }
+    /// Whether icons draw their one-pixel soft rim. With `false`, a multisampled target draws only
+    /// their fill, on the true outline, as text does; a single-sample one keeps the rim, its only
+    /// smoothing.
+    pub fn set_icon_rims(&mut self, drawn: bool) {
+        self.icon_rims = drawn;
+    }
+
     fn ensure_font(&mut self, id: u16) -> bool {
         if self.fonts.contains_key(&id) {
             return true;
@@ -1976,10 +1988,19 @@ impl Renderer {
         let per_unit = (rect.w / mesh_width * viewport.width as f32 / 1920.)
             .max(rect.h / mesh_height * viewport.height as f32 / 1080.);
         let level = art.artwork.level(per_unit);
-        let mesh = art.meshes.entry(level).or_insert_with(|| {
+        let fill_only = !self.icon_rims && self.stats.multisample_samples > 1;
+        let key = (level, fill_only);
+        let mesh = art.meshes.entry(key).or_insert_with(|| {
             match art
                 .artwork
                 .read_level(Path::new(path), level)
+                .map(|vertices| {
+                    if fill_only {
+                        vector::fill_only(&vertices)
+                    } else {
+                        vertices
+                    }
+                })
                 .and_then(|vertices| vector::Mesh::upload(mesh_width, mesh_height, &vertices))
             {
                 Ok(mesh) => Some(mesh),
@@ -1997,7 +2018,7 @@ impl Renderer {
         self.batches.push(Batch {
             kind: BatchKind::Vector {
                 path: path.into(),
-                level,
+                mesh: key,
                 rect,
                 tint,
             },
@@ -2638,7 +2659,7 @@ impl Renderer {
                         }
                         BatchKind::Vector {
                             path,
-                            level,
+                            mesh,
                             rect,
                             tint,
                         } => {
@@ -2646,7 +2667,7 @@ impl Renderer {
                                 .vectors
                                 .get(path)
                                 .and_then(Option::as_ref)
-                                .and_then(|art| art.meshes.get(level))
+                                .and_then(|art| art.meshes.get(mesh))
                                 .and_then(Option::as_ref)
                             else {
                                 continue;
