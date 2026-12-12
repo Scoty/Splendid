@@ -1257,16 +1257,14 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Language, Add-ons, Splendid as Home, Apps, TV status, Playback, Continue watching; then,
-    // under ADVANCED, what is rarely needed.
+    // Language, Add-ons, Splendid as Home, Apps, TV status; then, under ADVANCED, what is
+    // rarely needed.
     assert_eq!(state.focus, Target::Setting(4));
     for target in [
         11,
         12,
         crate::state::APPS_ROW,
         crate::state::TV_STATUS_ROW,
-        14,
-        15,
         3,
     ] {
         state.direction(Direction::Down, &controls(&state));
@@ -2909,8 +2907,8 @@ fn settings_preview_illustrations_stay_in_panel_with_centered_copy() {
         (4, "Smart Home", "Home Assistant devices"),
         (5, "System", "Language, add-ons and Splendid as Home"),
         (6, "Appearance", "Accent, fonts, motion and screensaver"),
-        (7, "Stacks", "Rows of media on Home"),
         (8, "TV", "Picture, sound, power, game and privacy"),
+        (9, "Media", "Rows on Home, continue watching and playback"),
     ] {
         assert!(crate::state::SECTION_ORDER.contains(&section));
         state.focus = Target::Sidebar(section);
@@ -4136,9 +4134,8 @@ fn unsupported_saved_media_source_is_ignored_without_losing_other_settings() {
 #[test]
 fn playback_settings_cycle_and_save() {
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.focus = Target::Setting(14);
+    open_menu_row(&mut state, 14);
+    assert_eq!(state.section, crate::state::MEDIA_SECTION);
     assert!(state.activate().is_empty());
     assert_eq!(state.settings_level, crate::state::SettingsLevel::Playback);
     assert_eq!(state.focus, Target::PlaybackRow(0));
@@ -6141,6 +6138,69 @@ fn home_screen_gathers_what_home_shows_and_widgets_open_from_it() {
 }
 
 #[test]
+fn media_gathers_stacks_continue_watching_and_playback() {
+    use crate::state::{
+        MEDIA_SECTION, SECTION_ORDER, STACKS_ROW, STACKS_SECTION, SYSTEM_SECTION, SettingsLevel,
+    };
+    let mut state = ready();
+    state.open(2);
+    // Stacks is no longer a section of its own: it is with the rest of what you watch.
+    assert!(SECTION_ORDER.contains(&MEDIA_SECTION) && !SECTION_ORDER.contains(&STACKS_SECTION));
+    state.focus = Target::Sidebar(MEDIA_SECTION);
+    state.activate();
+    assert_eq!(state.focus, Target::Setting(STACKS_ROW));
+    assert_eq!(
+        crate::settings_hub::ids(MEDIA_SECTION),
+        vec![STACKS_ROW, 15, 14]
+    );
+    let on_screen = texts(&state);
+    for name in ["Stacks", "Continue watching", "Playback"] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    let system = crate::settings_hub::ids(SYSTEM_SECTION);
+    assert!(!system.contains(&14) && !system.contains(&15));
+
+    // Stacks opens its list; a stack's page returns to the list, and the list to its row.
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.section, STACKS_SECTION);
+    assert_eq!(state.focus, Target::StackRow(0));
+    let add = Target::StackRow(state.preferences.stacks.len());
+    state.focus = add.clone();
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::StackAdd);
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.focus, add);
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.section, MEDIA_SECTION);
+    assert_eq!(state.focus, Target::Setting(STACKS_ROW));
+    // Left from the list goes back the same way.
+    state.activate();
+    state.direction(Direction::Down, &controls(&state));
+    state.direction(Direction::Left, &controls(&state));
+    if state.focus == Target::SettingsBack {
+        state.activate();
+    }
+    assert_eq!(state.focus, Target::Setting(STACKS_ROW));
+
+    // Continue watching and Playback open from here and return to their rows.
+    for (row, level) in [(15, SettingsLevel::Watching), (14, SettingsLevel::Playback)] {
+        state.focus = Target::Setting(row);
+        state.activate();
+        assert_eq!(state.settings_level, level);
+        state.back();
+        assert_eq!(state.settings_level, SettingsLevel::Section);
+        assert_eq!(state.section, MEDIA_SECTION);
+        assert_eq!(state.focus, Target::Setting(row));
+    }
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Root);
+    assert_eq!(state.focus, Target::Sidebar(MEDIA_SECTION));
+}
+
+#[test]
 fn the_tv_section_holds_the_tvs_pages_and_each_returns_to_its_row() {
     use crate::home_care::TvPage;
     use crate::state::{
@@ -7521,7 +7581,7 @@ fn jellyfin_sign_in_from_continue_watching_adds_no_rows_and_comes_back() {
     use crate::state::SettingsLevel;
     let mut state = ready();
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::MEDIA_SECTION;
     state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::JELLYFIN));
     assert_eq!(state.activate(), vec![Effect::JellyfinDiscover]);
     assert_eq!(state.settings_level, SettingsLevel::JellyfinLink);
@@ -7594,7 +7654,7 @@ fn signing_out_of_jellyfin_on_continue_watching_drops_its_titles() {
     crate::continue_watching::rebuild(&mut state);
     assert_eq!(state.continue_items.len(), 1);
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::MEDIA_SECTION;
     state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::JELLYFIN));
     // First OK asks to confirm; the second signs out.
     assert!(state.activate().is_empty());
@@ -7610,7 +7670,7 @@ fn continue_watching_page_offers_the_jellyfin_sign_in() {
     use crate::state::SettingsLevel;
     let mut state = ready();
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::MEDIA_SECTION;
     state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::ON));
     let targets: Vec<_> = controls(&state)
         .into_iter()

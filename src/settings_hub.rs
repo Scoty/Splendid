@@ -1,13 +1,14 @@
 //! How Settings is laid out: the sections it opens on, and the menus of the sections that are a
-//! list of pages and switches (Home screen, TV, System): which rows a section has, in order,
-//! and what each one says. A row is a `Target::Setting` id, and keeps that id wherever it is
+//! list of pages and switches (Home screen, Media, TV, System): which rows a section has, in
+//! order, and what each one says. A row is a `Target::Setting` id, and keeps that id wherever it is
 //! shown.
 use crate::addons::Addon;
 use crate::state::{
     AMBIENT_ROW, APPEARANCE_SECTION, APPS_ROW, GAME_ROW, HOME_SCREEN_SECTION, INPUTS_SECTION,
-    PICTURE_ROW, POWER_ROW, PRIVACY_ROW, REMOTE_BATTERY_ROW, REMOTE_BUTTONS_ROW, RUN_SETUP_ROW,
-    SCREEN_CARE_ROW, SCREEN_TIME_ROW, SERVICE_MENU_ROW, SMARTHOME_SECTION, STACKS_SECTION,
-    SYSTEM_SECTION, State, TV_SECTION, TV_STATUS_ROW, WEATHER_SECTION, WIDGETS_ROW,
+    MEDIA_SECTION, PICTURE_ROW, POWER_ROW, PRIVACY_ROW, REMOTE_BATTERY_ROW, REMOTE_BUTTONS_ROW,
+    RUN_SETUP_ROW, SCREEN_CARE_ROW, SCREEN_TIME_ROW, SERVICE_MENU_ROW, SMARTHOME_SECTION,
+    STACKS_ROW, STACKS_SECTION, SYSTEM_SECTION, State, TV_SECTION, TV_STATUS_ROW, WEATHER_SECTION,
+    WIDGETS_ROW,
 };
 
 /// A section's name and what is inside it, as Settings' first list and its preview say them.
@@ -19,7 +20,8 @@ pub fn title(section: usize) -> (&'static str, &'static str) {
         INPUTS_SECTION => ("Inputs", "Connected HDMI devices"),
         SMARTHOME_SECTION => ("Smart Home", "Home Assistant devices"),
         APPEARANCE_SECTION => ("Appearance", "Accent, fonts, motion and screensaver"),
-        STACKS_SECTION => ("Stacks", "Rows of media on Home"),
+        STACKS_SECTION => ("Stacks", "Rows of films, shows and music on Home"),
+        MEDIA_SECTION => ("Media", "Rows on Home, continue watching and playback"),
         TV_SECTION => ("TV", "Picture, sound, power, game and privacy"),
         _ => ("System", "Language, add-ons and Splendid as Home"),
     }
@@ -30,6 +32,7 @@ pub fn title(section: usize) -> (&'static str, &'static str) {
 pub fn parent(section: usize) -> Option<(usize, usize)> {
     match section {
         WEATHER_SECTION => Some((HOME_SCREEN_SECTION, WIDGETS_ROW)),
+        STACKS_SECTION => Some((MEDIA_SECTION, STACKS_ROW)),
         _ => None,
     }
 }
@@ -58,7 +61,10 @@ pub struct Row {
 
 /// The sections drawn as such a menu.
 pub fn is_hub(section: usize) -> bool {
-    matches!(section, HOME_SCREEN_SECTION | TV_SECTION | SYSTEM_SECTION)
+    matches!(
+        section,
+        HOME_SCREEN_SECTION | MEDIA_SECTION | TV_SECTION | SYSTEM_SECTION
+    )
 }
 
 /// A section's rows, in order. Empty for a section that is not a menu.
@@ -66,6 +72,8 @@ pub fn ids(section: usize) -> Vec<usize> {
     match section {
         // What Home shows, top to bottom.
         HOME_SCREEN_SECTION => vec![1, 6, WIDGETS_ROW, 0, REMOTE_BATTERY_ROW],
+        // What you watch: the rows on Home, picking up where you stopped, how it plays.
+        MEDIA_SECTION => vec![STACKS_ROW, 15, 14],
         // The TV's own settings first, then what Splendid adds for the TV; set-once care last.
         TV_SECTION => vec![
             PICTURE_ROW,
@@ -84,8 +92,6 @@ pub fn ids(section: usize) -> Vec<usize> {
             12,
             APPS_ROW,
             TV_STATUS_ROW,
-            14,
-            15,
             3,
             SERVICE_MENU_ROW,
             RUN_SETUP_ROW,
@@ -236,6 +242,15 @@ pub fn row(state: &State, id: usize) -> Row {
             "Widgets",
             Some(widgets_on_home(state)),
             title(WEATHER_SECTION).1,
+        ),
+        STACKS_ROW => page(
+            "Stacks",
+            Some(match state.preferences.stacks.len() {
+                0 => "Off".to_owned(),
+                1 => "1 row".to_owned(),
+                n => format!("{n} rows"),
+            }),
+            title(STACKS_SECTION).1,
         ),
         REMOTE_BATTERY_ROW => plain(
             "Remote battery",

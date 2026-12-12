@@ -65,6 +65,8 @@ pub const SCREEN_CARE_ROW: usize = 26;
 pub const APPS_ROW: usize = 27;
 /// Settings › System › Service menu.
 pub const SERVICE_MENU_ROW: usize = 28;
+/// Settings › Media › Stacks.
+pub const STACKS_ROW: usize = 29;
 /// Splendid as Home › Open Splendid at power on (a `Target::HomeRow`).
 pub const HOME_WAKE_ROW: usize = 5;
 /// Splendid as Home › LG Home Auto Launch (a `Target::HomeRow`).
@@ -78,13 +80,15 @@ pub const REMOTE_BATTERY_ROW: usize = 24;
 /// Settings › Home screen: what Home shows (clock, greeting, widgets, app names).
 pub const HOME_SCREEN_SECTION: usize = 0;
 pub const APPEARANCE_SECTION: usize = 6;
-/// Settings › Stacks (rows of media on Home).
+/// Settings › Media › Stacks (rows of media on Home).
 pub const STACKS_SECTION: usize = 7;
 /// Settings › TV: the TV's own settings, and what Splendid does about the TV.
 pub const TV_SECTION: usize = 8;
+/// Settings › Media: what you watch (the rows on Home, continue watching, playback).
+pub const MEDIA_SECTION: usize = 9;
 /// The sections Settings opens on, top to bottom. A section keeps its id wherever it is
 /// shown; one that is not here opens from another section's menu (`settings_hub::parent`).
-pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 7, 3, 4, 8, 5];
+pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 9, 3, 4, 8, 5];
 pub const SECTION_COUNT: usize = 8;
 pub const APPS_COLUMNS: usize = 6;
 pub const HOME_STRIP_LEFT: f32 = 84.;
@@ -5660,6 +5664,12 @@ impl State {
                             self.panel_started = Some(Instant::now());
                         }
                         self.focus = Target::ClockFormat;
+                        return vec![];
+                    }
+                    STACKS_ROW => {
+                        self.section = STACKS_SECTION;
+                        let target = self.section_entry();
+                        self.settings_push(SettingsLevel::Section, target);
                         return vec![];
                     }
                     WIDGETS_ROW => {

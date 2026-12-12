@@ -47,7 +47,7 @@ impl Art {
             SMARTHOME_SECTION => Self::SmartHome,
             SYSTEM_SECTION | crate::state::TV_SECTION => Self::System,
             APPEARANCE_SECTION => Self::Appearance,
-            STACKS_SECTION => Self::Stacks,
+            STACKS_SECTION | crate::state::MEDIA_SECTION => Self::Stacks,
             _ => Self::General,
         }
     }

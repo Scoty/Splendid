@@ -32,7 +32,7 @@ const sections = [
   'Home screen',
   'Wallpaper',
   'Appearance',
-  'Stacks',
+  'Media',
   'Inputs',
   'Smart Home',
   'TV',

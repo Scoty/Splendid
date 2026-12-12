@@ -225,8 +225,15 @@ try {
   const system = await scenario('system-settings', `${openSection('System')},down`);
   // System is Splendid itself: Language, Add-ons, Splendid as Home, Apps, TV status.
   assert.deepEqual(system.focus, { Setting: 11 });
-  for (const title of ['Language', 'Add-ons', 'Splendid as Home', 'Apps', 'TV status', 'Playback'])
+  for (const title of ['Language', 'Add-ons', 'Splendid as Home', 'Apps', 'TV status'])
     assert.ok(system.ui_text.includes(title), title);
+  // What you watch has its section too.
+  const media = await scenario('media-settings', `${openSection('Media')},down`);
+  assert.deepEqual(media.focus, { Setting: 15 });
+  for (const title of ['Stacks', 'Continue watching', 'Playback']) {
+    assert.ok(media.ui_text.includes(title), title);
+    assert.ok(!system.ui_text.includes(title), `${title} is not in System`);
+  }
   // The TV's own settings have their section.
   const tv = await scenario('tv-settings', `${openSection('TV')},down`);
   assert.deepEqual(tv.focus, { Setting: 25 });

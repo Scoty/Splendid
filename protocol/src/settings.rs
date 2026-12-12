@@ -85,7 +85,7 @@ pub const PAGES: &[PageInfo] = &[
     PageInfo {
         page: Page::Playback,
         title: "Playback",
-        path: "Settings › System › Playback",
+        path: "Settings › Media › Playback",
         summary: "Player and skipping intros, credits, recaps",
     },
     PageInfo {
