@@ -1,11 +1,41 @@
-//! The menus of the Settings sections that are a list of pages and switches (General, System):
-//! which rows a section has, in order, and what each one says. A row is a `Target::Setting`
-//! id, and keeps that id wherever it is shown.
+//! How Settings is laid out: the sections it opens on, and the menus of the sections that are a
+//! list of pages and switches (Home screen, System): which rows a section has, in order, and
+//! what each one says. A row is a `Target::Setting` id, and keeps that id wherever it is shown.
 use crate::addons::Addon;
 use crate::state::{
-    AMBIENT_ROW, GAME_ROW, PRIVACY_ROW, REMOTE_BUTTONS_ROW, RUN_SETUP_ROW, SCREEN_TIME_ROW,
-    SYSTEM_SECTION, State, TV_STATUS_ROW,
+    AMBIENT_ROW, APPEARANCE_SECTION, GAME_ROW, HOME_SCREEN_SECTION, INPUTS_SECTION, PRIVACY_ROW,
+    REMOTE_BATTERY_ROW, REMOTE_BUTTONS_ROW, RUN_SETUP_ROW, SCREEN_TIME_ROW, SMARTHOME_SECTION,
+    STACKS_SECTION, SYSTEM_SECTION, State, TV_STATUS_ROW, WEATHER_SECTION, WIDGETS_ROW,
 };
+
+/// A section's name and what is inside it, as Settings' first list and its preview say them.
+pub fn title(section: usize) -> (&'static str, &'static str) {
+    match section {
+        HOME_SCREEN_SECTION => ("Home screen", "Clock, greeting, widgets and app names"),
+        1 => ("Wallpaper", "Photo or video behind Home"),
+        WEATHER_SECTION => ("Widgets", "Weather, crypto, HDMI and Smart Home on Home"),
+        INPUTS_SECTION => ("Inputs", "Connected HDMI devices"),
+        SMARTHOME_SECTION => ("Smart Home", "Home Assistant devices"),
+        APPEARANCE_SECTION => ("Appearance", "Accent, fonts, motion and screensaver"),
+        STACKS_SECTION => ("Stacks", "Rows of media on Home"),
+        _ => ("System", "Language, add-ons and Splendid as Home"),
+    }
+}
+
+/// The menu row a section opens from, as (section, row), when it is not in Settings' first
+/// list: Back from it returns there.
+pub fn parent(section: usize) -> Option<(usize, usize)> {
+    match section {
+        WEATHER_SECTION => Some((HOME_SCREEN_SECTION, WIDGETS_ROW)),
+        _ => None,
+    }
+}
+
+/// The row of Settings' first list a section is under: itself, or the section its menu row
+/// is in.
+pub fn top(section: usize) -> usize {
+    parent(section).map_or(section, |(section, _)| section)
+}
 
 /// One row of a section's menu.
 pub struct Row {
@@ -25,15 +55,17 @@ pub struct Row {
 
 /// The sections drawn as such a menu.
 pub fn is_hub(section: usize) -> bool {
-    matches!(section, 0 | SYSTEM_SECTION)
+    matches!(section, HOME_SCREEN_SECTION | SYSTEM_SECTION)
 }
 
 /// A section's rows, in order. Empty for a section that is not a menu.
 pub fn ids(section: usize) -> Vec<usize> {
     match section {
-        0 => vec![0, 1, 4, 6, RUN_SETUP_ROW],
+        // What Home shows, top to bottom.
+        HOME_SCREEN_SECTION => vec![1, 6, WIDGETS_ROW, 0, REMOTE_BATTERY_ROW],
         SYSTEM_SECTION => {
             vec![
+                4,
                 11,
                 12,
                 13,
@@ -46,6 +78,7 @@ pub fn ids(section: usize) -> Vec<usize> {
                 14,
                 15,
                 3,
+                RUN_SETUP_ROW,
                 5,
             ]
         }
@@ -162,6 +195,17 @@ fn row(state: &State, id: usize) -> Row {
             None,
             "The first-run setup, step by step",
         ),
+        WIDGETS_ROW => page(
+            "Widgets",
+            Some(widgets_on_home(state)),
+            title(WEATHER_SECTION).1,
+        ),
+        REMOTE_BATTERY_ROW => plain(
+            "Remote battery",
+            splendid_protocol::settings::find("home.remote_battery")
+                .map(|setting| crate::shared_settings::label(state, setting)),
+            "Shown after the date on Home",
+        ),
         TV_STATUS_ROW => page(
             "TV status",
             Some(crate::tv_status::summary(
@@ -196,5 +240,21 @@ fn row(state: &State, id: usize) -> Row {
             "A daily limit, a bedtime and limits for apps",
         ),
         _ => plain("", None, ""),
+    }
+}
+
+/// How many widgets Home shows, as the Widgets row says it.
+fn widgets_on_home(state: &State) -> String {
+    let widgets = &state.preferences.widgets;
+    let shown = widgets
+        .blocks
+        .iter()
+        .map(|b| b.kind)
+        .chain(widgets.text.iter().copied())
+        .filter(|k| crate::view::widget_available(state, *k))
+        .count();
+    match shown {
+        0 => "Off".to_owned(),
+        n => format!("{n} on Home"),
     }
 }

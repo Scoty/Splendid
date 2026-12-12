@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import sharp from 'sharp';
-import { buildArgs, launcher, prebuilt } from './launcher.mjs';
+import { buildArgs, launcher, openSection, prebuilt } from './launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build');
@@ -90,20 +90,17 @@ try {
     assert.ok(koreanApp.ui_text.includes(title));
   }
   // Settings > Wallpaper > Type > Video is a real persisted setting in the redesigned UI.
-  const settings = await scenario('settings', 'settings,down,down,enter,enter,down,enter');
+  const settings = await scenario('settings', `${openSection('Wallpaper')},enter,down,enter`);
   assert.equal(settings.preferences.background, 'video');
   const saved = await scenario('saved', 'home');
   assert.equal(saved.preferences.background, 'video');
   assert.ok(saved.apps.includes('netflix'));
-  const clock = await scenario('clock', 'settings,down,enter,down,enter');
+  const clock = await scenario('clock', `${openSection('Home screen')},enter`);
   assert.equal(clock.subpage, 'Clock');
   assert.equal(clock.focus, 'ClockFormat');
   assert.ok(clock.ui_text.includes('Clock format'));
   assert.ok(clock.ui_text.includes('Time format'));
-  const input = await scenario(
-    'inputs',
-    'settings,down,down,down,down,down,down,enter,enter,up,enter',
-  );
+  const input = await scenario('inputs', `${openSection('Inputs')},enter,up,enter`);
   assert.equal(input.preferences.input_modes['com.webos.app.hdmi1'], 'Off');
   assert.equal(input.subpage, null);
   const closed = await scenario('dialog-closed', 'apps,down,down,menu,click:100:900');
@@ -159,8 +156,8 @@ try {
   assert.equal(profiled.render.profile.presented, 24);
   assert.ok(profiled.render.profile.pacing.samples > 0);
   assert.ok(profiled.render.profile.cpu_submission.mean_ms >= 0);
-  // General: App names, Clock, Language, Greeting, Run setup again.
-  const greetingEditor = 'settings,down,enter,down,down,down,enter';
+  // Home screen: Clock, Greeting, Widgets, App names, Remote battery.
+  const greetingEditor = `${openSection('Home screen')},down,enter`;
   for (const name of ['Ana', 'Bob']) {
     const named = await scenario(
       `greeting-${name}`,
@@ -177,15 +174,12 @@ try {
       'Keyboard completion must save without waiting for another SDL input event',
     );
   }
-  const greeting = await scenario(
-    'greeting-settings',
-    `${greetingEditor},down,down`,
-  );
+  const greeting = await scenario('greeting-settings', `${greetingEditor},down,down`);
   assert.equal(greeting.subpage, 'Greeting');
   assert.equal(greeting.focus, 'GreetingNameClear');
   assert.ok(greeting.ui_text.includes('Clear name'));
 
-  const appNamesEditor = 'settings,down,enter,enter';
+  const appNamesEditor = `${openSection('Home screen')},down,down,down,enter`;
   const appNames = await scenario('app-name-settings', appNamesEditor);
   assert.equal(appNames.subpage, 'AppNames');
   assert.ok(appNames.ui_text.includes('Show on Home'));
@@ -205,12 +199,12 @@ try {
 
   const renamedInput = await scenario(
     'input-rename-focus',
-    'settings,down,down,down,down,down,down,enter,down,enter,down,type:Console,back',
+    `${openSection('Inputs')},down,enter,down,type:Console,back`,
   );
   assert.equal(renamedInput.focus, 'InputRename');
   assert.equal(renamedInput.preferences.input_names['com.webos.app.hdmi2'], 'Console');
   assert.ok(renamedInput.ui_text.includes('Clear name'));
-  const clockEditor = 'settings,down,enter,down,enter';
+  const clockEditor = `${openSection('Home screen')},enter`;
   // A new install shows a 24-hour clock with seconds: focus starts on HH:MM:SS.
   const timeFormat = await scenario('clock-time-format', `${clockEditor},down,enter`);
   assert.equal(timeFormat.subpage, 'TimeFormat');
@@ -228,14 +222,12 @@ try {
   const clockFocus = await scenario('clock-format-focus', `${clockEditor},enter,up`);
   assert.equal(clockFocus.subpage, 'ClockFormat');
   assert.deepEqual(clockFocus.focus, { Choice: 0 });
-  const system = await scenario(
-    'system-settings',
-    'settings,down,down,down,down,down,down,down,down,enter,down',
-  );
-  // Splendid's rows lead the System page: Add-ons, Splendid as Home, TV controls, TV status,
-  // Remote buttons, Privacy, Game, Playback.
-  assert.deepEqual(system.focus, { Setting: 12 });
+  const system = await scenario('system-settings', `${openSection('System')},down`);
+  // Splendid's rows lead the System page: Language, Add-ons, Splendid as Home, TV controls,
+  // TV status, Remote buttons, Privacy, Game, Playback.
+  assert.deepEqual(system.focus, { Setting: 11 });
   for (const title of [
+    'Language',
     'Add-ons',
     'Splendid as Home',
     'TV controls',

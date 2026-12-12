@@ -42,7 +42,9 @@ pub(super) const PANEL_RADIUS: f32 = 28.;
 pub(super) const CELL_RADIUS: f32 = 16.;
 pub(super) const MEDIA_RADIUS: f32 = 12.;
 // Root: 32 top + six 80px rows + five 12px gaps + 32 bottom.
-const ROOT_HEIGHT: f32 = 2. * S32 + 8. * ROW_HEIGHT + 7. * 12.;
+const ROOT_HEIGHT: f32 = 2. * S32
+    + crate::state::SECTION_COUNT as f32 * ROW_HEIGHT
+    + (crate::state::SECTION_COUNT - 1) as f32 * 12.;
 const PREVIEW_MIN: f32 = 568.;
 const BACK_SIZE: f32 = 56.;
 
@@ -550,73 +552,34 @@ fn art_preview(
 }
 fn root(out: &mut Scene, state: &State, assets: &Assets) {
     panels(out, ROOT_HEIGHT);
+    // The row the focus is on, or the one the open section is under.
     let selected = match state.focus {
-        Target::Sidebar(n) => n.min(7),
-        _ => state.section.min(7),
+        Target::Sidebar(n) => n,
+        _ => crate::settings_hub::top(state.section),
     };
-    let names = [
-        "General",
-        "Wallpaper",
-        "Widgets",
-        "Inputs",
-        "Smart Home",
-        "System",
-        "Appearance",
-        "Stacks",
-    ];
-    let hints = [
-        "Language, clock and greeting",
-        "Photo or video behind Home",
-        "Weather, crypto, HDMI and Smart Home on Home",
-        "Connected HDMI devices",
-        "Home Assistant devices",
-        "Device and launcher controls",
-        "Accent, fonts, motion and screensaver",
-        "Rows of media on Home",
-    ];
-    let widgets = &state.preferences.widgets;
-    let shown = widgets
-        .blocks
-        .iter()
-        .map(|b| b.kind)
-        .chain(widgets.text.iter().copied())
-        .filter(|k| super::widgets_view::available(state, *k))
-        .count();
-    let on_home = match shown {
-        0 => "Off".to_owned(),
-        n => format!("{n} on Home"),
-    };
-    let values = [
-        None,
-        Some(if state.preferences.background == "video" {
+    let value = |section: usize| match section {
+        1 => Some(if state.preferences.background == "video" {
             "Video"
         } else {
             "Photo"
         }),
-        Some(on_home.as_str()),
-        None,
-        None,
-        Some(assets.version.trim()),
-        Some(state.preferences.accent.id.as_str()),
-        None,
-    ];
+        crate::state::SYSTEM_SECTION => Some(assets.version.trim()),
+        crate::state::APPEARANCE_SECTION => Some(state.preferences.accent.id.as_str()),
+        _ => None,
+    };
     let preview_start = out.draw.len();
-    if selected == crate::state::WEATHER_SECTION {
-        widgets_settings::preview(out, state, assets, None, ROOT_HEIGHT);
-    } else {
-        art_preview(
-            out,
-            state,
-            assets,
-            Art::for_section(selected),
-            names[selected],
-            hints[selected],
-            ROOT_HEIGHT,
-        );
-    }
+    let (name, hint) = crate::settings_hub::title(selected);
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::for_section(selected),
+        name,
+        hint,
+        ROOT_HEIGHT,
+    );
     out.settings_sidebar_range = preview_start..out.draw.len();
-    // Appearance follows Wallpaper visually; IDs of other sections remain
-    // unchanged so all existing routes retain their saved mappings.
+    // A section keeps its id wherever it is in the list, so every route into it holds.
     for (pos, &i) in crate::state::SECTION_ORDER.iter().enumerate() {
         cell(
             out,
@@ -625,8 +588,8 @@ fn root(out: &mut Scene, state: &State, assets: &Assets) {
             Target::Sidebar(i),
             list_cell(pos),
             CellContent {
-                name: names[i],
-                value: values[i],
+                name: crate::settings_hub::title(i).0,
+                value: value(i),
                 desc: None,
                 chevron: true,
                 checked: false,
@@ -1658,24 +1621,26 @@ fn hub(out: &mut Scene, state: &State, assets: &Assets) {
         .sum();
     let h = (2. * S32 + content - 12.).clamp(PREVIEW_MIN, MAX_HEIGHT);
     panels(out, h);
-    let (title, detail) = match state.section {
-        0 => ("General", "Personalize Splendid"),
-        _ => ("System", "Device and launcher controls"),
-    };
+    let (title, detail) = crate::settings_hub::title(state.section);
     let focused = match state.focus {
         Target::Setting(id) => rows.iter().find(|row| row.id == id),
         _ => None,
     };
     let start = out.draw.len();
-    art_preview(
-        out,
-        state,
-        assets,
-        Art::for_section(state.section),
-        focused.map_or(title, |row| row.name.as_str()),
-        focused.map_or(detail, |row| row.hint),
-        h,
-    );
+    if focused.is_some_and(|row| row.id == crate::state::WIDGETS_ROW) {
+        // The widgets as Home shows them now.
+        widgets_settings::preview(out, state, assets, None, h);
+    } else {
+        art_preview(
+            out,
+            state,
+            assets,
+            Art::for_section(state.section),
+            focused.map_or(title, |row| row.name.as_str()),
+            focused.map_or(detail, |row| row.hint),
+            h,
+        );
+    }
     out.settings_sidebar_range = start..out.draw.len();
     let entries = rows
         .iter()

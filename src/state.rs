@@ -41,7 +41,7 @@ pub const SYSTEM_SECTION: usize = 5;
 pub const FULL_SCREEN_VIDEOS_ROW: usize = 8;
 /// Settings › Appearance › Reduced motion.
 pub const REDUCED_MOTION_ROW: usize = 2;
-/// Settings › General › Run setup again.
+/// Settings › System › Run setup again.
 pub const RUN_SETUP_ROW: usize = 16;
 /// Settings › System › TV status.
 pub const TV_STATUS_ROW: usize = 17;
@@ -59,12 +59,19 @@ pub const SCREEN_TIME_ROW: usize = 22;
 pub const HOME_WAKE_ROW: usize = 5;
 /// Splendid as Home › LG Home Auto Launch (a `Target::HomeRow`).
 pub const HOME_AUTO_LAUNCH_ROW: usize = 6;
+/// Settings › Home screen › Widgets.
+pub const WIDGETS_ROW: usize = 23;
+/// Settings › Home screen › Remote battery.
+pub const REMOTE_BATTERY_ROW: usize = 24;
+/// Settings › Home screen: what Home shows (clock, greeting, widgets, app names).
+pub const HOME_SCREEN_SECTION: usize = 0;
 pub const APPEARANCE_SECTION: usize = 6;
-pub const SECTION_COUNT: usize = 8;
 /// Settings › Stacks (rows of media on Home).
 pub const STACKS_SECTION: usize = 7;
-/// Root order: Appearance and Stacks follow Wallpaper; other IDs keep their mapping.
-pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 7, 2, 3, 4, 5];
+/// The sections Settings opens on, top to bottom. A section keeps its id wherever it is
+/// shown; one that is not here opens from another section's menu (`settings_hub::parent`).
+pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 7, 3, 4, 5];
+pub const SECTION_COUNT: usize = 7;
 pub const APPS_COLUMNS: usize = 6;
 pub const HOME_STRIP_LEFT: f32 = 84.;
 pub const HOME_STRIP_RIGHT: f32 = 1836.;
@@ -5622,6 +5629,19 @@ impl State {
                         self.focus = Target::ClockFormat;
                         return vec![];
                     }
+                    WIDGETS_ROW => {
+                        self.section = WEATHER_SECTION;
+                        self.settings_push(
+                            SettingsLevel::Widgets(crate::widgets::SettingsPage::Root),
+                            Target::WidgetRow(0),
+                        );
+                        return vec![];
+                    }
+                    REMOTE_BATTERY_ROW => {
+                        return splendid_protocol::settings::find("home.remote_battery")
+                            .map(|setting| crate::shared_settings::activate(self, setting))
+                            .unwrap_or_default();
+                    }
                     REDUCED_MOTION_ROW => {
                         self.preferences.reduced_motion = !self.preferences.reduced_motion
                     }
@@ -6210,9 +6230,15 @@ impl State {
                 SettingsLevel::TextFonts => {
                     self.settings_pop(SettingsLevel::Section, Target::TextFontOpen)
                 }
-                SettingsLevel::Section => {
-                    self.settings_pop(SettingsLevel::Root, Target::Sidebar(self.section))
-                }
+                // Back to the row that opened the section: in Settings' first list, or in
+                // another section's menu.
+                SettingsLevel::Section => match crate::settings_hub::parent(self.section) {
+                    Some((section, row)) => {
+                        self.section = section;
+                        self.settings_pop(SettingsLevel::Section, Target::Setting(row))
+                    }
+                    None => self.settings_pop(SettingsLevel::Root, Target::Sidebar(self.section)),
+                },
                 SettingsLevel::Root => {
                     if matches!(self.focus, Target::Nav(_)) {
                         self.open(0);

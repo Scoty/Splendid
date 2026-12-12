@@ -25,3 +25,22 @@ export const launcher = (root) =>
     profile === 'dev' ? 'debug' : profile,
     'splendid',
   );
+
+// Settings' first list, top to bottom (SECTION_ORDER in src/state.rs). The smoke scripts walk to
+// a section by its name, so a change of order is made here once.
+const sections = [
+  'Home screen',
+  'Wallpaper',
+  'Appearance',
+  'Stacks',
+  'Inputs',
+  'Smart Home',
+  'System',
+];
+
+/** The remote keys that open a section of Settings, from any page. */
+export const openSection = (name) => {
+  const at = sections.indexOf(name);
+  if (at < 0) throw new Error(`Settings has no section named ${name}`);
+  return `settings${',down'.repeat(at + 1)},enter`;
+};

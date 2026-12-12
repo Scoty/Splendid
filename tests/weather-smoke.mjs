@@ -4,7 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import sharp from 'sharp';
-import { buildArgs, launcher, prebuilt } from './launcher.mjs';
+import { buildArgs, launcher, openSection, prebuilt } from './launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build');
@@ -148,8 +148,8 @@ async function scenario(name, script, frames = 210) {
 }
 const forecastCount = () => requests.filter((request) => request.path === '/v1/forecast').length;
 const searchCount = () => requests.filter((request) => request.path === '/v1/search').length;
-// Settings > Widgets > Weather > Location (redesigned navigation).
-const widgetsRoot = 'settings,down,down,down,down,down,enter';
+// Settings > Home screen > Widgets > Weather > Location.
+const widgetsRoot = `${openSection('Home screen')},down,down,enter`;
 const weatherSection = `${widgetsRoot},down,down,down,enter`;
 const locationPage = `${weatherSection},down,enter`;
 try {

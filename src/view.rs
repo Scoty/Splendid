@@ -40,6 +40,7 @@ mod stacks_view;
 pub(crate) mod tvos_settings_view;
 #[path = "widgets_view.rs"]
 mod widgets_view;
+pub(crate) use widgets_view::available as widget_available;
 
 const MAIN_TOP: f32 = 108.8;
 const FACE_HEIGHT: f32 = 154.4;
@@ -3008,12 +3009,14 @@ fn settings(out: &mut Scene, state: &State, assets: &Assets) {
         return;
     }
     let (title, icon, detail) = match state.section {
-        0 => ("General", "settings", "Personalize Splendid"),
         WEATHER_SECTION => ("Weather", "clock", "Local conditions on Home"),
         crate::state::INPUTS_SECTION => ("Inputs", "tv", "Manage connected devices"),
         crate::state::SMARTHOME_SECTION => ("Smart Home", "tv", "Home Assistant devices"),
-        _ if state.root.is_some() => ("System", "settings", "Launcher and root features"),
-        _ => ("System", "settings", "Device and launcher controls"),
+        // A page of a menu (the clock, the greeting, the language…) keeps its section's name.
+        section => {
+            let (title, detail) = crate::settings_hub::title(section);
+            (title, "settings", detail)
+        }
     };
     tvos_settings_view::page_head(out, state, assets, title, icon, detail);
     legacy_settings_body(out, state, assets);

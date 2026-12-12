@@ -75,7 +75,8 @@ fn remote_routes_from_header_and_back_through_settings() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(0));
     state.activate();
-    assert_eq!(state.focus, Target::Setting(0));
+    // Home screen opens on its first row, the clock.
+    assert_eq!(state.focus, Target::Setting(1));
     assert!(state.back().is_empty());
     assert_eq!(state.focus, Target::Sidebar(0));
     state.back();
@@ -1254,10 +1255,11 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy, Game,
-    // Ambient light, Screen time, Playback, Continue watching, then the launcher actions.
-    assert_eq!(state.focus, Target::Setting(11));
+    // Language, Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy,
+    // Game, Ambient light, Screen time, Playback, Continue watching, then the launcher actions.
+    assert_eq!(state.focus, Target::Setting(4));
     for target in [
+        11,
         12,
         13,
         crate::state::TV_STATUS_ROW,
@@ -1274,8 +1276,10 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
         assert_eq!(state.focus, Target::Setting(target));
     }
     assert_eq!(state.activate(), vec![Effect::Reload]);
-    state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Setting(5));
+    for target in [crate::state::RUN_SETUP_ROW, 5] {
+        state.direction(Direction::Down, &controls(&state));
+        assert_eq!(state.focus, Target::Setting(target));
+    }
     assert_eq!(state.activate(), vec![Effect::Quit]);
     state.back();
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
@@ -1441,10 +1445,8 @@ fn pinning_a_hidden_app_restores_it_and_leaves_hidden_when_empty() {
 #[test]
 fn weather_location_keyboard_back_and_sidebar_routes_restore_focus() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Sidebar(crate::state::WEATHER_SECTION);
-    state.section = crate::state::WEATHER_SECTION;
-    // The sidebar row is Widgets now; Weather is its fourth row.
+    // Widgets opens from Home screen; Weather is its fourth row.
+    open_menu_row(&mut state, crate::state::WIDGETS_ROW);
     state.activate();
     assert_eq!(state.focus, Target::WidgetRow(0));
     for _ in 0..3 {
@@ -2721,7 +2723,7 @@ fn settings_v2_glass_rows_are_exactly_80px_with_no_left_row_icons() {
         .iter()
         .filter(|c| matches!(c.target, Target::Sidebar(_)))
         .collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), crate::state::SECTION_COUNT);
     assert!(
         rows.iter()
             .all(|r| r.rect.h == 80. && r.rect.x == 864. && r.rect.w == 940.)
@@ -2899,15 +2901,15 @@ fn settings_preview_illustrations_stay_in_panel_with_centered_copy() {
     state.preferences.reduced_motion = true;
     let mut keys = Vec::new();
     for (section, name, summary) in [
-        (0, "General", "Language, clock and greeting"),
+        (0, "Home screen", "Clock, greeting, widgets and app names"),
         (1, "Wallpaper", "Photo or video behind Home"),
-        (2, "Widgets", "Weather, crypto, HDMI and Smart Home on Home"),
         (3, "Inputs", "Connected HDMI devices"),
         (4, "Smart Home", "Home Assistant devices"),
-        (5, "System", "Device and launcher controls"),
+        (5, "System", "Language, add-ons and Splendid as Home"),
         (6, "Appearance", "Accent, fonts, motion and screensaver"),
         (7, "Stacks", "Rows of media on Home"),
     ] {
+        assert!(crate::state::SECTION_ORDER.contains(&section));
         state.focus = Target::Sidebar(section);
         let layout = scene(&state);
         // Illustrations replaced the line icons.
@@ -2961,7 +2963,7 @@ fn settings_preview_illustrations_stay_in_panel_with_centered_copy() {
     }
     keys.sort_unstable();
     keys.dedup();
-    assert_eq!(keys.len(), 8);
+    assert_eq!(keys.len(), crate::state::SECTION_COUNT);
 }
 
 #[test]
@@ -3164,13 +3166,16 @@ fn settings_root_six_rows_have_symmetric_32px_inner_padding() {
         .filter_map(crate::view::tvos_settings_view::backdrop_rect)
         .collect::<Vec<_>>();
     assert_eq!(panels.len(), 6);
-    assert!(panels.iter().all(|r| (r.h - 788.).abs() < 0.01));
+    // 32 px above the first row and under the last, 80 px rows, 12 px between them.
+    let rows = crate::state::SECTION_COUNT as f32;
+    let height = 2. * 32. + rows * 80. + (rows - 1.) * 12.;
+    assert!(panels.iter().all(|r| (r.h - height).abs() < 0.01));
     let last = layout
         .controls
         .iter()
         .find(|c| c.target == Target::Sidebar(5))
         .unwrap();
-    assert!((last.rect.y + last.rect.h + 32. - (184. + 788.)).abs() < 0.01);
+    assert!((last.rect.y + last.rect.h + 32. - (184. + height)).abs() < 0.01);
 }
 #[test]
 fn settings_backdrops_stay_in_place_during_content_cascade_and_height_change() {
@@ -5364,15 +5369,15 @@ fn home_takes_the_settings_a_copy_opened_as_an_app_handed_over() {
 #[test]
 fn settings_runs_the_setup_again_and_back_returns_to_its_row() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Sidebar(0);
-    state.activate();
+    open_menu_row(&mut state, crate::state::RUN_SETUP_ROW);
+    assert_eq!(state.section, crate::state::SYSTEM_SECTION);
+    state.reveal_focus(&controls(&state));
+    state.scroll = state.scroll_goal;
     assert!(
         controls(&state)
             .iter()
             .any(|c| c.target == Target::Setting(crate::state::RUN_SETUP_ROW))
     );
-    state.focus = Target::Setting(crate::state::RUN_SETUP_ROW);
     assert!(state.activate().is_empty());
     assert!(state.setup.is_some());
     assert!(!state.preferences.setup_pending);
@@ -6066,6 +6071,70 @@ fn a_section_menu_scrolls_inside_its_panel_and_names_the_focused_row() {
     assert_eq!(state.focus, Target::Setting(rows[0]));
     state.direction(Direction::Left, &controls(&state));
     assert_eq!(state.focus, Target::SettingsBack);
+}
+
+#[test]
+fn home_screen_gathers_what_home_shows_and_widgets_open_from_it() {
+    use crate::home_care::RemoteBattery;
+    use crate::state::{
+        HOME_SCREEN_SECTION, REMOTE_BATTERY_ROW, SECTION_ORDER, SettingsLevel, WEATHER_SECTION,
+        WIDGETS_ROW,
+    };
+    let mut state = ready();
+    state.open(2);
+    // Widgets is no longer a section of its own: it is with the clock and the greeting.
+    assert!(!SECTION_ORDER.contains(&WEATHER_SECTION));
+    state.focus = Target::Sidebar(HOME_SCREEN_SECTION);
+    state.activate();
+    assert_eq!(
+        crate::settings_hub::ids(HOME_SCREEN_SECTION),
+        vec![1, 6, WIDGETS_ROW, 0, REMOTE_BATTERY_ROW]
+    );
+    let on_screen = texts(&state);
+    for name in [
+        "Clock",
+        "Greeting",
+        "Widgets",
+        "App names",
+        "Remote battery",
+    ] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    // The language and the setup are about all of Splendid: they are in System.
+    assert!(!on_screen.iter().any(|t| t == "Language"));
+    let system = crate::settings_hub::ids(crate::state::SYSTEM_SECTION);
+    assert!(system.contains(&4) && system.contains(&crate::state::RUN_SETUP_ROW));
+
+    // Widgets opens its page, and Back returns to its row, then to Home screen's.
+    state.focus = Target::Setting(WIDGETS_ROW);
+    state.activate();
+    assert_eq!(
+        state.settings_level,
+        SettingsLevel::Widgets(crate::widgets::SettingsPage::Root)
+    );
+    assert_eq!(state.focus, Target::WidgetRow(0));
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.section, HOME_SCREEN_SECTION);
+    assert_eq!(state.focus, Target::Setting(WIDGETS_ROW));
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Root);
+    assert_eq!(state.focus, Target::Sidebar(HOME_SCREEN_SECTION));
+
+    // The remote's battery after the date: OK goes through its choices and saves each.
+    state.activate();
+    state.focus = Target::Setting(REMOTE_BATTERY_ROW);
+    assert_eq!(state.preferences.remote_battery, RemoteBattery::Low);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.remote_battery, RemoteBattery::Always);
+    assert!(texts(&state).iter().any(|t| t == "Always"));
+    // Right opens a page, never changes a value.
+    assert!(
+        state
+            .direction(Direction::Right, &controls(&state))
+            .is_empty()
+    );
+    assert_eq!(state.preferences.remote_battery, RemoteBattery::Always);
 }
 
 #[test]

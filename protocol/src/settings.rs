@@ -22,13 +22,14 @@ pub const SCHEMA: u32 = 1;
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum Page {
-    General,
+    HomeScreen,
+    Widgets,
     Wallpaper,
     Appearance,
     Screensaver,
-    Widgets,
     HomeApps,
     Playback,
+    System,
     Addons,
     TvControls,
     RemoteButtons,
@@ -50,10 +51,16 @@ pub struct PageInfo {
 
 pub const PAGES: &[PageInfo] = &[
     PageInfo {
-        page: Page::General,
-        title: "General",
-        path: "Settings › General",
-        summary: "Language, clock and greeting",
+        page: Page::HomeScreen,
+        title: "Home screen",
+        path: "Settings › Home screen",
+        summary: "Clock, greeting, app names and the remote's battery",
+    },
+    PageInfo {
+        page: Page::Widgets,
+        title: "Widgets",
+        path: "Settings › Home screen › Widgets",
+        summary: "Weather on Home",
     },
     PageInfo {
         page: Page::Wallpaper,
@@ -74,22 +81,22 @@ pub const PAGES: &[PageInfo] = &[
         summary: "When Splendid's screensaver starts and how it looks, and LG's own screen saver",
     },
     PageInfo {
-        page: Page::Widgets,
-        title: "Widgets",
-        path: "Settings › Widgets",
-        summary: "Weather on Home",
-    },
-    PageInfo {
         page: Page::HomeApps,
         title: "Home and apps",
         path: "Settings › System › TV controls",
-        summary: "Ready apps, remote battery, OLED care on Home, idle power-off",
+        summary: "Ready apps, OLED care on Home, idle power-off",
     },
     PageInfo {
         page: Page::Playback,
         title: "Playback",
         path: "Settings › System › Playback",
         summary: "Player and skipping intros, credits, recaps",
+    },
+    PageInfo {
+        page: Page::System,
+        title: "System",
+        path: "Settings › System",
+        summary: "Language and the first-run setup",
     },
     PageInfo {
         page: Page::Addons,
@@ -694,17 +701,10 @@ pub const HUE_INTENSITY: &[Choice] = &[
 
 /// Every setting, in the order each page lists them.
 pub const SETTINGS: &[Setting] = &[
-    // General
-    s(
-        "general.language",
-        General,
-        "Language",
-        choice(LANGUAGES),
-        pref("/language", Raw::Text("en")),
-    ),
+    // Home screen
     s(
         "general.hour_24",
-        General,
+        HomeScreen,
         "24-hour clock",
         TOGGLE,
         pref("/hour_24", Raw::Flag(true)),
@@ -712,7 +712,7 @@ pub const SETTINGS: &[Setting] = &[
     .group("CLOCK"),
     s(
         "general.show_seconds",
-        General,
+        HomeScreen,
         "Seconds",
         TOGGLE,
         pref("/show_seconds", Raw::Flag(true)),
@@ -720,7 +720,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("HH:MM:SS on the clock"),
     s(
         "general.greeting_style",
-        General,
+        HomeScreen,
         "Greeting",
         choice(GREETINGS),
         pref("/greeting_style", Raw::Text("classic")),
@@ -729,7 +729,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("The line under the clock: classic, or rude about the weather"),
     s(
         "general.greeting_name",
-        General,
+        HomeScreen,
         "Greeting name",
         Kind::Text { max: 40 },
         pref("/greeting_name", Raw::Text("")),
@@ -737,7 +737,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Added to the greeting (\"Good evening, Ana.\"); empty for none"),
     s(
         "general.show_home_names",
-        General,
+        HomeScreen,
         "App names on Home",
         TOGGLE,
         pref("/show_home_names", Raw::Flag(false)),
@@ -745,22 +745,20 @@ pub const SETTINGS: &[Setting] = &[
     .group("APP NAMES"),
     s(
         "general.show_app_names",
-        General,
+        HomeScreen,
         "App names in Apps",
         TOGGLE,
         pref("/show_app_names", Raw::Flag(true)),
     ),
     s(
-        "general.run_setup",
-        General,
-        "Run setup again",
-        action(None),
-        Store::Action {
-            by: Actor::Launcher,
-        },
+        "home.remote_battery",
+        HomeScreen,
+        "Remote battery on Home",
+        choice(REMOTE_BATTERY),
+        pref("/remote_battery", Raw::Text("Low")),
     )
-    .group("SETUP")
-    .desc("Opens the first-run setup on the TV"),
+    .group("REMOTE")
+    .desc("Shown after the date"),
     // Wallpaper
     s(
         "wallpaper.background",
@@ -970,14 +968,6 @@ pub const SETTINGS: &[Setting] = &[
     .desc("They load only below this memory use and close when the app in front needs it")
     .root(),
     s(
-        "home.remote_battery",
-        HomeApps,
-        "Remote battery on Home",
-        choice(REMOTE_BATTERY),
-        pref("/remote_battery", Raw::Text("Low")),
-    )
-    .desc("Shown after the date"),
-    s(
         "home.pixel_shift",
         HomeApps,
         "Pixel shift on Home",
@@ -1156,6 +1146,25 @@ pub const SETTINGS: &[Setting] = &[
     )
     .group("TITLE PAGES")
     .desc("IMDb, Rotten Tomatoes and more, from your server's MDBList plugin"),
+    // System
+    s(
+        "general.language",
+        System,
+        "Language",
+        choice(LANGUAGES),
+        pref("/language", Raw::Text("en")),
+    ),
+    s(
+        "general.run_setup",
+        System,
+        "Run setup again",
+        action(None),
+        Store::Action {
+            by: Actor::Launcher,
+        },
+    )
+    .group("SETUP")
+    .desc("Opens the first-run setup on the TV"),
     // Add-ons (the launcher's `addons::Addon` list: same order, ids, names and defaults)
     s(
         "addons.video-wallpaper",
@@ -2274,8 +2283,12 @@ mod tests {
     fn the_schema_serialises_for_the_page() {
         let schema = schema();
         assert_eq!(schema["schema"], SCHEMA);
-        let first = &schema["settings"][0];
-        assert_eq!(first["id"], "general.language");
+        let first = schema["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "general.language")
+            .unwrap();
         assert_eq!(first["type"], "choice");
         assert_eq!(first["store"]["kind"], "pref");
         assert_eq!(first["options"][0]["value"], "en");

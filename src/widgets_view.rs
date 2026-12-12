@@ -48,7 +48,7 @@ fn width(assets: &Assets, value: &str, style: TextStyle) -> f32 {
 
 // ------------------------------------------------------------------ layout
 
-pub(super) fn available(state: &State, kind: Kind) -> bool {
+pub(crate) fn available(state: &State, kind: Kind) -> bool {
     state.addon_on(kind.addon())
         && match kind {
             Kind::Weather => state.preferences.show_weather,
