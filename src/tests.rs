@@ -4143,6 +4143,23 @@ fn only_jellyfin_video_goes_to_the_native_player() {
 }
 
 #[test]
+fn the_smoothing_test_switch_only_narrows_the_sample_order() {
+    use super::smoothing_order;
+    // Nothing asked: 4x first, then the fallbacks, as in every normal run.
+    assert_eq!(smoothing_order(false, None), [4, 2, 0]);
+    assert_eq!(smoothing_order(false, Some(4)), [4, 2, 0]);
+    assert_eq!(smoothing_order(false, Some(2)), [2, 0]);
+    assert_eq!(smoothing_order(false, Some(0)), [0]);
+    // Any other level is ignored.
+    assert_eq!(smoothing_order(false, Some(3)), [4, 2, 0]);
+    assert_eq!(smoothing_order(false, Some(8)), [4, 2, 0]);
+    // A 4K window on the TV never multisamples, whatever is asked.
+    for asked in [None, Some(4), Some(2), Some(0), Some(8)] {
+        assert_eq!(smoothing_order(true, asked), [0], "{asked:?}");
+    }
+}
+
+#[test]
 fn a_missing_player_is_offered_in_add_ons_and_ok_installs_it() {
     use crate::packages::{PLAYER, Package, Packages, WEB_PLAYER};
     use crate::platform::PackageAction;
