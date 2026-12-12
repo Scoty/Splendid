@@ -16,7 +16,8 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
 
 - Favorite apps and media rows ("stacks") from Jellyfin and Plex, each with a library page.
 - **Continue watching for the app in focus**: move along Favorites and the row under them shows
-  up to three unfinished titles of that app, in the app's own order (watched last first). Litefin,
+  up to three unfinished titles of that app, in the app's own order (watched last first), only
+  while that app is selected (or you are in the row). Litefin,
   Jellyfin, Plex and YouTube say what is unfinished; apps that do not (Netflix, GeForce NOW…) get
   no row. Litefin's titles come from your Jellyfin server once Splendid is signed in there
   (Settings › Media › Continue watching). Optionally sign in to YouTube to add what you watched

@@ -29,9 +29,11 @@ How it works (`src/addons.rs`):
 - **Continue watching** (`src/continue_watching.rs`, `helper/src/played.rs`,
   `helper/src/youtube.rs`): the Home row under Favorites shows the unfinished titles of the
   Favorites app in focus, at most three, in that app's own order (watched last first), and goes
-  for an app that says nothing about them. It follows the remote at once and the pointer once it
-  rests on a tile for 0.3 s (passing over tiles on the way down to the row changes nothing); in
-  the row, Up goes back to that app. Jellyfin and Plex give their servers' unfinished titles;
+  for an app that says nothing about them. It shows only while that app's tile has focus, or focus
+  is in the rows under Favorites (the row itself first, so Down reaches its titles and Home does
+  not move under the remote); up on the top bar or the widgets it goes. It follows the remote at
+  once and the pointer once it rests on a tile for 0.3 s (passing over tiles on the way down to
+  the row changes nothing); in the row, Up goes back to that app. Jellyfin and Plex give their servers' unfinished titles;
   Litefin (a Jellyfin app) shows the Jellyfin server's and opens them in Litefin on that title (by
   TMDB id; a title without one keeps Splendid's page). The launch also carries the episode's or
   film's own server id with `play`, so a Litefin that takes `itemId` plays it from where it
