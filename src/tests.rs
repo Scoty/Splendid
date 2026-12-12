@@ -7947,6 +7947,16 @@ fn continue_watching_shows_only_while_its_app_has_focus() {
 }
 
 #[test]
+fn continue_watching_title_leaves_out_the_app_in_focus() {
+    let mut state = ready();
+    youtube_watched(&mut state);
+    state.change_focus(Target::App("youtube.leanback.v4".into()));
+    let shown = texts(&state);
+    assert!(shown.iter().any(|t| t == "Continue watching"));
+    assert!(!shown.iter().any(|t| t.contains("·  YouTube")), "{shown:?}");
+}
+
+#[test]
 fn continue_watching_follows_the_pointer_once_it_rests_on_a_tile() {
     let mut state = ready();
     youtube_watched(&mut state);
