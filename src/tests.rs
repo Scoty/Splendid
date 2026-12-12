@@ -4555,6 +4555,90 @@ fn the_weather_sky_rests_a_minute_after_the_last_key() {
 }
 
 #[test]
+fn home_assistant_states_are_live_only_where_something_shows_them() {
+    use crate::widgets::{Block, Kind, Size};
+    let mut state = ready();
+    // Home without Smart Home in its text line or blocks, and Apps: nothing shows the states.
+    state
+        .preferences
+        .widgets
+        .text
+        .retain(|kind| *kind != Kind::Smart);
+    state
+        .preferences
+        .widgets
+        .blocks
+        .retain(|block| block.kind != Kind::Smart);
+    assert!(!state.ha_states_shown(true));
+    state.page = Page::Apps;
+    assert!(!state.ha_states_shown(true));
+    // Its tab, and Settings (its pages list the entities).
+    state.page = Page::SmartHome;
+    assert!(state.ha_states_shown(true));
+    state.page = Page::Settings;
+    assert!(state.ha_states_shown(true));
+    // Another app in front: never.
+    assert!(!state.ha_states_shown(false));
+    // A camera opened over any page, and Home with a Smart Home block.
+    state.page = Page::Apps;
+    state.ha_camera = Some("camera.door".into());
+    assert!(state.ha_states_shown(true));
+    state.ha_camera = None;
+    state.page = Page::Home;
+    assert!(!state.ha_states_shown(true));
+    state.preferences.widgets.blocks.push(Block {
+        kind: Kind::Smart,
+        size: Size::M,
+    });
+    assert!(state.ha_states_shown(true));
+    // The text line's room temperature counts too (it is on by default).
+    state.preferences.widgets.blocks.pop();
+    state.preferences.widgets.text.push(Kind::Smart);
+    assert!(state.ha_states_shown(true));
+}
+
+#[test]
+fn hdmi_signals_are_asked_for_often_only_while_home_is_in_use() {
+    use crate::state::{SIGNALS_AWAKE, SIGNALS_IDLE, SIGNALS_IN_USE};
+    use std::time::Instant;
+    let mut state = ready();
+    state.input_seen();
+    assert_eq!(state.signals_every(), Some(SIGNALS_IN_USE));
+    // A minute without a key: still asked, a box switched on from its own remote shows up, but
+    // only every 30 s (each ask is a root shell and a luna-send).
+    state.last_input = Instant::now() - SIGNALS_AWAKE;
+    assert_eq!(state.signals_every(), Some(SIGNALS_IDLE));
+    // The next key asks at once: the pace is back to 4 s, which has long gone by.
+    state.input_seen();
+    assert_eq!(state.signals_every(), Some(SIGNALS_IN_USE));
+    // Nobody sees Home: LG's saver, the video handed over to it, Splendid's own saver.
+    state.tv_power(Some("Screen Saver"));
+    assert_eq!(state.signals_every(), None);
+    state.input_seen();
+    state.rested = true;
+    assert_eq!(state.signals_every(), None);
+    state.input_seen();
+    state.ambient = Some((true, Instant::now()));
+    assert_eq!(state.signals_every(), None);
+    state.ambient = None;
+    // Only Home shows the inputs.
+    state.page = Page::Settings;
+    assert_eq!(state.signals_every(), None);
+    state.page = Page::Home;
+    // No HDMI input left on Auto: nothing depends on the answer.
+    let ids: Vec<String> = state
+        .inventory
+        .inputs
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    for id in ids {
+        state.preferences.input_modes.insert(id, InputMode::On);
+    }
+    assert_eq!(state.signals_every(), None);
+}
+
+#[test]
 fn lg_screen_saver_over_splendid_stops_its_drawing_until_the_next_key() {
     use std::time::{Duration, Instant};
     let mut state = ready();

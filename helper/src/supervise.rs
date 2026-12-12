@@ -30,7 +30,8 @@ use crate::{
     webos::{self, Preload},
 };
 use std::{
-    path::Path,
+    cell::OnceCell,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
@@ -102,6 +103,10 @@ pub struct Supervisor<'a, S: System> {
     started_at: u64,
     last_tick: Option<u64>,
     boot_reset: bool,
+    /// This tick's look at what every process runs (`system::executables`), taken by the first
+    /// look-up and shared by the rest: the launchers are looked for up to five times a tick, and
+    /// each look reads all of `/proc`. Taken again after the tick acted on launchers.
+    seen: OnceCell<Vec<(u32, PathBuf)>>,
     known: Vec<u32>,
     /// The user each known launcher runs as, kept until it is gone: its `bye` counts only when
     /// root or that user wrote it.
@@ -194,6 +199,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             started_at: now,
             last_tick: None,
             boot_reset: false,
+            seen: OnceCell::new(),
             known: vec![],
             users: vec![],
             ended: vec![],
@@ -380,6 +386,7 @@ impl<'a, S: System> Supervisor<'a, S> {
     pub fn tick(&mut self, gestures: &[Gesture]) -> Next {
         let system = self.system;
         let now = system.uptime_ms();
+        self.seen = OnceCell::new();
         // A long gap means the TV was suspended: stale beats are not stalls then.
         if let Some(last) = self
             .last_tick
@@ -435,6 +442,7 @@ impl<'a, S: System> Supervisor<'a, S> {
                     let _ = safety::enter_safe_mode(system, "Home pressed 5 times");
                 }
             }
+            self.look_again();
         }
         if system::exists(system, safety::REQUEST) {
             let request = safety::inbox_text(system, safety::REQUEST, &self.launcher_users());
@@ -443,11 +451,13 @@ impl<'a, S: System> Supervisor<'a, S> {
                 Some(request) => self.handle_request(&request),
                 None => safety::log(system, "request from another user ignored"),
             }
+            self.look_again();
         }
 
         self.track_starts(now);
         if safety::crash_loop(&self.starts, now) {
             self.escalate();
+            self.look_again();
         }
         self.keep_registration(now);
         self.watch_beat(now);
@@ -529,15 +539,14 @@ impl<'a, S: System> Supervisor<'a, S> {
     /// so their executable shows as deleted.
     fn old_launchers(&self) -> Vec<u32> {
         let exe = self.system.path(Path::new(&self.exe()));
-        system::processes(self.system)
-            .into_iter()
-            .filter(|(_, _, path)| {
-                path.as_deref()
-                    .and_then(Path::to_str)
+        self.seen()
+            .iter()
+            .filter(|(_, path)| {
+                path.to_str()
                     .and_then(|p| p.strip_suffix(" (deleted)"))
                     .is_some_and(|p| Path::new(p) == exe)
             })
-            .map(|(pid, ..)| pid)
+            .map(|(pid, _)| *pid)
             .collect()
     }
 
@@ -678,21 +687,22 @@ impl<'a, S: System> Supervisor<'a, S> {
     }
 
     fn app_copy_pids(&self) -> Vec<u32> {
-        app_copies(self.system, &self.app_dir)
+        app_copies_in(self.system, &self.app_dir, self.seen())
+    }
+
+    /// What every process runs, as this tick saw it (see `seen`).
+    fn seen(&self) -> &[(u32, PathBuf)] {
+        self.seen.get_or_init(|| system::executables(self.system))
+    }
+
+    /// The tick started or stopped launchers: the next look-up looks at `/proc` again.
+    fn look_again(&mut self) {
+        self.seen.take();
     }
 
     /// Launcher processes: anything running the installed executable.
     fn launcher_pids(&self) -> Vec<u32> {
-        let exe = self.system.path(Path::new(&self.exe()));
-        system::processes(self.system)
-            .into_iter()
-            .filter(|(_, _, path)| {
-                path.as_deref().is_some_and(|p| {
-                    Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)")) == exe
-                })
-            })
-            .map(|(pid, ..)| pid)
-            .collect()
+        system::running(self.seen(), &self.system.path(Path::new(&self.exe())))
     }
 
     /// The users the running launchers run as: besides root, only they may ask in the inbox.
@@ -1537,21 +1547,22 @@ impl<'a, S: System> Supervisor<'a, S> {
 /// `/var/palm/jail/uk.scoty.splendid/media/developer/apps/…/splendid`); without a jail it is the
 /// installed one.
 pub(crate) fn app_copies(system: &impl System, app_dir: &str) -> Vec<u32> {
+    app_copies_in(system, app_dir, &system::executables(system))
+}
+
+/// [`app_copies`] among the processes in `seen` (see `system::executables`).
+fn app_copies_in(system: &impl System, app_dir: &str, seen: &[(u32, PathBuf)]) -> Vec<u32> {
     let exe = format!("{app_dir}/{EXE}");
-    let paths = [
+    let mut copies: Vec<u32> = [
         system.path(Path::new(&exe)),
         system.path(Path::new(&format!("{JAILS}/{APP}{exe}"))),
-    ];
-    system::processes(system)
-        .into_iter()
-        .filter(|(pid, _, path)| {
-            path.as_deref().is_some_and(|p| {
-                let p = Path::new(p.to_str().unwrap_or("").trim_end_matches(" (deleted)"));
-                paths.iter().any(|path| path == p)
-            }) && !runs_as_home(system, *pid)
-        })
-        .map(|(pid, ..)| pid)
-        .collect()
+    ]
+    .iter()
+    .flat_map(|path| system::running(seen, path))
+    .filter(|pid| !runs_as_home(system, *pid))
+    .collect();
+    copies.sort_unstable();
+    copies
 }
 
 /// Whether a launcher process was started by SAM as Home (its launch data names the Home id).

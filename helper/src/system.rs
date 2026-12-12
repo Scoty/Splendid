@@ -697,6 +697,41 @@ pub fn processes(system: &impl System) -> Vec<(u32, Vec<String>, Option<PathBuf>
     list
 }
 
+/// Every process's executable (`/proc/<pid>/exe`), by pid: one `readlink` a process. Finding the
+/// launchers needs no more, and [`processes`] costs about four times as much a look: each command
+/// line is copied out of that process's memory. Processes whose executable cannot be read (kernel
+/// threads, ones that just ended) are left out.
+pub fn executables(system: &impl System) -> Vec<(u32, PathBuf)> {
+    let Ok(entries) = fs::read_dir(system.path(Path::new("/proc"))) else {
+        return vec![];
+    };
+    let mut list: Vec<(u32, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry
+                .file_name()
+                .to_str()
+                .and_then(|s| s.parse::<u32>().ok())
+                .filter(|pid| *pid > 1 && *pid <= i32::MAX as u32)?;
+            let exe = fs::read_link(system.path(Path::new(&format!("/proc/{pid}/exe")))).ok()?;
+            Some((pid, exe))
+        })
+        .collect();
+    list.sort_by_key(|(pid, _)| *pid);
+    list
+}
+
+/// The pids in `list` (see [`executables`]) that run `exe`, copies started before it was
+/// replaced included (the kernel adds " (deleted)" to their link).
+pub fn running(list: &[(u32, PathBuf)], exe: &Path) -> Vec<u32> {
+    list.iter()
+        .filter(|(_, path)| {
+            Path::new(path.to_str().unwrap_or("").trim_end_matches(" (deleted)")) == exe
+        })
+        .map(|(pid, _)| *pid)
+        .collect()
+}
+
 /// The thread ids of process `pid` (`/proc/<pid>/task`), the process itself when the list cannot
 /// be read.
 pub fn threads(system: &impl System, pid: u32) -> Vec<u32> {
