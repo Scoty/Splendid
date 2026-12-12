@@ -2667,11 +2667,19 @@ fn run() -> Result<(), String> {
         eprintln!("Splendid smoothing test: asked for {asked}x, got {samples}x");
     }
     if webos {
+        // `window` is the size asked for and `drawable` the size the compositor gave, which can
+        // differ (a fullscreen window got 1920x1080 for 2560x1440 on a C4).
+        let (drawable_width, drawable_height) = window.drawable_size();
         let _ = storage::write_file(
             std::path::Path::new("/media/developer/uk.scoty.splendid/splendid-egl.txt"),
             format!(
-                "window={}x{} samples={} alpha_bits={}\n",
-                requested.width, requested.height, samples, alpha_bits
+                "window={}x{} drawable={}x{} samples={} alpha_bits={}\n",
+                requested.width,
+                requested.height,
+                drawable_width,
+                drawable_height,
+                samples,
+                alpha_bits
             ),
         );
     }
@@ -4600,7 +4608,8 @@ fn run() -> Result<(), String> {
                 }
                 let drawable = Size::new(width, height);
                 if last_drawable != Some(drawable) {
-                    if options.diagnostics.is_some() || options.resolution.is_some() {
+                    // Always on the TV: its log then shows the size really drawn at.
+                    if webos || options.diagnostics.is_some() || options.resolution.is_some() {
                         eprintln!(
                             "Splendid drawable: {}x{}, density {:.3}x, 4K buffer: {}",
                             width,
