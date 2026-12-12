@@ -426,6 +426,10 @@ pub struct RenderStats {
     pub vector_triangles: usize,
     pub high_resolution_wallpaper: bool,
     pub draw_calls: usize,
+    /// GL commands the frame's drawing sent to the driver: the setup and restore around the
+    /// passes and everything the batch loop sends (state, uniforms, vertex layout, draws).
+    /// Uploads made while building the frame and capture's framebuffer are not counted.
+    pub gl_commands: usize,
     pub cpu_submission_ms: f64,
     /// Part of `cpu_submission_ms` spent turning commands into vertices
     /// (tessellation, image decode and upload), before any GL draw.
@@ -458,6 +462,7 @@ impl RenderStats {
             vector_triangles: 0,
             high_resolution_wallpaper: false,
             draw_calls: 0,
+            gl_commands: 0,
             cpu_submission_ms: 0.,
             build_ms: 0.,
             cached_effect: false,
@@ -495,10 +500,197 @@ struct Batch {
     round: Option<(Rect, f32)>,
 }
 
+fn uniform(program: GLuint, name: &CStr) -> GLint {
+    unsafe { gl::GetUniformLocation(program, name.as_ptr()) }
+}
+
+/// Where the paint program's settings are, looked up once (each lookup is a string search in
+/// the driver). Locations hold for the program's life, whether it was linked or loaded.
+struct PaintUniforms {
+    texture: GLint,
+    aa: GLint,
+    edge_fade: GLint,
+    round_clip: GLint,
+    round_radius: GLint,
+}
+
+impl PaintUniforms {
+    fn new(program: GLuint) -> Self {
+        Self {
+            texture: uniform(program, c"u_texture"),
+            aa: uniform(program, c"u_aa"),
+            edge_fade: uniform(program, c"u_edge_fade"),
+            round_clip: uniform(program, c"u_round_clip"),
+            round_radius: uniform(program, c"u_round_radius"),
+        }
+    }
+}
+
+/// The same for the vector and text programs; `fringe` is -1 in the vector program.
+struct MeshUniforms {
+    transform: GLint,
+    pixel_scale: GLint,
+    tint: GLint,
+    edge_fade: GLint,
+    fringe: GLint,
+}
+
+impl MeshUniforms {
+    fn new(program: GLuint) -> Self {
+        Self {
+            transform: uniform(program, c"u_transform"),
+            pixel_scale: uniform(program, c"u_pixel_scale"),
+            tint: uniform(program, c"u_tint"),
+            edge_fade: uniform(program, c"u_edge_fade"),
+            fringe: uniform(program, c"u_fringe"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    /// The frame's paint vertices: position, uv, colour, shape, params (14 floats).
+    Paint,
+    /// A text run's or icon's own buffer: position, offset, colour/origin, coverage (9 floats).
+    Mesh,
+}
+
+/// Uniform values one program was given in this pass, as bits (equal bits, equal value).
+#[derive(Default)]
+struct MeshSet {
+    /// `u_pixel_scale` (and the text program's `u_fringe`), the same all frame, are set.
+    frame: bool,
+    edge_fade: Option<[u32; 4]>,
+    transform: Option<[u32; 4]>,
+    tint: Option<[u32; 4]>,
+}
+
+/// GL state that one pass of `render` has set itself, so that batches send only what changes.
+/// It starts empty (unknown) at every pass and lives only for that pass: nothing is assumed
+/// from an earlier frame, a capture, uploads or any other code. Everything the batch loop sends
+/// goes through here or `draw_mesh`, and `commands` counts it.
+#[derive(Default)]
+struct Bound {
+    program: Option<GLuint>,
+    array_buffer: Option<GLuint>,
+    /// The buffer and layout the attribute pointers were last set up for.
+    layout: Option<(Layout, GLuint)>,
+    /// Attribute arrays 0..=4 enabled (bit set) once known.
+    enabled: Option<u8>,
+    texture: Option<GLuint>,
+    scissor: Option<bool>,
+    scissor_box: Option<[i32; 4]>,
+    paint_fade: Option<[u32; 4]>,
+    paint_round: Option<[u32; 5]>,
+    vector: MeshSet,
+    text: MeshSet,
+    commands: usize,
+}
+
+impl Bound {
+    unsafe fn program(&mut self, program: GLuint) {
+        if self.program != Some(program) {
+            unsafe { gl::UseProgram(program) };
+            self.program = Some(program);
+            self.commands += 1;
+        }
+    }
+
+    /// Points the attribute arrays at `buffer` in `layout`. GLES2 has no vertex array objects:
+    /// a pointer is taken from the bound buffer, so a different buffer needs its own pointers.
+    unsafe fn attributes(&mut self, buffer: GLuint, layout: Layout) {
+        if self.layout == Some((layout, buffer)) {
+            return;
+        }
+        let (sizes, stride): (&[GLint], GLsizei) = match layout {
+            Layout::Paint => (&[2, 2, 4, 4, 2], 56),
+            Layout::Mesh => (&[2, 2, 4, 1], 36),
+        };
+        unsafe {
+            if self.array_buffer != Some(buffer) {
+                gl::BindBuffer(gl::ARRAY_BUFFER, buffer);
+                self.array_buffer = Some(buffer);
+                self.commands += 1;
+            }
+            // Array 4 is the paint layout's alone: off for a mesh, whose buffer is shorter.
+            let want = (1u8 << sizes.len()) - 1;
+            for index in 0..5 {
+                let on = want & (1 << index) != 0;
+                if self.enabled.map(|enabled| enabled & (1 << index) != 0) != Some(on) {
+                    if on {
+                        gl::EnableVertexAttribArray(index);
+                    } else {
+                        gl::DisableVertexAttribArray(index);
+                    }
+                    self.commands += 1;
+                }
+            }
+            self.enabled = Some(want);
+            let mut offset = 0;
+            for (index, &size) in sizes.iter().enumerate() {
+                gl::VertexAttribPointer(
+                    index as u32,
+                    size,
+                    gl::FLOAT,
+                    gl::FALSE,
+                    stride,
+                    (offset * size_of::<f32>()) as *const _,
+                );
+                offset += size as usize;
+            }
+            self.commands += sizes.len();
+        }
+        self.layout = Some((layout, buffer));
+    }
+
+    unsafe fn texture(&mut self, texture: GLuint) {
+        if self.texture != Some(texture) {
+            unsafe { gl::BindTexture(gl::TEXTURE_2D, texture) };
+            self.texture = Some(texture);
+            self.commands += 1;
+        }
+    }
+
+    unsafe fn scissor(&mut self, clip: Option<[i32; 4]>) {
+        unsafe {
+            if let Some(rect) = clip {
+                if self.scissor != Some(true) {
+                    gl::Enable(gl::SCISSOR_TEST);
+                    self.scissor = Some(true);
+                    self.commands += 1;
+                }
+                if self.scissor_box != Some(rect) {
+                    gl::Scissor(rect[0], rect[1], rect[2], rect[3]);
+                    self.scissor_box = Some(rect);
+                    self.commands += 1;
+                }
+            } else if self.scissor != Some(false) {
+                gl::Disable(gl::SCISSOR_TEST);
+                self.scissor = Some(false);
+                self.commands += 1;
+            }
+        }
+    }
+}
+
+/// Sets a vec4 uniform of the current program unless this pass already gave it these bits.
+unsafe fn uniform4(set: &mut Option<[u32; 4]>, location: GLint, value: [f32; 4]) -> usize {
+    let bits = value.map(f32::to_bits);
+    if *set == Some(bits) {
+        return 0;
+    }
+    unsafe { gl::Uniform4f(location, value[0], value[1], value[2], value[3]) };
+    *set = Some(bits);
+    1
+}
+
 pub struct Renderer {
     program: GLuint,
     vector_program: GLuint,
     text_program: GLuint,
+    paint_uniforms: PaintUniforms,
+    vector_uniforms: MeshUniforms,
+    text_uniforms: MeshUniforms,
     buffer: GLuint,
     vao: GLuint,
     white: Texture,
@@ -624,6 +816,9 @@ impl Renderer {
             }
         };
         cache.prune();
+        let paint_uniforms = PaintUniforms::new(program);
+        let vector_uniforms = MeshUniforms::new(vector_program);
+        let text_uniforms = MeshUniforms::new(text_program);
         let mut buffer = 0;
         let mut vao = 0;
         unsafe {
@@ -649,6 +844,9 @@ impl Renderer {
             program,
             vector_program,
             text_program,
+            paint_uniforms,
+            vector_uniforms,
+            text_uniforms,
             buffer,
             vao,
             white,
@@ -1351,7 +1549,7 @@ impl Renderer {
         }
     }
 
-    fn image(&mut self, path: &str, mut rect: Rect, radius: f32, contain: bool, tint: Color) {
+    fn image(&mut self, path: &str, rect: Rect, radius: f32, contain: bool, tint: Color) {
         if let Some(source) = path.strip_suffix("#frost") {
             self.frost(source, rect, radius, tint, None);
             return;
@@ -1368,6 +1566,20 @@ impl Renderer {
             self.vector_image(path, rect, contain, tint);
             return;
         }
+        if let Some((id, rect, uv, tint)) = self.artwork(path, rect, contain, tint) {
+            self.quad(rect, uv, radius, 0., tint, id);
+        }
+    }
+
+    /// The texture, rect, UVs and tint `image` draws the picture at `path` with, loading it
+    /// on first use. `None` while it is still decoding or when it cannot be read.
+    fn artwork(
+        &mut self,
+        path: &str,
+        mut rect: Rect,
+        contain: bool,
+        tint: Color,
+    ) -> Option<(GLuint, Rect, [f32; 4], Color)> {
         let path = if self.stats.viewport.scale > 1.
             && self.info.max_texture_size >= 3840
             && Path::new(path)
@@ -1407,7 +1619,7 @@ impl Renderer {
                 }
                 match self.cameras.get(camera) {
                     Some(previous) if self.textures.contains_key(previous) => previous.clone(),
-                    _ => return,
+                    _ => return None,
                 }
             }
             // media posters, banners and stills decode off the GL thread
@@ -1417,7 +1629,7 @@ impl Renderer {
             _ if is_poster_cache(&path) && !self.textures.contains_key(&path) => {
                 self.upload_posters();
                 if !self.textures.contains_key(&path) && self.posters.want(&path) {
-                    return;
+                    return None;
                 }
                 path
             }
@@ -1431,7 +1643,7 @@ impl Renderer {
             && self.stills.want(&path, false)
         {
             // Still decoding: drawn in the frame after it is in.
-            return;
+            return None;
         }
         let tint = match self.appeared.get(&path) {
             Some(at) => {
@@ -1461,7 +1673,7 @@ impl Renderer {
             });
         let Some(texture) = entry else {
             self.stats.missing_images += 1;
-            return;
+            return None;
         };
         texture.frame = frame;
         let id = texture.id;
@@ -1481,7 +1693,7 @@ impl Renderer {
         } else {
             [0., 0., 1., 1.]
         };
-        self.quad(rect, uv, radius, 0., tint, id);
+        Some((id, rect, uv, tint))
     }
 
     fn upload_posters(&mut self) {
@@ -1872,28 +2084,10 @@ impl Renderer {
         }
         unsafe {
             gl::UseProgram(self.program);
-            gl::Uniform1i(
-                gl::GetUniformLocation(self.program, c"u_texture".as_ptr()),
-                0,
-            );
-            gl::Uniform4f(
-                gl::GetUniformLocation(self.program, c"u_edge_fade".as_ptr()),
-                0.,
-                0.,
-                0.,
-                0.,
-            );
-            gl::Uniform4f(
-                gl::GetUniformLocation(self.program, c"u_round_clip".as_ptr()),
-                0.,
-                0.,
-                0.,
-                0.,
-            );
-            gl::Uniform1f(
-                gl::GetUniformLocation(self.program, c"u_aa".as_ptr()),
-                0.425,
-            );
+            gl::Uniform1i(self.paint_uniforms.texture, 0);
+            gl::Uniform4f(self.paint_uniforms.edge_fade, 0., 0., 0., 0.);
+            gl::Uniform4f(self.paint_uniforms.round_clip, 0., 0., 0., 0.);
+            gl::Uniform1f(self.paint_uniforms.aa, 0.425);
             gl::ActiveTexture(gl::TEXTURE0);
             gl::BindTexture(gl::TEXTURE_2D, self.effects_texture);
             gl::BindBuffer(gl::ARRAY_BUFFER, self.buffer);
@@ -2107,6 +2301,62 @@ impl Renderer {
                     merged_next = true;
                     continue;
                 }
+                // An opaque full-screen photo under a black bottom gradient
+                // (the Home floor): black over an opaque pixel is the pixel
+                // times 1 - alpha, so darken the photo itself instead of
+                // blending a second layer over 72 % of the screen. Only where
+                // both draw at full coverage: on their 1 px anti-aliased
+                // screen edges the floor is still blended over the photo. The
+                // photo's parts share its one quad frame (edges, UVs, underlay),
+                // so they meet without a seam.
+                (
+                    Draw::Image(path, rect, radius, false),
+                    Some(Draw::RoundedGradient(floor, 0., top, bottom)),
+                ) if plain
+                    && covers_screen(*rect)
+                    && is_jpeg(path)
+                    && floor.x <= 0.
+                    && floor.x + floor.w >= 1920.
+                    && floor.y > 0.
+                    && floor.y + floor.h >= 1080.
+                    && [top, bottom]
+                        .iter()
+                        .all(|c| c[..3].iter().all(|v| *v <= 0.001)) =>
+                {
+                    let shaded = intersect(rect.inset(radius.max(0.) + 1.), floor.inset(1.));
+                    match self.artwork(path, *rect, false, [1.; 4]) {
+                        Some((id, photo, uv, tint))
+                            if tint[3] >= 0.999 && shaded.w > 0. && shaded.h > 0. =>
+                        {
+                            // The floor's alpha ramp as a multiplier, extended over the photo.
+                            let keep = |y: f32| {
+                                let a = top[3] + (bottom[3] - top[3]) * (y - floor.y) / floor.h;
+                                [1. - a, 1. - a, 1. - a, 1.]
+                            };
+                            let ramp = Ramp::Vertical(keep(photo.y), keep(photo.y + photo.h));
+                            self.holes = vec![shaded];
+                            self.quad(photo, uv, *radius, 0., [1.; 4], id);
+                            self.holes = around(photo, shaded).to_vec();
+                            self.gradient_quad(photo, uv, *radius, 0., ramp, id);
+                            self.holes = vec![shaded];
+                            self.gradient_quad(
+                                *floor,
+                                [0., 0., 1., 1.],
+                                0.,
+                                0.,
+                                Ramp::Vertical(*top, *bottom),
+                                self.white.id,
+                            );
+                            self.holes.clear();
+                            merged_next = true;
+                        }
+                        // Not opaque: the photo as it is, the floor over it next.
+                        Some((id, photo, uv, tint)) => self.quad(photo, uv, *radius, 0., tint, id),
+                        // Not loaded yet: the floor alone, as before.
+                        None => {}
+                    }
+                    continue;
+                }
                 _ => {}
             }
             match command {
@@ -2209,6 +2459,8 @@ impl Renderer {
         let mut original_fbo = 0;
         self.stats.effect_render_ms = 0.;
         self.stats.crisp_render_ms = 0.;
+        // The SAMPLES query above, then the framebuffer query below.
+        let mut gl_commands = 2;
         unsafe {
             gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut original_fbo);
             // Three ordered stages preserve the wallpaper -> glass -> text z-order.
@@ -2224,10 +2476,12 @@ impl Renderer {
                     gl::Viewport(0, 0, 1920, 1080);
                     gl::ClearColor(0., 0., 0., 0.);
                     gl::Clear(gl::COLOR_BUFFER_BIT);
+                    gl_commands += 4;
                     (0, 0, 1920, 1080, 1.)
                 } else {
                     gl::BindFramebuffer(gl::FRAMEBUFFER, original_fbo as u32);
                     gl::Viewport(0, 0, width as i32, height as i32);
+                    gl_commands += 2;
                     if !hybrid || pass == 0 {
                         if video {
                             gl::ClearColor(0., 0., 0., 0.);
@@ -2235,6 +2489,7 @@ impl Renderer {
                             gl::ClearColor(0.04, 0.04, 0.05, 1.);
                         }
                         gl::Clear(gl::COLOR_BUFFER_BIT);
+                        gl_commands += 2;
                     }
                     if hybrid && pass == 2 {
                         self.effects_blit(self.stats.viewport);
@@ -2244,6 +2499,7 @@ impl Renderer {
                 gl::Viewport(px, py, pw, ph);
                 if self.vao != 0 {
                     gl::BindVertexArray(self.vao);
+                    gl_commands += 1;
                 }
                 gl::BindBuffer(gl::ARRAY_BUFFER, self.buffer);
                 gl::BufferData(
@@ -2253,17 +2509,16 @@ impl Renderer {
                     gl::DYNAMIC_DRAW,
                 );
                 gl::UseProgram(self.program);
-                gl::Uniform1f(
-                    gl::GetUniformLocation(self.program, c"u_aa".as_ptr()),
-                    0.85 / pixel_scale.max(0.01),
-                );
-                gl::Uniform1i(
-                    gl::GetUniformLocation(self.program, c"u_texture".as_ptr()),
-                    0,
-                );
+                gl::Uniform1f(self.paint_uniforms.aa, 0.85 / pixel_scale.max(0.01));
+                gl::Uniform1i(self.paint_uniforms.texture, 0);
                 gl::ActiveTexture(gl::TEXTURE0);
-                let mut paint_bound = false;
-                let mut current_fade = None;
+                gl_commands += 7;
+                // From here on the batches send only what differs from what this pass set.
+                let mut bound = Bound {
+                    program: Some(self.program),
+                    array_buffer: Some(self.buffer),
+                    ..Bound::default()
+                };
                 for batch in &self.batches {
                     if hybrid {
                         let belongs = match pass {
@@ -2291,49 +2546,17 @@ impl Renderer {
                             continue;
                         }
                     }
-                    if current_fade != Some((batch.fade, batch.round)) {
-                        // The same cheap alpha mask applies to shapes, textures,
-                        // icons and text; the unmasked wallpaper remains beneath.
-                        let fade = batch.fade.unwrap_or([0., 0., 0., 0.]);
-                        for program in [self.program, self.vector_program, self.text_program] {
-                            gl::UseProgram(program);
-                            gl::Uniform4f(
-                                gl::GetUniformLocation(program, c"u_edge_fade".as_ptr()),
-                                fade[0],
-                                fade[1],
-                                fade[2],
-                                fade[3],
-                            );
-                        }
-                        let (round, radius) = batch
-                            .round
-                            .map_or(([0.; 4], 0.), |(r, radius)| ([r.x, r.y, r.w, r.h], radius));
-                        gl::UseProgram(self.program);
-                        gl::Uniform4f(
-                            gl::GetUniformLocation(self.program, c"u_round_clip".as_ptr()),
-                            round[0],
-                            round[1],
-                            round[2],
-                            round[3],
-                        );
-                        gl::Uniform1f(
-                            gl::GetUniformLocation(self.program, c"u_round_radius".as_ptr()),
-                            radius,
-                        );
-                        current_fade = Some((batch.fade, batch.round));
-                        paint_bound = false;
-                    }
-                    if let Some(clip) = batch.clip {
-                        gl::Enable(gl::SCISSOR_TEST);
-                        gl::Scissor(
+                    bound.scissor(batch.clip.map(|clip| {
+                        [
                             px + (clip.x * pw as f32 / 1920.).round() as i32,
                             py + ((1080. - clip.y - clip.h) * ph as f32 / 1080.).round() as i32,
                             (clip.w * pw as f32 / 1920.).round() as i32,
                             (clip.h * ph as f32 / 1080.).round() as i32,
-                        );
-                    } else {
-                        gl::Disable(gl::SCISSOR_TEST);
-                    }
+                        ]
+                    }));
+                    // The same cheap alpha mask applies to shapes, textures, icons and text;
+                    // the unmasked wallpaper remains beneath.
+                    let fade = batch.fade.unwrap_or([0., 0., 0., 0.]);
                     match &batch.kind {
                         BatchKind::Paint {
                             texture,
@@ -2341,38 +2564,45 @@ impl Renderer {
                             count,
                             ..
                         } => {
-                            if !paint_bound {
-                                gl::UseProgram(self.program);
-                                gl::BindBuffer(gl::ARRAY_BUFFER, self.buffer);
-                                let mut offset = 0;
-                                for (index, size) in [2, 2, 4, 4, 2].into_iter().enumerate() {
-                                    gl::EnableVertexAttribArray(index as u32);
-                                    gl::VertexAttribPointer(
-                                        index as u32,
-                                        size,
-                                        gl::FLOAT,
-                                        gl::FALSE,
-                                        56,
-                                        (offset * size_of::<f32>()) as *const _,
-                                    );
-                                    offset += size as usize;
-                                }
-                                paint_bound = true;
+                            bound.program(self.program);
+                            let uniforms = &self.paint_uniforms;
+                            bound.commands +=
+                                uniform4(&mut bound.paint_fade, uniforms.edge_fade, fade);
+                            let (round, radius) =
+                                batch.round.map_or(([0.; 4], 0.), |(r, radius)| {
+                                    ([r.x, r.y, r.w, r.h], radius)
+                                });
+                            let bits =
+                                [round[0], round[1], round[2], round[3], radius].map(f32::to_bits);
+                            if bound.paint_round != Some(bits) {
+                                gl::Uniform4f(
+                                    uniforms.round_clip,
+                                    round[0],
+                                    round[1],
+                                    round[2],
+                                    round[3],
+                                );
+                                gl::Uniform1f(uniforms.round_radius, radius);
+                                bound.paint_round = Some(bits);
+                                bound.commands += 2;
                             }
-                            gl::BindTexture(gl::TEXTURE_2D, *texture);
+                            bound.attributes(self.buffer, Layout::Paint);
+                            bound.texture(*texture);
                             gl::DrawArrays(gl::TRIANGLES, *start as i32, *count as i32);
+                            bound.commands += 1;
                         }
                         BatchKind::Vector { path, rect, tint } => {
                             let Some(mesh) = self.vectors.get(path).and_then(Option::as_ref) else {
                                 continue;
                             };
                             self.draw_mesh(
-                                self.vector_program,
+                                &mut bound,
+                                false,
                                 mesh,
                                 [rect.w / mesh.width, rect.h / mesh.height, rect.x, rect.y],
                                 *tint,
+                                fade,
                             );
-                            paint_bound = false;
                         }
                         BatchKind::Text { key, origin, tint } => {
                             let Some(mesh) =
@@ -2381,18 +2611,25 @@ impl Renderer {
                                 continue;
                             };
                             self.draw_mesh(
-                                self.text_program,
+                                &mut bound,
+                                true,
                                 mesh,
                                 [1., 1., origin[0], origin[1]],
                                 *tint,
+                                fade,
                             );
-                            paint_bound = false;
                         }
                     }
                 }
-                gl::Disable(gl::SCISSOR_TEST);
+                // Leave the scissor test off for the next frame's clear and for captures.
+                if bound.scissor != Some(false) {
+                    gl::Disable(gl::SCISSOR_TEST);
+                    bound.commands += 1;
+                }
+                gl_commands += bound.commands;
                 if trace_gl {
                     gl::Finish();
+                    gl_commands += 1;
                 }
                 if hybrid && pass == 1 {
                     self.effects_stamp = stamp;
@@ -2403,7 +2640,9 @@ impl Renderer {
             }
             gl::BindFramebuffer(gl::FRAMEBUFFER, original_fbo as u32);
             gl::Viewport(vx, vy, vw, vh);
+            gl_commands += 2;
         }
+        self.stats.gl_commands = gl_commands;
         // Keep the current scene, evict old full-resolution wallpapers before memory grows.
         let mut bytes: usize = self
             .textures
@@ -2492,17 +2731,18 @@ impl Renderer {
                 }
             }
             eprintln!(
-                "SPLENDID_FILL frame={} shapes={:.2} textures={:.2} underlay={:.2} batches={}",
+                "SPLENDID_FILL frame={} shapes={:.2} textures={:.2} underlay={:.2} batches={} gl={}",
                 self.frame,
                 fill[0],
                 fill[1],
                 fill[4],
-                self.batches.len()
+                self.batches.len(),
+                self.stats.gl_commands
             );
         }
         if trace_gl && self.frame.is_multiple_of(30) {
             eprintln!(
-                "SPLENDID_GL_PROFILE frame={} target={}x{} effect_ms={:.3} crisp_ms={:.3} total_ms={:.3} cached={} calls={}",
+                "SPLENDID_GL_PROFILE frame={} target={}x{} effect_ms={:.3} crisp_ms={:.3} total_ms={:.3} cached={} calls={} gl={}",
                 self.frame,
                 width,
                 height,
@@ -2510,60 +2750,62 @@ impl Renderer {
                 self.stats.crisp_render_ms,
                 self.stats.cpu_submission_ms,
                 self.stats.cached_effect,
-                self.stats.draw_calls
+                self.stats.draw_calls,
+                self.stats.gl_commands
             );
         }
     }
 
-    fn draw_mesh(&self, program: GLuint, mesh: &vector::Mesh, transform: [f32; 4], tint: Color) {
-        let viewport = self.stats.viewport;
+    /// Draws a text run (`text`) or an icon. Only what differs from what this pass already set
+    /// is sent: the program, the attribute arrays and the uniforms, which are the program's own.
+    fn draw_mesh(
+        &self,
+        bound: &mut Bound,
+        text: bool,
+        mesh: &vector::Mesh,
+        transform: [f32; 4],
+        tint: Color,
+        fade: [f32; 4],
+    ) {
+        let (program, uniforms) = if text {
+            (self.text_program, &self.text_uniforms)
+        } else {
+            (self.vector_program, &self.vector_uniforms)
+        };
         unsafe {
-            gl::UseProgram(program);
-            if program == self.text_program {
-                gl::Uniform1f(
-                    gl::GetUniformLocation(program, c"u_fringe".as_ptr()),
-                    if self.stats.multisample_samples > 1 {
+            bound.program(program);
+            bound.attributes(mesh.buffer, Layout::Mesh);
+            let set = if text {
+                &mut bound.text
+            } else {
+                &mut bound.vector
+            };
+            let mut commands = 0;
+            if !set.frame {
+                // The same for every run and icon of the frame.
+                let viewport = self.stats.viewport;
+                gl::Uniform2f(
+                    uniforms.pixel_scale,
+                    viewport.width as f32 / 1920.,
+                    viewport.height as f32 / 1080.,
+                );
+                commands += 1;
+                if text {
+                    let fringe = if self.stats.multisample_samples > 1 {
                         0.
                     } else {
                         0.5
-                    },
-                );
+                    };
+                    gl::Uniform1f(uniforms.fringe, fringe);
+                    commands += 1;
+                }
+                set.frame = true;
             }
-            gl::BindBuffer(gl::ARRAY_BUFFER, mesh.buffer);
-            gl::DisableVertexAttribArray(4);
-            let mut offset = 0;
-            for (index, size) in [2, 2, 4, 1].into_iter().enumerate() {
-                gl::EnableVertexAttribArray(index as u32);
-                gl::VertexAttribPointer(
-                    index as u32,
-                    size,
-                    gl::FLOAT,
-                    gl::FALSE,
-                    36,
-                    (offset * size_of::<f32>()) as *const _,
-                );
-                offset += size as usize;
-            }
-            gl::Uniform4f(
-                gl::GetUniformLocation(program, c"u_transform".as_ptr()),
-                transform[0],
-                transform[1],
-                transform[2],
-                transform[3],
-            );
-            gl::Uniform2f(
-                gl::GetUniformLocation(program, c"u_pixel_scale".as_ptr()),
-                viewport.width as f32 / 1920.,
-                viewport.height as f32 / 1080.,
-            );
-            gl::Uniform4f(
-                gl::GetUniformLocation(program, c"u_tint".as_ptr()),
-                tint[0],
-                tint[1],
-                tint[2],
-                tint[3],
-            );
+            commands += uniform4(&mut set.edge_fade, uniforms.edge_fade, fade);
+            commands += uniform4(&mut set.transform, uniforms.transform, transform);
+            commands += uniform4(&mut set.tint, uniforms.tint, tint);
             gl::DrawArrays(gl::TRIANGLES, 0, mesh.vertices);
+            bound.commands += commands + 1;
         }
     }
 
@@ -2707,6 +2949,16 @@ fn intersect(a: Rect, b: Rect) -> Rect {
         (a.x + a.w).min(b.x + b.w) - x,
         (a.y + a.h).min(b.y + b.h) - y,
     )
+}
+/// The parts of `outer` around `inner` (inside it): above, below, left and right.
+fn around(outer: Rect, inner: Rect) -> [Rect; 4] {
+    let (right, bottom) = (inner.x + inner.w, inner.y + inner.h);
+    [
+        Rect::new(outer.x, outer.y, outer.w, inner.y - outer.y),
+        Rect::new(outer.x, bottom, outer.w, outer.y + outer.h - bottom),
+        Rect::new(outer.x, inner.y, inner.x - outer.x, inner.h),
+        Rect::new(right, inner.y, outer.x + outer.w - right, inner.h),
+    ]
 }
 /// `rect` minus `holes` as row-merged grid cells in rect-normalized coordinates.
 fn subtract_holes(rect: Rect, holes: &[Rect]) -> Vec<[f32; 4]> {
@@ -3405,6 +3657,29 @@ mod tests {
         assert!(stills.pending.is_empty());
         drop(jobs);
         assert!(!stills.want("video-stills/2.jpg", false));
+    }
+
+    #[test]
+    fn a_photo_carrying_its_floor_is_split_into_parts_that_cover_it_once() {
+        let photo = Rect::new(0., 0., 1920., 1080.);
+        let floor = Rect::new(0., 300., 1920., 780.);
+        // Darkened only inside the 1 px anti-aliased edges of both.
+        let shaded = intersect(photo.inset(1.), floor.inset(1.));
+        assert_eq!(shaded, Rect::new(1., 301., 1918., 778.));
+        // With everything around it left out, the photo draws just that part ...
+        let inside = subtract_holes(photo, &around(photo, shaded));
+        let part = [1. / 1920., 301. / 1080., 1919. / 1920., 1079. / 1080.];
+        assert_eq!(inside, vec![part]);
+        // ... and with it left out, the rest: no gap and no overlap between them.
+        let rest = subtract_holes(photo, &[shaded]);
+        let area = |c: &[f32; 4]| (c[2] - c[0]) * (c[3] - c[1]);
+        let total = area(&part) + rest.iter().map(area).sum::<f32>();
+        assert!((total - 1.).abs() < 1e-6);
+        for cell in &rest {
+            let w = cell[2].min(part[2]) - cell[0].max(part[0]);
+            let h = cell[3].min(part[3]) - cell[1].max(part[1]);
+            assert!(w <= 0. || h <= 0., "{cell:?} overlaps {part:?}");
+        }
     }
 
     #[test]

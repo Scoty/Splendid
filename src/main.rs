@@ -1984,6 +1984,43 @@ fn scripted_click(
 /// (visible, fullscreen camera, live cameras, hidden cameras) last sent to Smart Home.
 type HaView = (bool, Option<String>, Vec<String>, Vec<String>);
 
+/// Test switch for timing Home at another edge smoothing (MSAA) level, never set in a normal
+/// run: `SPLENDID_MSAA=4|2|0`, or on the TV the first line of `msaa-test` in the app's developer
+/// folder. Anything else is noted and ignored.
+fn smoothing_test(webos: bool) -> Option<u8> {
+    let text = match std::env::var_os("SPLENDID_MSAA") {
+        Some(value) => value.to_string_lossy().into_owned(),
+        None if webos => {
+            std::fs::read_to_string("/media/developer/uk.scoty.splendid/msaa-test").ok()?
+        }
+        None => return None,
+    };
+    let text = text.lines().next().unwrap_or_default().trim();
+    match text.parse() {
+        Ok(samples @ (4 | 2 | 0)) => Some(samples),
+        _ => {
+            eprintln!("Splendid smoothing test: {text:?} ignored, use 4, 2 or 0");
+            None
+        }
+    }
+}
+
+/// The MSAA sample counts to try, best first. `asked` is the test switch above.
+fn smoothing_order(four_k_on_tv: bool, asked: Option<u8>) -> &'static [u8] {
+    // Prefer true sample coverage of intact glyph outlines. Some TV EGL stacks
+    // have fewer configurations, so retain a usable non-MSAA fallback.
+    // A 4K 4x-MSAA color buffer is too expensive on C1/Mali-G51.
+    // Glyphs still use native vector outlines and shader fringe AA at 1:1 resolution.
+    if four_k_on_tv {
+        return &[0];
+    }
+    match asked {
+        Some(2) => &[2, 0],
+        Some(0) => &[0],
+        _ => &[4, 2, 0],
+    }
+}
+
 fn run() -> Result<(), String> {
     let startup = Instant::now();
     let mut options = Options::parse()?;
@@ -2595,16 +2632,8 @@ fn run() -> Result<(), String> {
     };
     let mut opened = None;
     let mut failures = Vec::new();
-    // Prefer true sample coverage of intact glyph outlines. Some TV EGL stacks
-    // have fewer configurations, so retain a usable non-MSAA fallback.
-    // A 4K 4x-MSAA color buffer is too expensive on C1/Mali-G51.
-    // Glyphs still use native vector outlines and shader fringe AA at 1:1 resolution.
-    let sample_options: &[u8] = if webos && requested.is_4k() {
-        &[0]
-    } else {
-        &[4, 2, 0]
-    };
-    for &samples in sample_options {
+    let smoothing_asked = smoothing_test(webos);
+    for &samples in smoothing_order(webos && requested.is_4k(), smoothing_asked) {
         attributes.set_multisample_buffers(u8::from(samples > 0));
         attributes.set_multisample_samples(samples);
         match create_window() {
@@ -2634,12 +2663,23 @@ fn run() -> Result<(), String> {
         gl::GetIntegerv(0x0D55, &mut alpha_bits);
     }
     eprintln!("Splendid GL: {samples} samples, {alpha_bits} alpha bits");
+    if let Some(asked) = smoothing_asked {
+        eprintln!("Splendid smoothing test: asked for {asked}x, got {samples}x");
+    }
     if webos {
+        // `window` is the size asked for and `drawable` the size the compositor gave, which can
+        // differ (a fullscreen window got 1920x1080 for 2560x1440 on a C4).
+        let (drawable_width, drawable_height) = window.drawable_size();
         let _ = storage::write_file(
             std::path::Path::new("/media/developer/uk.scoty.splendid/splendid-egl.txt"),
             format!(
-                "window={}x{} samples={} alpha_bits={}\n",
-                requested.width, requested.height, samples, alpha_bits
+                "window={}x{} drawable={}x{} samples={} alpha_bits={}\n",
+                requested.width,
+                requested.height,
+                drawable_width,
+                drawable_height,
+                samples,
+                alpha_bits
             ),
         );
     }
@@ -4568,7 +4608,8 @@ fn run() -> Result<(), String> {
                 }
                 let drawable = Size::new(width, height);
                 if last_drawable != Some(drawable) {
-                    if options.diagnostics.is_some() || options.resolution.is_some() {
+                    // Always on the TV: its log then shows the size really drawn at.
+                    if webos || options.diagnostics.is_some() || options.resolution.is_some() {
                         eprintln!(
                             "Splendid drawable: {}x{}, density {:.3}x, 4K buffer: {}",
                             width,
