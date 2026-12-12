@@ -1,5 +1,5 @@
-//! Settings › System › TV controls: the TV's own settings and power actions, in Splendid's
-//! style, so LG's menus are rarely needed. Ported from GlassHouse's feature catalogue (MIT,
+//! Settings › TV: the TV's own settings and power actions, in Splendid's style, so LG's menus
+//! are rarely needed. Ported from GlassHouse's feature catalogue (MIT,
 //! Rory Gallagher): only ordinary user settings are changed, the same ones LG's menus change,
 //! so nothing here needs undoing when Splendid is removed.
 //!
@@ -32,13 +32,6 @@ impl Change {
             value: Value::Null,
         }
     }
-}
-
-/// The TV controls rows, in order. The picture mode is not one: LG's list of modes depends on
-/// the model, the input and the kind of picture, and holds the modes people save, so Home's TV
-/// settings button opens LG's own picture settings for it (the server page reads it out).
-pub fn rows() -> impl Iterator<Item = &'static Setting> {
-    settings::on_page(Page::TvControls).filter(|s| s.id != "tv.picture_mode")
 }
 
 /// What the TV reported. A setting missing from `values` is not read yet or not on this TV.
@@ -95,7 +88,7 @@ pub fn read(luna: &impl Luna) -> TvState {
     }
 }
 
-/// PicCap and Hue Sync, each only when installed (Settings › System › Ambient light).
+/// PicCap and Hue Sync, each only when installed (Settings › TV › Ambient light).
 pub fn read_ambient(luna: &impl Luna) -> TvState {
     let reading = settings::tv::read(luna, settings::on_page(Page::Ambient));
     TvState {
@@ -199,8 +192,46 @@ mod tests {
         let restart = settings::find("tv.restart").unwrap();
         assert_eq!(tv.next_change(restart).unwrap().value, Value::Null);
         assert!(restart.destructive());
-        assert_eq!(rows().next().unwrap().id, "tv.backlight");
-        assert_eq!(rows().next().unwrap().group, Some("PICTURE AND SOUND"));
-        assert!(rows().all(|s| s.id != "tv.picture_mode"));
+        // The picture mode is read out by the server page only: no row of the TV's pages.
+        use crate::home_care::{TvPage, TvPageRow, tv_page};
+        let ids = |page| -> Vec<&str> {
+            tv_page(page)
+                .filter_map(|row| match row {
+                    TvPageRow::Setting(setting) => Some(setting.id),
+                    TvPageRow::RunningApps => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            ids(TvPage::Picture),
+            ["tv.backlight", "tv.energy_saving", "tv.sound_output"]
+        );
+        assert_eq!(
+            settings::find("tv.backlight").unwrap().group,
+            Some("PICTURE")
+        );
+        // Each page holds the TV's own settings and Splendid's side by side.
+        assert_eq!(
+            ids(TvPage::Power),
+            [
+                "tv.sleep_timer",
+                "home.idle_off_hours",
+                "tv.quick_start",
+                "tv.screen_off",
+                "tv.restart",
+                "tv.power_off"
+            ]
+        );
+        assert_eq!(
+            ids(TvPage::ScreenCare),
+            [
+                "tv.screen_shift",
+                "home.pixel_shift",
+                "tv.logo_luminance",
+                "tv.panel_hours"
+            ]
+        );
+        assert_eq!(ids(TvPage::Apps), ["home.ready_apps", "home.ready_limit"]);
+        assert!(!TvPage::Apps.reads_tv() && TvPage::Picture.reads_tv());
     }
 }

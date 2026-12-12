@@ -1,4 +1,4 @@
-//! Unwanted apps (Settings › System › Privacy, and the setup's check): apps that carry an SDK
+//! Unwanted apps (Settings › TV › Privacy, and the setup's check): apps that carry an SDK
 //! which sells the TV's internet connection or mines crypto on it. The rules are
 //! `splendid_protocol::unwanted`; this side looks, removes the apps the person asks to, and with
 //! "Block unwanted apps" on removes such an app as soon as it installs.
@@ -533,7 +533,7 @@ impl Keeper {
                     system::toast(
                         system,
                         &format!(
-                            "Splendid couldn't remove {title}, an unwanted app. Settings › System › Privacy"
+                            "Splendid couldn't remove {title}, an unwanted app. Settings › TV › Privacy"
                         ),
                     );
                 }
@@ -607,7 +607,7 @@ impl Keeper {
                 system::toast(
                     system,
                     &format!(
-                        "Splendid removed {}: it {} ({}). Settings › System › Privacy",
+                        "Splendid removed {}: it {} ({}). Settings › TV › Privacy",
                         app.title,
                         rules::what(&app.families),
                         rules::names(&app.families)

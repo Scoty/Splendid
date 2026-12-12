@@ -137,7 +137,7 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   (the preload manager forgets it when it restarts and at each switch-on) and gives LG's Home its
   preloading back with the place. A TV that refuses (a C5 on webOS 11.2 did) is logged once and
   asked again every 10 minutes.
-- **Ready apps** (Settings › System › TV controls › Keep apps ready, `helper/src/warmup.rs`). The
+- **Ready apps** (Settings › System › Apps › Keep apps ready, `helper/src/warmup.rs`). The
   preload manager also keeps a firmware list of apps loaded, used or not (a C4: Netflix, YouTube,
   Prime Video and the browser), and loads them again minutes after they close. With ready apps on
   (the last 3 used, Home's first favourites filling in), the supervisor switches that list off
@@ -150,7 +150,7 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   never ready apps, however long they were in front: an app built into the TV (its Apps store,
   Memory Care, Universal Control Settings) only when LG's own list preloads it (the browser), and
   a hidden app never. Off, in safe mode or when Splendid is removed, LG gets its list back.
-- **Remote buttons** (Settings › System › Remote buttons, `helper/src/remote_keys.rs`). Only on
+- **Remote buttons** (Settings › TV › Remote buttons, `helper/src/remote_keys.rs`). Only on
   webOS 11, whose native key filter reads LG's settings at each press; a TV with the older
   JavaScript key filters (`/usr/lib/qt5/qml/KeyFilters`) is left alone and says so. Only the
   buttons the person changed are touched: LG's own value for each is saved first
@@ -163,7 +163,7 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   wrote since becomes the one given back. "As LG has it", and removing Splendid, give LG's values
   back. Nothing is patched, no key is grabbed, Home and Back are never changed, and with nothing
   chosen nothing is read or written.
-- **Privacy** (Settings › System › Privacy, `helper/src/privacy.rs`). For each kind set to "Kept
+- **Privacy** (Settings › TV › Privacy, `helper/src/privacy.rs`). For each kind set to "Kept
   off", the supervisor reads LG's settings and writes only what it finds on: settings `livePlus`
   off, `lmt` (Limit Ad Tracking) on, `dbgLogUpload` and `faultLogUpload` false, and the consent
   flags in `eulaStatus`. A consent goes off together with the agreement documents only it needs
@@ -173,7 +173,7 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   LG's screen-recognition service is never asked (asking starts it); "On now" looks for its
   process. Checked a minute and five minutes after each wake, then hourly. Back to "LG's
   setting", or removing Splendid, stops the checks and switches nothing on: LG's menus do that.
-- **Ad blocker** (Settings › System › Privacy, `helper/src/adblock.rs`, off by default).
+- **Ad blocker** (Settings › TV › Privacy, `helper/src/adblock.rs`, off by default).
   `/etc/hosts` is never written. The supervisor writes a table, the TV's own lines followed by
   LG's ad, tracking and screen-recognition names (each for IPv4 and IPv6, with LG's region and
   country prefixes), to `/var/lib/splendid/hosts` and bind-mounts it over `/etc/hosts`. The mount
@@ -186,7 +186,7 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   emergency` or when Splendid is removed, only Splendid's mount is taken off (another tool's
   layer stays); a restart drops it anyway. A refused mount is reported on the page and tried
   again after 10 minutes.
-- **Unwanted apps** (the setup's check and Settings › System › Privacy, `helper/src/unwanted.rs`;
+- **Unwanted apps** (the setup's check and Settings › TV › Privacy, `helper/src/unwanted.rs`;
   rules and sources in `protocol/src/unwanted.rs` and
   [research/unwanted-apps.md](research/unwanted-apps.md)). Only the store and developer app
   folders are read (`/media/cryptofs/apps/usr/palm`, `/media/developer/apps/usr/palm`), and only
@@ -203,7 +203,7 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   for a removal only after a second OK. "Block unwanted apps" (on by default) removes a flagged
   app as it installs and says so with a notice; an app found at the first look, while blocking
   was off or in safe mode is only reported, and one the TV refuses to remove is reported once.
-- **Game Optimizer for Moonlight** (Settings › System › Game, `helper/src/game.rs`, off by
+- **Game Optimizer for Moonlight** (Settings › TV › Game, `helper/src/game.rs`, off by
   default). While Moonlight is in front, the supervisor reads the picture mode, and unless it is
   already a game mode, saves it to `/var/lib/splendid/game.json` and sets LG's Game Optimizer
   for the kind of picture (`game`, `hdrGame` or `dolbyHdrGame`), only if LG offers it there, then
@@ -212,7 +212,7 @@ Found by [native-tv](https://github.com/ihtisham1211/native-tv)'s research and G
   and only if the mode is still the one Splendid set. Switching it off, safe mode and removal give
   it back the same way; removed while an input is in front, the apps keep Game Optimizer. A
   refusal is shown on the page and not retried until Moonlight is opened again.
-- **Screen time** (Settings › System › Screen time, `helper/src/screen_time.rs`, off by
+- **Screen time** (Settings › TV › Screen time, `helper/src/screen_time.rs`, off by
   default). Every 30 s and when the app in front changes, today's time is added up from the
   watch-time record from local midnight (the TV's own clock and UTC offset, read again hourly).
   Five minutes before a limit and at it, a notice; a minute later what was chosen: `powerOff`,

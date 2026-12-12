@@ -1,4 +1,4 @@
-//! Settings › System › Game. While Splendid's Settings are open, Splendid is what is on screen,
+//! Settings › TV › Game. While Splendid's Settings are open, Splendid is what is on screen,
 //! so what an HDMI game input sends and LG's Game Optimizer for it (which act on the input in
 //! front) are on the server page only, where they can be changed while the game plays. Here:
 //! Game Optimizer for Moonlight, which the root helper carries out (helper/src/game.rs, status

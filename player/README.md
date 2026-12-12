@@ -8,7 +8,7 @@ It is a **separate app** (`uk.scoty.splendid.player`), licensed **GPL-3.0-or-lat
 because it is a modified [JellyRust](https://github.com/mac-lucky/jellyrust) by macluckylab
 (itself a modified Native Jelly and PlxNative). The Splendid launcher stays MIT: it only starts
 this app with launch parameters and never links to it. Without Splendid Player installed, Splendid
-plays everything in its web player instead (Settings › System › Playback chooses).
+plays everything in its web player instead (Settings › Media › Playback chooses).
 
 ## How it is kept
 

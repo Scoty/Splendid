@@ -1,4 +1,4 @@
-//! Settings › System › TV controls › Service menu: LG's In Start and EZ Adjust, and LG's lock on
+//! Settings › System › Service menu: LG's In Start and EZ Adjust, and LG's lock on
 //! them. Two confirmations: "Allow opening" (a preference, off by default) must be on, and each
 //! open, or showing the full menu, asks for OK once more. The server page holds the same rows
 //! back the same way (`settings::held_back`, helper/src/settings.rs) and asks before each open.
@@ -97,7 +97,7 @@ pub fn summary(state: &State) -> &'static str {
     }
 }
 
-/// The TV controls row's value.
+/// The value of its row in System.
 pub fn row_value(state: &State) -> &'static str {
     if allowed(state) { "Allowed" } else { "Closed" }
 }

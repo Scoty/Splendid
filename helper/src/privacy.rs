@@ -1,4 +1,4 @@
-//! Privacy (Settings › System › Privacy): what LG collects, kept off as root for each kind the
+//! Privacy (Settings › TV › Privacy): what LG collects, kept off as root for each kind the
 //! person set to "Kept off": Live Plus and the screen-recognition consents, ad tracking, usage
 //! reports, and LG's log uploads. Which settings and flags, and the agreement rules, are in
 //! `splendid_protocol::settings::privacy` (GlassHouse's research, re-implemented).

@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { openSection } from '../tests/launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const docs = path.join(root, 'docs');
@@ -36,7 +37,7 @@ try {
     ['home', 'home,down'],
     ['apps', 'apps,down'],
     ['settings', 'settings,down'],
-    ['inputs', 'settings,down,down,down,down,enter'],
+    ['inputs', openSection('Inputs')],
   ]) {
     // Independent state makes screenshots stable regardless of capture order.
     await fs.writeFile(preferences, JSON.stringify(configuration));

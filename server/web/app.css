@@ -561,6 +561,17 @@ input[type='file']::file-selector-button {
   gap: 4px;
   padding: 10px;
 }
+.settings-section {
+  margin: 14px 14px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.settings-section:first-child {
+  margin-top: 6px;
+}
 .settings-page {
   text-align: left;
   background: transparent;

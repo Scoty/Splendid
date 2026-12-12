@@ -1,4 +1,4 @@
-//! Settings › Widgets. The left panel shows the real widgets, scaled to fit,
+//! Settings › Home screen › Widgets. The left panel shows the real widgets, scaled to fit,
 //! instead of a drawn illustration; rows use the shared Settings cell.
 use super::super::widgets_view::{self as wv, Zone};
 use super::*;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import messages from '../assets/messages.json' with { type: 'json' };
-import { buildArgs, launcher, prebuilt } from './launcher.mjs';
+import { buildArgs, launcher, openSection, prebuilt } from './launcher.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build');
@@ -110,8 +110,11 @@ function contains(state, key, language) {
     `Missing rendered ${key}/${language}`,
   );
 }
-const picker = 'settings,down,enter,down,down,down,enter';
-const location = 'settings,down,down,down,down,down,enter,down,down,down,enter,down,enter';
+// System opens on Language.
+const picker = `${openSection('System')},enter`;
+// Home screen: Clock, Greeting, Widgets. Widgets: its fourth row is Weather.
+const weather = `${openSection('Home screen')},down,down,enter,down,down,down,enter`;
+const location = `${weather},down,enter`;
 try {
   if (!prebuilt) await run('cargo', buildArgs());
   await fs.writeFile(
@@ -127,7 +130,7 @@ try {
   assert.equal(german.preferences.language, 'de');
   for (const key of ['home', 'settings', 'favorites', 'evening']) contains(german, key, 'de');
   assert.ok(german.ui_text.includes('Netflix'), 'Installed app names stay intact');
-  const persisted = await scenario('de-settings', 'settings,down,enter');
+  const persisted = await scenario('de-settings', openSection('System'));
   assert.equal(persisted.preferences.language, 'de');
   contains(persisted, 'language', 'de');
 
@@ -137,9 +140,10 @@ try {
     contains(chinese, key, 'zh');
   assert.ok(chinese.ui_text.includes('Netflix'));
   assert.ok(chinese.ui_text.includes('10月21日星期三'));
-  const chineseSettings = await scenario('zh-settings', 'settings,down,enter');
+  const chineseSettings = await scenario('zh-settings', openSection('System'));
   contains(chineseSettings, 'language', 'zh');
-  contains(chineseSettings, 'appNames', 'zh');
+  const chineseHomeScreen = await scenario('zh-home-screen', openSection('Home screen'));
+  contains(chineseHomeScreen, 'appNames', 'zh');
 
   const selected = await scenario(
     'zh-weather',
@@ -176,22 +180,16 @@ try {
   const chineseDialog = await scenario('zh-dialog', 'apps,down,down,menu');
   contains(chineseDialog, 'removeFavorite', 'zh');
   contains(chineseDialog, 'categoryStreaming', 'zh');
-  const input = await scenario(
-    'zh-input-options',
-    'settings,down,down,down,down,down,down,enter,enter',
-  );
+  const input = await scenario('zh-input-options', `${openSection('Inputs')},enter`);
   for (const key of ['stateOn', 'stateOff', 'stateAuto', 'inputWhenConnected'])
     contains(input, key, 'zh');
-  const wallpaper = await scenario('zh-wallpaper', 'settings,down,down,enter');
+  const wallpaper = await scenario('zh-wallpaper', openSection('Wallpaper'));
   contains(wallpaper, 'settings', 'zh');
   for (const item of ['Type', 'Photo', 'Videos', 'Shuffle'])
     assert.ok(wallpaper.ui_text.includes(item), `Missing Wallpaper setting: ${item}`);
   const keyboard = await scenario('zh-keyboard', 'apps,type:Netflix');
   for (const key of ['findApp', 'space', 'delete', 'clear', 'done']) contains(keyboard, key, 'zh');
-  const weatherSettings = await scenario(
-    'zh-weather-settings',
-    'settings,down,down,down,down,down,enter,down,down,down,enter',
-  );
+  const weatherSettings = await scenario('zh-weather-settings', weather);
   for (const key of ['showWidget', 'location', 'temperature']) contains(weatherSettings, key, 'zh');
   assert.ok(
     !weatherSettings.ui_text.some((label) => label.includes('Open-Meteo')),
@@ -212,14 +210,16 @@ try {
     portuguese.ui_text.includes('Netflix'),
     'Installed app names stay intact in Portuguese',
   );
-  const portugueseSettings = await scenario('pt-settings', 'settings,down,enter');
+  const portugueseSettings = await scenario('pt-settings', openSection('System'));
   assert.equal(
     portugueseSettings.preferences.language,
     'pt',
     'Portuguese is restored after restart',
   );
   assert.ok(portugueseSettings.ui_text.includes('Português (Brasil)'));
-  for (const key of ['language', 'appNames', 'clock']) contains(portugueseSettings, key, 'pt');
+  contains(portugueseSettings, 'language', 'pt');
+  const portugueseHomeScreen = await scenario('pt-home-screen', openSection('Home screen'));
+  for (const key of ['appNames', 'clock']) contains(portugueseHomeScreen, key, 'pt');
   assert.equal(JSON.parse(await fs.readFile(preferences, 'utf8')).language, 'pt');
 
   const portugueseDialog = await scenario('pt-dialog', 'apps,down,down,menu');
@@ -228,10 +228,7 @@ try {
   const portugueseKeyboard = await scenario('pt-keyboard', 'apps,type:Netflix');
   for (const key of ['findApp', 'space', 'delete', 'clear', 'done'])
     contains(portugueseKeyboard, key, 'pt');
-  const portugueseInputs = await scenario(
-    'pt-input-options',
-    'settings,down,down,down,down,down,down,enter,enter',
-  );
+  const portugueseInputs = await scenario('pt-input-options', `${openSection('Inputs')},enter`);
   for (const key of ['stateOn', 'stateOff', 'stateAuto', 'inputWhenConnected'])
     contains(portugueseInputs, key, 'pt');
 

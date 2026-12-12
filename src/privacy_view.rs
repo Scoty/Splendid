@@ -1,4 +1,4 @@
-//! Settings › System › Privacy: each kind of collection and what is on now.
+//! Settings › TV › Privacy: each kind of collection and what is on now.
 use super::settings_art::Art;
 use super::*;
 
@@ -10,7 +10,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Privacy",
         &summary,
         MAX_HEIGHT,

@@ -1,4 +1,4 @@
-//! Settings › System › Remote buttons: each button and what it opens (chosen from `pick_view`).
+//! Settings › TV › Remote buttons: each button and what it opens (chosen from `pick_view`).
 use super::settings_art::Art;
 use super::*;
 
@@ -10,7 +10,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Remote buttons",
         crate::remote_buttons::summary(state),
         MAX_HEIGHT,

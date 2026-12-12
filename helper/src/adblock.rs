@@ -1,4 +1,4 @@
-//! The ad blocker (Settings › System › Privacy › Block LG's ad servers): LG's ad, tracking and
+//! The ad blocker (Settings › TV › Privacy › Block LG's ad servers): LG's ad, tracking and
 //! screen-recognition servers answered with nowhere, through the TV's hosts file. The names and
 //! the mount sequence are GlassHouse's research (MIT, Rory Gallagher), re-implemented; only its
 //! "ads and telemetry" tier, never the one that also cuts LG's store, updates and clock.
@@ -31,7 +31,7 @@ pub const TABLE: &str = "/var/lib/splendid/hosts";
 pub const STATUS: &str = "/var/run/splendid/adblock.json";
 const JAILS: &str = "/var/palm/jail";
 const BEGIN: &str =
-    "# splendid-adblock begin: LG's ad and tracking servers (Settings › System › Privacy)";
+    "# splendid-adblock begin: LG's ad and tracking servers (Settings › TV › Privacy)";
 const END: &str = "# splendid-adblock end";
 /// The Homebrew Channel's switch for blocking TV updates, and the names it blocks.
 const BLOCK_UPDATES: &str = "/var/luna/preferences/webosbrew_block_updates";

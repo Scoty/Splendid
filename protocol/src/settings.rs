@@ -22,19 +22,23 @@ pub const SCHEMA: u32 = 1;
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum Page {
-    General,
+    HomeScreen,
+    Widgets,
     Wallpaper,
     Appearance,
-    Widgets,
-    HomeApps,
+    Screensaver,
     Playback,
-    Addons,
-    TvControls,
-    RemoteButtons,
-    Privacy,
+    Picture,
+    Power,
     Game,
+    RemoteButtons,
     Ambient,
     ScreenTime,
+    Privacy,
+    ScreenCare,
+    System,
+    Addons,
+    Apps,
     ServiceMenu,
 }
 
@@ -42,6 +46,9 @@ pub enum Page {
 pub struct PageInfo {
     pub page: Page,
     pub title: &'static str,
+    /// The entry of Settings' first list that holds it on the TV. The server page lists its
+    /// pages under these names, in the TV's order.
+    pub section: &'static str,
     /// Where it is in the launcher's Settings.
     pub path: &'static str,
     pub summary: &'static str,
@@ -49,87 +56,129 @@ pub struct PageInfo {
 
 pub const PAGES: &[PageInfo] = &[
     PageInfo {
-        page: Page::General,
-        title: "General",
-        path: "Settings › General",
-        summary: "Language, clock, greeting and motion",
+        page: Page::HomeScreen,
+        title: "Home screen",
+        section: "Home screen",
+        path: "Settings › Home screen",
+        summary: "Clock, greeting, app names and the remote's battery",
+    },
+    PageInfo {
+        page: Page::Widgets,
+        title: "Widgets",
+        section: "Home screen",
+        path: "Settings › Home screen › Widgets",
+        summary: "Weather on Home",
     },
     PageInfo {
         page: Page::Wallpaper,
         title: "Wallpaper",
+        section: "Wallpaper",
         path: "Settings › Wallpaper",
         summary: "Photo or video behind Home",
     },
     PageInfo {
         page: Page::Appearance,
         title: "Appearance",
+        section: "Appearance",
         path: "Settings › Appearance",
-        summary: "Accent, fonts, sounds and screensavers",
+        summary: "Accent, fonts, motion and sounds",
     },
     PageInfo {
-        page: Page::Widgets,
-        title: "Widgets",
-        path: "Settings › Widgets",
-        summary: "Weather on Home",
-    },
-    PageInfo {
-        page: Page::HomeApps,
-        title: "Home and apps",
-        path: "Settings › System › TV controls",
-        summary: "Ready apps, remote battery, OLED care on Home, idle power-off, watch time",
+        page: Page::Screensaver,
+        title: "Screensaver",
+        section: "Appearance",
+        path: "Settings › Appearance › Screensaver",
+        summary: "When Splendid's screensaver starts and how it looks, and LG's own screen saver",
     },
     PageInfo {
         page: Page::Playback,
         title: "Playback",
-        path: "Settings › System › Playback",
+        section: "Media",
+        path: "Settings › Media › Playback",
         summary: "Player and skipping intros, credits, recaps",
     },
     PageInfo {
-        page: Page::Addons,
-        title: "Add-ons",
-        path: "Settings › System › Add-ons",
-        summary: "Features you can switch off entirely",
+        page: Page::Picture,
+        title: "Picture and sound",
+        section: "TV",
+        path: "Settings › TV › Picture and sound",
+        summary: "OLED light, picture mode, energy saving and where the sound plays",
     },
     PageInfo {
-        page: Page::TvControls,
-        title: "TV controls",
-        path: "Settings › System › TV controls",
-        summary: "Picture, sound, power, OLED care and the TV's own system switches",
-    },
-    PageInfo {
-        page: Page::RemoteButtons,
-        title: "Remote buttons",
-        path: "Settings › System › Remote buttons",
-        summary: "What the Magic Remote's app buttons, Guide and ? open",
-    },
-    PageInfo {
-        page: Page::Privacy,
-        title: "Privacy",
-        path: "Settings › System › Privacy",
-        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; ad blocker; unwanted apps",
+        page: Page::Power,
+        title: "Power",
+        section: "TV",
+        path: "Settings › TV › Power",
+        summary: "Sleep timer, idle power-off, Quick Start+, screen off, restart and off",
     },
     PageInfo {
         page: Page::Game,
         title: "Game",
-        path: "Settings › System › Game",
+        section: "TV",
+        path: "Settings › TV › Game",
         summary: "Frame rate and VRR on screen, LG's Game Optimizer, Moonlight",
+    },
+    PageInfo {
+        page: Page::RemoteButtons,
+        title: "Remote buttons",
+        section: "TV",
+        path: "Settings › TV › Remote buttons",
+        summary: "What the Magic Remote's app buttons, Guide and ? open",
     },
     PageInfo {
         page: Page::Ambient,
         title: "Ambient light",
-        path: "Settings › System › Ambient light",
+        section: "TV",
+        path: "Settings › TV › Ambient light",
         summary: "Lights that follow the picture: PicCap and Philips Hue Sync",
     },
     PageInfo {
         page: Page::ScreenTime,
         title: "Screen time",
-        path: "Settings › System › Screen time",
-        summary: "A daily limit, a bedtime and limits for apps",
+        section: "TV",
+        path: "Settings › TV › Screen time",
+        summary: "Watch time, a daily limit, a bedtime and limits for apps",
+    },
+    PageInfo {
+        page: Page::Privacy,
+        title: "Privacy",
+        section: "TV",
+        path: "Settings › TV › Privacy",
+        summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; the ad blocker, LG's ads and tips; unwanted apps",
+    },
+    PageInfo {
+        page: Page::ScreenCare,
+        title: "Screen care",
+        section: "TV",
+        path: "Settings › TV › Screen care",
+        summary: "What protects the OLED panel: screen shift, pixel shift on Home, logo dimming",
+    },
+    PageInfo {
+        page: Page::System,
+        title: "System",
+        section: "System",
+        path: "Settings › System",
+        summary: "Language, the TV's updates and the first-run setup",
+    },
+    PageInfo {
+        page: Page::Addons,
+        title: "Add-ons",
+        section: "System",
+        path: "Settings › System › Add-ons",
+        summary: "Features you can switch off entirely",
+    },
+    PageInfo {
+        page: Page::Apps,
+        title: "Apps",
+        section: "System",
+        path: "Settings › System › Apps",
+        summary: "Apps kept ready in the background, and how much memory they may use",
     },
     PageInfo {
         page: Page::ServiceMenu,
         title: "Service menu",
-        path: "Settings › System › TV controls › Service menu",
+        section: "System",
+        path: "Settings › System › Service menu",
         summary: "LG's In Start and EZ Adjust, behind two confirmations",
     },
 ];
@@ -687,17 +736,10 @@ pub const HUE_INTENSITY: &[Choice] = &[
 
 /// Every setting, in the order each page lists them.
 pub const SETTINGS: &[Setting] = &[
-    // General
-    s(
-        "general.language",
-        General,
-        "Language",
-        choice(LANGUAGES),
-        pref("/language", Raw::Text("en")),
-    ),
+    // Home screen
     s(
         "general.hour_24",
-        General,
+        HomeScreen,
         "24-hour clock",
         TOGGLE,
         pref("/hour_24", Raw::Flag(true)),
@@ -705,7 +747,7 @@ pub const SETTINGS: &[Setting] = &[
     .group("CLOCK"),
     s(
         "general.show_seconds",
-        General,
+        HomeScreen,
         "Seconds",
         TOGGLE,
         pref("/show_seconds", Raw::Flag(true)),
@@ -713,7 +755,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("HH:MM:SS on the clock"),
     s(
         "general.greeting_style",
-        General,
+        HomeScreen,
         "Greeting",
         choice(GREETINGS),
         pref("/greeting_style", Raw::Text("classic")),
@@ -722,7 +764,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("The line under the clock: classic, or rude about the weather"),
     s(
         "general.greeting_name",
-        General,
+        HomeScreen,
         "Greeting name",
         Kind::Text { max: 40 },
         pref("/greeting_name", Raw::Text("")),
@@ -730,7 +772,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Added to the greeting (\"Good evening, Ana.\"); empty for none"),
     s(
         "general.show_home_names",
-        General,
+        HomeScreen,
         "App names on Home",
         TOGGLE,
         pref("/show_home_names", Raw::Flag(false)),
@@ -738,31 +780,20 @@ pub const SETTINGS: &[Setting] = &[
     .group("APP NAMES"),
     s(
         "general.show_app_names",
-        General,
+        HomeScreen,
         "App names in Apps",
         TOGGLE,
         pref("/show_app_names", Raw::Flag(true)),
     ),
     s(
-        "general.reduced_motion",
-        General,
-        "Reduced motion",
-        TOGGLE,
-        pref("/reduced_motion", Raw::Flag(false)),
+        "home.remote_battery",
+        HomeScreen,
+        "Remote battery on Home",
+        choice(REMOTE_BATTERY),
+        pref("/remote_battery", Raw::Text("Low")),
     )
-    .group("MOTION")
-    .desc("Fades in place of slides and zooms"),
-    s(
-        "general.run_setup",
-        General,
-        "Run setup again",
-        action(None),
-        Store::Action {
-            by: Actor::Launcher,
-        },
-    )
-    .group("SETUP")
-    .desc("Opens the first-run setup on the TV"),
+    .group("REMOTE")
+    .desc("Shown after the date"),
     // Wallpaper
     s(
         "wallpaper.background",
@@ -852,13 +883,21 @@ pub const SETTINGS: &[Setting] = &[
         pref("/text_size_pct", Raw::Number(90)),
     ),
     s(
+        "general.reduced_motion",
+        Appearance,
+        "Reduced motion",
+        TOGGLE,
+        pref("/reduced_motion", Raw::Flag(false)),
+    )
+    .group("MOTION AND SOUND")
+    .desc("Fades in place of slides and zooms"),
+    s(
         "appearance.ui_sounds",
         Appearance,
         "Navigation sounds",
         TOGGLE,
         pref("/ui_sounds", Raw::Flag(true)),
     )
-    .group("HOME")
     .desc("Soft clicks on focus moves and OK"),
     s(
         "appearance.ui_resolution",
@@ -867,19 +906,20 @@ pub const SETTINGS: &[Setting] = &[
         choice(UI_RESOLUTIONS),
         pref("/ui_resolution", Raw::Text("1440p")),
     )
+    .group("SCREEN")
     .desc("Sharper text costs memory and start-up time; takes effect at the next start"),
+    // Screensaver: Splendid's, then LG's own, which comes at the TV's time whatever is chosen here.
     s(
         "appearance.screensaver",
-        Appearance,
+        Screensaver,
         "Start after",
         choice(SCREENSAVER_MINUTES),
         pref("/screensaver_minutes", Raw::Number(2)),
     )
-    .group("SCREENSAVER")
     .desc("Minutes without the remote before Splendid's screensaver starts on Home"),
     s(
         "appearance.saver_style",
-        Appearance,
+        Screensaver,
         "Style",
         choice(SAVER_STYLES),
         pref("/saver/style", Raw::Text("starfield")),
@@ -887,7 +927,7 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Wallpaper clears Home away; the others are drawn on black"),
     s(
         "appearance.saver_brightness",
-        Appearance,
+        Screensaver,
         "Brightness",
         Kind::Number {
             min: 20,
@@ -901,14 +941,32 @@ pub const SETTINGS: &[Setting] = &[
     .desc("Of the drawn screensavers"),
     s(
         "appearance.saver_preview",
-        Appearance,
+        Screensaver,
         "Preview",
         action(None),
         Store::Action {
             by: Actor::Launcher,
         },
     )
+    .group("TRY IT")
     .desc("Shows the chosen drawn screensaver on the TV now; any key ends it"),
+    s(
+        "home.tv_saver_handoff",
+        Screensaver,
+        "TV screen saver over video",
+        TOGGLE,
+        pref("/tv_saver_handoff", Raw::Flag(true)),
+    )
+    .group("LG'S SCREEN SAVER")
+    .desc("Stops the video wallpaper and starts LG's saver at the TV's time"),
+    s(
+        "tv.screen_saver",
+        Screensaver,
+        "Start screen saver",
+        action(None),
+        Store::Action { by: Actor::Tv },
+    )
+    .desc("Shows LG's own screen saver now; any key ends it"),
     // Widgets
     s(
         "widgets.show_weather",
@@ -925,10 +983,10 @@ pub const SETTINGS: &[Setting] = &[
         choice(UNITS),
         pref("/temperature_unit", Raw::Text("celsius")),
     ),
-    // Home and apps
+    // Apps: the apps Splendid keeps ready (helper/src/warmup.rs).
     s(
         "home.ready_apps",
-        HomeApps,
+        Apps,
         "Keep apps ready",
         choice(READY_APPS),
         pref("/ready_apps", Raw::Number(3)),
@@ -937,53 +995,12 @@ pub const SETTINGS: &[Setting] = &[
     .root(),
     s(
         "home.ready_limit",
-        HomeApps,
+        Apps,
         "Memory for ready apps",
         choice(READY_LIMITS),
         pref("/ready_limit", Raw::Number(80)),
     )
     .desc("They load only below this memory use and close when the app in front needs it")
-    .root(),
-    s(
-        "home.remote_battery",
-        HomeApps,
-        "Remote battery on Home",
-        choice(REMOTE_BATTERY),
-        pref("/remote_battery", Raw::Text("Low")),
-    )
-    .desc("Shown after the date"),
-    s(
-        "home.pixel_shift",
-        HomeApps,
-        "Pixel shift on Home",
-        TOGGLE,
-        pref("/pixel_shift", Raw::Flag(true)),
-    )
-    .desc("Moves Home by 2 px every 2 minutes to protect the panel"),
-    s(
-        "home.tv_saver_handoff",
-        HomeApps,
-        "TV screen saver over video",
-        TOGGLE,
-        pref("/tv_saver_handoff", Raw::Flag(true)),
-    )
-    .desc("Stops the video wallpaper and starts LG's saver at the TV's time"),
-    s(
-        "home.idle_off_hours",
-        HomeApps,
-        "Turn TV off when idle",
-        choice(IDLE_OFF_HOURS),
-        pref("/idle_off_hours", Raw::Number(0)),
-    )
-    .desc("After this long without the remote on Splendid"),
-    s(
-        "home.watch_time",
-        HomeApps,
-        "Record watch time",
-        TOGGLE,
-        pref("/watch_time", Raw::Flag(false)),
-    )
-    .desc("Time per app and input, kept 35 days on the TV for the server's Metrics. Off deletes it")
     .root(),
     // Remote buttons: kept in the launcher's preferences, carried out by the root helper.
     s(
@@ -1148,6 +1165,35 @@ pub const SETTINGS: &[Setting] = &[
     )
     .group("TITLE PAGES")
     .desc("IMDb, Rotten Tomatoes and more, from your server's MDBList plugin"),
+    // System
+    s(
+        "general.language",
+        System,
+        "Language",
+        choice(LANGUAGES),
+        pref("/language", Raw::Text("en")),
+    ),
+    s(
+        "tv.block_updates",
+        System,
+        "Block TV updates",
+        TOGGLE,
+        Store::Special,
+    )
+    .group("TV UPDATES")
+    .desc("Keeps root (and Splendid) working · Homebrew Channel")
+    .root(),
+    s(
+        "general.run_setup",
+        System,
+        "Run setup again",
+        action(None),
+        Store::Action {
+            by: Actor::Launcher,
+        },
+    )
+    .group("SETUP")
+    .desc("Opens the first-run setup on the TV"),
     // Add-ons (the launcher's `addons::Addon` list: same order, ids, names and defaults)
     s(
         "addons.video-wallpaper",
@@ -1224,10 +1270,10 @@ pub const SETTINGS: &[Setting] = &[
         pref("/addons/hdmi", Raw::Flag(true)),
     )
     .desc("Live preview tile of an HDMI input"),
-    // TV controls
+    // Picture and sound: the TV's own settings, read from the TV and written to it.
     s(
         "tv.backlight",
-        TvControls,
+        Picture,
         "OLED light",
         Kind::Number {
             min: 0,
@@ -1238,14 +1284,14 @@ pub const SETTINGS: &[Setting] = &[
         },
         lg("picture", "backlight", Form::NumberText),
     )
-    .group("PICTURE AND SOUND"),
+    .group("PICTURE"),
     // Read out only (the server page and Home Assistant): a fixed list of LG's mode ids was
     // wrong for most TVs and pictures, and missed the modes people save. Its value is the mode's
     // name (`picture_mode_name`). The launcher leaves it out: Home's TV settings button opens
     // LG's own picture settings, which know this TV's modes.
     s(
         "tv.picture_mode",
-        TvControls,
+        Picture,
         "Picture mode",
         Kind::Info,
         lg("picture", "pictureMode", Form::Text),
@@ -1253,104 +1299,55 @@ pub const SETTINGS: &[Setting] = &[
     .desc("The mode of what is on screen now · change it in the TV's own picture settings"),
     s(
         "tv.energy_saving",
-        TvControls,
+        Picture,
         "Energy saving",
         choice(ENERGY),
         lg("picture", "energySaving", Form::Text),
     ),
     s(
         "tv.sound_output",
-        TvControls,
+        Picture,
         "Sound output",
         choice(SOUND_OUTPUTS),
         lg("sound", "soundOutput", Form::Text),
-    ),
+    )
+    .group("SOUND"),
+    // Power: when the TV turns off by itself, how it starts, and turning it off now.
     s(
         "tv.sleep_timer",
-        TvControls,
+        Power,
         "Sleep timer",
         choice(SLEEP),
         lg("time", "sleepTimer", Form::NumberText),
-    )
-    .group("POWER"),
-    s(
-        "tv.screen_off",
-        TvControls,
-        "Turn screen off",
-        action(None),
-        Store::Action { by: Actor::Tv },
-    )
-    .desc("Picture off, sound keeps playing · any key turns it on"),
-    s(
-        "tv.screen_saver",
-        TvControls,
-        "Start screen saver",
-        action(None),
-        Store::Action { by: Actor::Tv },
     ),
     s(
-        "tv.screen_shift",
-        TvControls,
-        "Screen shift",
-        TOGGLE,
-        lg("picture", "screenShift", Form::OnOff),
+        "home.idle_off_hours",
+        Power,
+        "Turn TV off when idle",
+        choice(IDLE_OFF_HOURS),
+        pref("/idle_off_hours", Raw::Number(0)),
     )
-    .group("OLED CARE")
-    .desc("Moves the picture slightly to protect the OLED panel"),
-    s(
-        "tv.logo_luminance",
-        TvControls,
-        "Logo luminance",
-        choice(LOGO),
-        lg("picture", "logoLuminanceAdjust", Form::Text),
-    )
-    .desc("Dims static logos to protect the OLED panel"),
-    s(
-        "tv.panel_hours",
-        TvControls,
-        "Panel hours",
-        Kind::Info,
-        Store::Special,
-    )
-    .desc("Power-on time of the panel")
-    .root(),
-    s(
-        "tv.promotions",
-        TvControls,
-        "LG ads and promotions",
-        TOGGLE,
-        Store::Special,
-    )
-    .group("SYSTEM")
-    .desc("Home and Live TV promotions, screen saver ads and recommendations"),
-    s(
-        "tv.smart_tips",
-        TvControls,
-        "Smart Tips",
-        TOGGLE,
-        Store::Special,
-    )
-    .desc("LG's suggestions over apps and in its Settings"),
+    .desc("After this long without the remote on Splendid"),
     s(
         "tv.quick_start",
-        TvControls,
+        Power,
         "Quick Start+",
         TOGGLE,
         lg("option", "quickStartMode", Form::OnOff),
     )
     .desc("Faster power-on; Splendid's Home stays ready"),
     s(
-        "tv.block_updates",
-        TvControls,
-        "Block TV updates",
-        TOGGLE,
-        Store::Special,
+        "tv.screen_off",
+        Power,
+        "Turn screen off",
+        action(None),
+        Store::Action { by: Actor::Tv },
     )
-    .desc("Keeps root (and Splendid) working · Homebrew Channel")
-    .root(),
+    .group("NOW")
+    .desc("Picture off, sound keeps playing · any key turns it on"),
     s(
         "tv.restart",
-        TvControls,
+        Power,
         "Restart TV",
         action(Some("Restart the TV now?")),
         Store::Action { by: Actor::Tv },
@@ -1358,11 +1355,45 @@ pub const SETTINGS: &[Setting] = &[
     .root(),
     s(
         "tv.power_off",
-        TvControls,
+        Power,
         "Turn TV off",
         action(Some("Turn the TV off now?")),
         Store::Action { by: Actor::Tv },
     ),
+    // Screen care: what protects the OLED panel, LG's and Splendid's.
+    s(
+        "tv.screen_shift",
+        ScreenCare,
+        "Screen shift",
+        TOGGLE,
+        lg("picture", "screenShift", Form::OnOff),
+    )
+    .desc("Moves the picture slightly to protect the OLED panel"),
+    s(
+        "home.pixel_shift",
+        ScreenCare,
+        "Pixel shift on Home",
+        TOGGLE,
+        pref("/pixel_shift", Raw::Flag(true)),
+    )
+    .desc("Moves Home by 2 px every 2 minutes to protect the panel"),
+    s(
+        "tv.logo_luminance",
+        ScreenCare,
+        "Logo luminance",
+        choice(LOGO),
+        lg("picture", "logoLuminanceAdjust", Form::Text),
+    )
+    .desc("Dims static logos to protect the OLED panel"),
+    s(
+        "tv.panel_hours",
+        ScreenCare,
+        "Panel hours",
+        Kind::Info,
+        Store::Special,
+    )
+    .desc("Power-on time of the panel")
+    .root(),
     // Privacy: kept in the launcher's preferences; the root helper keeps them off
     // (helper/src/privacy.rs). Turning one back on is LG's menus' job.
     s(
@@ -1409,9 +1440,25 @@ pub const SETTINGS: &[Setting] = &[
         TOGGLE,
         pref("/privacy/blocker", Raw::Flag(false)),
     )
-    .group("AD BLOCKER")
+    .group("ADS AND TIPS")
     .desc("LG's ad, tracking and ACR servers, for every app, through the TV's hosts file")
     .root(),
+    s(
+        "tv.promotions",
+        Privacy,
+        "LG ads and promotions",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("Home and Live TV promotions, screen saver ads and recommendations"),
+    s(
+        "tv.smart_tips",
+        Privacy,
+        "Smart Tips",
+        TOGGLE,
+        Store::Special,
+    )
+    .desc("LG's suggestions over apps and in its Settings"),
     s(
         "privacy.status",
         Privacy,
@@ -1735,6 +1782,16 @@ pub const SETTINGS: &[Setting] = &[
     )
     .desc("A minute after an app's limit")
     .root(),
+    s(
+        "home.watch_time",
+        ScreenTime,
+        "Record watch time",
+        TOGGLE,
+        pref("/watch_time", Raw::Flag(false)),
+    )
+    .group("WATCH TIME")
+    .desc("Time per app and input, kept 35 days on the TV for the server's Metrics. Off deletes it")
+    .root(),
     // Service menu: LG's own menus for service. Opening them, or changing their lock, only while
     // "Allow opening" is on ([`needs`]), and each open is confirmed besides.
     s(
@@ -1794,6 +1851,12 @@ pub fn schema() -> Value {
 }
 
 impl Setting {
+    /// One of the TV's own controls (picture, sound, power, screen care): the `tv.` ids,
+    /// whichever page shows them.
+    pub fn tv_control(&self) -> bool {
+        self.id.starts_with("tv.")
+    }
+
     /// Changing it asks first.
     pub fn destructive(&self) -> bool {
         matches!(self.kind, Kind::Action { confirm: Some(_) })
@@ -2083,6 +2146,32 @@ mod tests {
     }
 
     #[test]
+    fn pages_are_listed_by_section_in_the_tvs_order() {
+        // Settings' first list on the TV, top to bottom, for the sections that hold a page.
+        let order = [
+            "Home screen",
+            "Wallpaper",
+            "Appearance",
+            "Media",
+            "TV",
+            "System",
+        ];
+        let mut sections: Vec<&str> = PAGES.iter().map(|p| p.section).collect();
+        // A section's pages follow one another, so the server page shows each name once.
+        sections.dedup();
+        assert_eq!(sections, order);
+        for page in PAGES {
+            let top = format!("Settings › {}", page.section);
+            assert!(
+                page.path == top || page.path.starts_with(&format!("{top} › ")),
+                "{:?} is not under {}",
+                page.page,
+                page.section
+            );
+        }
+    }
+
+    #[test]
     fn values_are_checked_and_normalised() {
         let sleep = find("tv.sleep_timer").unwrap();
         assert_eq!(sleep.check(&json!("30")).unwrap(), json!(30));
@@ -2228,11 +2317,12 @@ mod tests {
         changes.insert("screen_time.on".into(), json!(true));
         let checked = check_changes(&changes).unwrap();
         let ids: Vec<&str> = checked.iter().map(|(s, _)| s.id).collect();
-        assert_eq!(ids, ["home.watch_time", "screen_time.on"]);
+        assert_eq!(ids, ["screen_time.on", "home.watch_time"]);
         // Asked for together, the person's own choice stands.
         changes.insert("home.watch_time".into(), json!(false));
         let checked = check_changes(&changes).unwrap();
-        assert_eq!(checked[0].1, json!(false));
+        assert_eq!(checked[1].0.id, "home.watch_time");
+        assert_eq!(checked[1].1, json!(false));
         changes.clear();
         changes.insert("screen_time.on".into(), json!(false));
         assert_eq!(check_changes(&changes).unwrap().len(), 1);
@@ -2256,8 +2346,12 @@ mod tests {
     fn the_schema_serialises_for_the_page() {
         let schema = schema();
         assert_eq!(schema["schema"], SCHEMA);
-        let first = &schema["settings"][0];
-        assert_eq!(first["id"], "general.language");
+        let first = schema["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "general.language")
+            .unwrap();
         assert_eq!(first["type"], "choice");
         assert_eq!(first["store"]["kind"], "pref");
         assert_eq!(first["options"][0]["value"], "en");

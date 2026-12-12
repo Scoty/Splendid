@@ -40,6 +40,7 @@ mod stacks_view;
 pub(crate) mod tvos_settings_view;
 #[path = "widgets_view.rs"]
 mod widgets_view;
+pub(crate) use widgets_view::available as widget_available;
 
 const MAIN_TOP: f32 = 108.8;
 const FACE_HEIGHT: f32 = 154.4;
@@ -3001,18 +3002,21 @@ fn settings(out: &mut Scene, state: &State, assets: &Assets) {
         && (state.settings_level != crate::state::SettingsLevel::Section
             || state.section == 1
             || state.section == crate::state::APPEARANCE_SECTION
-            || state.section == crate::state::STACKS_SECTION)
+            || state.section == crate::state::STACKS_SECTION
+            || crate::settings_hub::is_hub(state.section))
     {
         tvos_settings_view::render(out, state, assets);
         return;
     }
     let (title, icon, detail) = match state.section {
-        0 => ("General", "settings", "Personalize Splendid"),
         WEATHER_SECTION => ("Weather", "clock", "Local conditions on Home"),
         crate::state::INPUTS_SECTION => ("Inputs", "tv", "Manage connected devices"),
         crate::state::SMARTHOME_SECTION => ("Smart Home", "tv", "Home Assistant devices"),
-        _ if state.root.is_some() => ("System", "settings", "Launcher and root features"),
-        _ => ("System", "settings", "Device and launcher controls"),
+        // A page of a menu (the clock, the greeting, the language…) keeps its section's name.
+        section => {
+            let (title, detail) = crate::settings_hub::title(section);
+            (title, "settings", detail)
+        }
     };
     tvos_settings_view::page_head(out, state, assets, title, icon, detail);
     legacy_settings_body(out, state, assets);
@@ -3139,239 +3143,14 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
         return;
     }
     match state.section {
-        0 => {
-            for (position, (index, key, icon, value, chevron)) in [
-                (0, "appNames", "type", None, true),
-                (1, "clock", "clock", None, true),
-                (
-                    2,
-                    "reducedMotion",
-                    "motion",
-                    Some(if state.preferences.reduced_motion {
-                        language.t("stateOn")
-                    } else {
-                        language.t("stateOff")
-                    }),
-                    false,
-                ),
-                (4, "language", "language", Some(language.name()), true),
-                (
-                    6,
-                    "greeting",
-                    "type",
-                    Some(if state.preferences.greeting_name.trim().is_empty() {
-                        language.t("stateOff")
-                    } else {
-                        state.preferences.greeting_name.as_str()
-                    }),
-                    true,
-                ),
-                (
-                    crate::state::RUN_SETUP_ROW,
-                    "runSetup",
-                    "sparkles",
-                    None,
-                    true,
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                row(
-                    out,
-                    state,
-                    assets,
-                    Row {
-                        target: Target::Setting(index),
-                        rect: Rect::new(640., 164.8 + position as f32 * 84. - s, 1120., 72.),
-                        title: language.t(key),
-                        icon: Some(icon),
-                        value,
-                        description: None,
-                        selected: false,
-                        chevron,
-                    },
-                );
-            }
-        }
         1 => background_settings(out, state, assets),
         WEATHER_SECTION => weather_settings(out, state, assets),
         crate::state::SMARTHOME_SECTION => smart_home_settings_view::render(out, state, assets),
-        SYSTEM_SECTION => {
-            let addons = crate::addons::summary(&state.preferences.addons);
-            let home = match &state.safety {
-                Some(status) => status.summary(),
-                None => "Needs root",
-            };
-            let playback = crate::playback::summary(&state.preferences.playback);
-            let buttons = crate::remote_buttons::row_value(state);
-            let privacy = crate::privacy::row_value(state);
-            let game = crate::game::row_value(state);
-            let ambient = crate::ambient::row_value(state);
-            let screen_time = crate::screen_time::row_value(state);
-            let status = crate::tv_status::summary(
-                state.addon_on(crate::addons::Addon::Telemetry),
-                state.telemetry.as_ref(),
-            );
-            let watching = if !state.addon_on(crate::addons::Addon::ContinueWatching) {
-                "Off"
-            } else if state.preferences.youtube.linked() {
-                "On · YouTube signed in"
-            } else {
-                "On"
-            };
-            let rows = [
-                (11, "Add-ons", "puzzle", Some(addons.as_str()), true),
-                (12, "Splendid as Home", "shield", Some(home), true),
-                (13, "TV controls", "tv", None, true),
-                (
-                    crate::state::TV_STATUS_ROW,
-                    "TV status",
-                    "cpu",
-                    Some(status.as_str()),
-                    true,
-                ),
-                (
-                    crate::state::REMOTE_BUTTONS_ROW,
-                    "Remote buttons",
-                    "remote",
-                    Some(buttons.as_str()),
-                    true,
-                ),
-                (
-                    crate::state::PRIVACY_ROW,
-                    "Privacy",
-                    "eye-off",
-                    Some(privacy.as_str()),
-                    true,
-                ),
-                (
-                    crate::state::GAME_ROW,
-                    "Game",
-                    "gaming",
-                    Some(game.as_str()),
-                    true,
-                ),
-                (
-                    crate::state::AMBIENT_ROW,
-                    "Ambient light",
-                    "smart-light",
-                    Some(ambient.as_str()),
-                    true,
-                ),
-                (
-                    crate::state::SCREEN_TIME_ROW,
-                    "Screen time",
-                    "clock",
-                    Some(screen_time.as_str()),
-                    true,
-                ),
-                (
-                    14,
-                    "Playback",
-                    "skip-forward",
-                    Some(playback.as_str()),
-                    true,
-                ),
-                (15, "Continue watching", "play", Some(watching), true),
-                (
-                    3,
-                    language.t(if state.loading {
-                        "refreshNotice"
-                    } else {
-                        "refreshApps"
-                    }),
-                    "refresh",
-                    None,
-                    false,
-                ),
-                (7, "Original LG Home", "tv", None, false),
-                (8, "Video library · full screen", "tv", None, false),
-                (5, language.t("quitApp"), "power", None, false),
-            ];
-            let count = rows.len();
-            for (position, (index, title, icon, value, chevron)) in rows.into_iter().enumerate() {
-                row(
-                    out,
-                    state,
-                    assets,
-                    Row {
-                        target: Target::Setting(index),
-                        rect: Rect::new(640., 164.8 + position as f32 * 84. - s, 1120., 72.),
-                        title,
-                        icon: Some(icon),
-                        value,
-                        description: None,
-                        selected: false,
-                        chevron,
-                    },
-                );
-            }
-            if let Some(root) = state.root {
-                root_feature_rows(out, state, assets, root, count);
-            }
-        }
-        _ => input_settings_groups(out, state, assets),
+        crate::state::INPUTS_SECTION => input_settings_groups(out, state, assets),
+        // Home screen, Media, TV and System are menus (`settings_hub`), drawn by
+        // `tvos_settings_view`.
+        _ => {}
     }
-}
-
-/// Settings › System › Root features: shown only when Homebrew has root, under the `above`
-/// rows of the section.
-fn root_feature_rows(
-    out: &mut Scene,
-    state: &State,
-    assets: &Assets,
-    root: crate::platform::RootStatus,
-    above: usize,
-) {
-    let language = state.preferences.language;
-    let x = tvos_settings_view::RIGHT + tvos_settings_view::S32;
-    let w = tvos_settings_view::WIDTH - 2. * tvos_settings_view::S32;
-    let mut y =
-        tvos_settings_view::TOP + tvos_settings_view::S32 + above as f32 * 92. + 16. - state.scroll;
-    out.text(
-        "ROOT FEATURES",
-        Rect::new(x + 32., y + 6., w - 64., 36.),
-        text(25., 600, 0.04),
-        c(0xffffff, 0.55),
-        false,
-    );
-    y += 48.;
-    let state_text = |on: bool| language.t(if on { "stateOn" } else { "stateOff" });
-    tvos_settings_view::cell(
-        out,
-        state,
-        assets,
-        Target::Setting(9),
-        Rect::new(x, y, w, 104.),
-        tvos_settings_view::CellContent {
-            name: "Open Splendid at power on",
-            value: Some(state_text(root.wake)),
-            desc: Some("Instead of the last input or LG Home"),
-            chevron: false,
-            checked: false,
-            partial: false,
-        },
-    );
-    y += 116.;
-    tvos_settings_view::cell(
-        out,
-        state,
-        assets,
-        Target::Setting(10),
-        Rect::new(x, y, w, 104.),
-        tvos_settings_view::CellContent {
-            name: "LG Home Auto Launch",
-            value: Some(match root.home_auto_launch {
-                Some(on) => state_text(on),
-                None => "?",
-            }),
-            desc: Some("Keep Off · LG: General › System › Additional Settings › Home Settings"),
-            chevron: false,
-            checked: false,
-            partial: false,
-        },
-    );
 }
 
 fn input_settings_groups(out: &mut Scene, state: &State, assets: &Assets) {

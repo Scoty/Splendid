@@ -352,7 +352,7 @@ impl Saver {
     }
 }
 
-/// Settings › System › Screen time: limits the root helper keeps (helper/src/screen_time.rs).
+/// Settings › TV › Screen time: limits the root helper keeps (helper/src/screen_time.rs).
 /// Minutes, times as "HH:MM" ("" for no bedtime), app ids ("nothing" for an empty slot).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -442,7 +442,7 @@ impl ScreenTime {
     }
 }
 
-/// Settings › System › Game.
+/// Settings › TV › Game.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Game {
@@ -450,7 +450,7 @@ pub struct Game {
     pub moonlight: bool,
 }
 
-/// Settings › System › Privacy: each kind of collection as LG has it (`lg`) or kept off by the
+/// Settings › TV › Privacy: each kind of collection as LG has it (`lg`) or kept off by the
 /// root helper (`off`, helper/src/privacy.rs).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -557,7 +557,7 @@ pub struct Preferences {
     pub language: Language,
     pub smart_home: SmartHomePreferences,
     pub accent: Accent,
-    /// Home stack rows (Settings › Stacks).
+    /// Home stack rows (Settings › Media › Stacks).
     pub stacks: Vec<crate::stacks::StackConfig>,
     /// Jellyfin sign-in (Quick Connect). The token is never logged.
     pub jellyfin: crate::jellyfin::JellyfinLink,
@@ -568,14 +568,14 @@ pub struct Preferences {
     /// Optional YouTube sign-in for Continue watching (never logged). The root helper's
     /// get-preferences hides its secrets, like the Jellyfin and Plex tokens, from the server page.
     pub youtube: crate::youtube_account::Account,
-    /// Play opens Splendid's own player instead of the TV's (Settings › Player).
+    /// Play opens Splendid's own player instead of the TV's (Settings › Media › Playback).
     pub luma_player: bool,
-    /// Home widgets right of the headline (Settings › Widgets).
+    /// Home widgets right of the headline (Settings › Home screen › Widgets).
     pub widgets: crate::widgets::WidgetPrefs,
     /// Built-in add-ons switched on or off (Settings › System › Add-ons); absent ids use the
     /// add-on's default.
     pub addons: std::collections::BTreeMap<String, bool>,
-    /// Settings › System › Playback: player, skip segments, ratings.
+    /// Settings › Media › Playback: player, skip segments, ratings.
     pub playback: crate::playback::Playback,
     /// The Magic Remote's battery after the date on Home.
     pub remote_battery: crate::home_care::RemoteBattery,
@@ -590,16 +590,16 @@ pub struct Preferences {
     /// The root helper records how long each app and input is on screen (helper/src/watch.rs),
     /// for the server's Metrics › Watch time. Off deletes the record.
     pub watch_time: bool,
-    /// What the remote's app buttons, Guide, Home Hub and ? open (Settings › System › Remote
+    /// What the remote's app buttons, Guide, Home Hub and ? open (Settings › TV › Remote
     /// buttons); the root helper carries it out (helper/src/remote_keys.rs).
     pub remote_keys: RemoteKeys,
-    /// Settings › System › Privacy (helper/src/privacy.rs keeps the kinds set to "off" off).
+    /// Settings › TV › Privacy (helper/src/privacy.rs keeps the kinds set to "off" off).
     pub privacy: Privacy,
-    /// Settings › System › Game.
+    /// Settings › TV › Game.
     pub game: Game,
-    /// Settings › System › Screen time.
+    /// Settings › TV › Screen time.
     pub screen_time: ScreenTime,
-    /// Settings › System › TV controls › Service menu: LG's service menu opens (and its lock
+    /// Settings › System › Service menu: LG's service menu opens (and its lock
     /// changes) only while this is on, and each open is confirmed besides.
     pub service_menu: bool,
     /// Ready apps: how many of the last apps used the root helper keeps loaded in the background,

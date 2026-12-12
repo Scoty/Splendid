@@ -37,28 +37,59 @@ pub const CAMERA_WAIT: f32 = 8.;
 pub const SCENE_FIRED: f32 = 2.;
 pub const SMART_REVEAL_TOP: f32 = 186.;
 pub const SYSTEM_SECTION: usize = 5;
-/// Settings › General › Run setup again.
+/// Settings › Wallpaper › Play Videos Full Screen (the video library's own app).
+pub const FULL_SCREEN_VIDEOS_ROW: usize = 8;
+/// Settings › Appearance › Reduced motion.
+pub const REDUCED_MOTION_ROW: usize = 2;
+/// Settings › TV › Picture and sound.
+pub const PICTURE_ROW: usize = 13;
+/// Settings › System › Run setup again.
 pub const RUN_SETUP_ROW: usize = 16;
 /// Settings › System › TV status.
 pub const TV_STATUS_ROW: usize = 17;
-/// Settings › System › Remote buttons.
+/// Settings › TV › Remote buttons.
 pub const REMOTE_BUTTONS_ROW: usize = 18;
-/// Settings › System › Privacy.
+/// Settings › TV › Privacy.
 pub const PRIVACY_ROW: usize = 19;
-/// Settings › System › Game.
+/// Settings › TV › Game.
 pub const GAME_ROW: usize = 20;
-/// Settings › System › Ambient light.
+/// Settings › TV › Ambient light.
 pub const AMBIENT_ROW: usize = 21;
-/// Settings › System › Screen time.
+/// Settings › TV › Screen time.
 pub const SCREEN_TIME_ROW: usize = 22;
-/// Rows of Settings › System › Splendid as Home.
-pub const HOME_ROWS: usize = 5;
+/// Settings › TV › Power.
+pub const POWER_ROW: usize = 25;
+/// Settings › TV › Screen care.
+pub const SCREEN_CARE_ROW: usize = 26;
+/// Settings › System › Apps.
+pub const APPS_ROW: usize = 27;
+/// Settings › System › Service menu.
+pub const SERVICE_MENU_ROW: usize = 28;
+/// Settings › Media › Stacks.
+pub const STACKS_ROW: usize = 29;
+/// Splendid as Home › Open Splendid at power on (a `Target::HomeRow`).
+pub const HOME_WAKE_ROW: usize = 5;
+/// Splendid as Home › LG Home Auto Launch (a `Target::HomeRow`).
+pub const HOME_AUTO_LAUNCH_ROW: usize = 6;
+/// Splendid as Home › Block TV updates (a `Target::HomeRow`).
+pub const HOME_BLOCK_UPDATES_ROW: usize = 7;
+/// Settings › Home screen › Widgets.
+pub const WIDGETS_ROW: usize = 23;
+/// Settings › Home screen › Remote battery.
+pub const REMOTE_BATTERY_ROW: usize = 24;
+/// Settings › Home screen: what Home shows (clock, greeting, widgets, app names).
+pub const HOME_SCREEN_SECTION: usize = 0;
 pub const APPEARANCE_SECTION: usize = 6;
-pub const SECTION_COUNT: usize = 8;
-/// Settings › Stacks (rows of media on Home).
+/// Settings › Media › Stacks (rows of media on Home).
 pub const STACKS_SECTION: usize = 7;
-/// Root order: Appearance and Stacks follow Wallpaper; other IDs keep their mapping.
-pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 7, 2, 3, 4, 5];
+/// Settings › TV: the TV's own settings, and what Splendid does about the TV.
+pub const TV_SECTION: usize = 8;
+/// Settings › Media: what you watch (the rows on Home, continue watching, playback).
+pub const MEDIA_SECTION: usize = 9;
+/// The sections Settings opens on, top to bottom. A section keeps its id wherever it is
+/// shown; one that is not here opens from another section's menu (`settings_hub::parent`).
+pub const SECTION_ORDER: [usize; SECTION_COUNT] = [0, 1, 6, 9, 3, 4, 8, 5];
+pub const SECTION_COUNT: usize = 8;
 pub const APPS_COLUMNS: usize = 6;
 pub const HOME_STRIP_LEFT: f32 = 84.;
 pub const HOME_STRIP_RIGHT: f32 = 1836.;
@@ -127,7 +158,7 @@ pub enum Target {
     VideoTitle,
     /// Home stack card: (stack row, card index).
     StackCard(usize, usize),
-    /// Settings › Stacks list row; index == stacks.len() is "Add Stack".
+    /// Settings › Media › Stacks list row; index == stacks.len() is "Add Stack".
     StackRow(usize),
     StackSource(usize),
     StackOpt(usize),
@@ -135,23 +166,23 @@ pub enum Target {
     AddonRow(usize),
     /// Settings › System › Splendid as Home row.
     HomeRow(usize),
-    /// Settings › System › TV controls row (index in `home_care::tv_page`).
+    /// A row of a Settings page drawn from the schema (index in `home_care::tv_page`).
     TvRow(usize),
     /// Settings › System › TV status row (index in `tv_status::rows`).
     TvStatusRow(usize),
-    /// Settings › System › Remote buttons row (index in `remote_buttons::rows`).
+    /// Settings › TV › Remote buttons row (index in `remote_buttons::rows`).
     RemoteRow(usize),
     /// A choice in a setting's list (index in `shared_settings::choices`).
     Pick(usize),
-    /// Settings › System › Privacy row (index in `privacy::rows`).
+    /// Settings › TV › Privacy row (index in `privacy::rows`).
     PrivacyRow(usize),
-    /// Settings › System › Game row (index in `game_view`'s list).
+    /// Settings › TV › Game row (index in `game_view`'s list).
     GameRow(usize),
-    /// Settings › System › Ambient light row (index in `ambient::rows`).
+    /// Settings › TV › Ambient light row (index in `ambient::rows`).
     AmbientRow(usize),
-    /// Settings › System › Screen time row (index in `screen_time::rows`).
+    /// Settings › TV › Screen time row (index in `screen_time::rows`).
     ScreenTimeRow(usize),
-    /// Settings › System › TV controls › Service menu row (index in `service_menu::rows`).
+    /// Settings › System › Service menu row (index in `service_menu::rows`).
     ServiceRow(usize),
     /// Settings › Appearance › Screensaver row (`screensaver::ROWS`).
     SaverRow(usize),
@@ -316,7 +347,7 @@ pub enum SettingsLevel {
     StackCollection(usize),
     /// Content type of a stack (movies, series, …).
     StackShape(usize),
-    /// Settings › Widgets and its pages.
+    /// Settings › Home screen › Widgets and its pages.
     Widgets(crate::widgets::SettingsPage),
     /// Settings › System › Add-ons.
     Addons,
@@ -324,29 +355,30 @@ pub enum SettingsLevel {
     HomeTakeover,
     /// Splendid as Home › Splendid server: find a server and ask it to connect this TV.
     ServerLink,
-    /// Settings › System › TV controls.
-    Tv,
+    /// A page of the TV's and Splendid's settings side by side: Settings › TV › Picture and
+    /// sound, Power, Screen care; Settings › System › Apps.
+    Tv(crate::home_care::TvPage),
     /// Settings › System › TV status (CPU, memory, temperature, storage, network).
     TvStatus,
-    /// Settings › System › Remote buttons.
+    /// Settings › TV › Remote buttons.
     RemoteButtons,
     /// A setting's list of choices (its id): what a remote button opens, a screen time limit.
     Pick(&'static str),
-    /// Settings › System › Privacy.
+    /// Settings › TV › Privacy.
     Privacy,
-    /// Settings › System › Game.
+    /// Settings › TV › Game.
     Game,
-    /// Settings › System › Ambient light.
+    /// Settings › TV › Ambient light.
     Ambient,
-    /// Settings › System › Screen time.
+    /// Settings › TV › Screen time.
     ScreenTime,
-    /// Settings › System › TV controls › Service menu.
+    /// Settings › System › Service menu.
     ServiceMenu,
     /// Settings › Appearance › Screensaver.
     Screensaver,
-    /// Settings › System › Playback (player, skip segments, ratings).
+    /// Settings › Media › Playback (player, skip segments, ratings).
     Playback,
-    /// Settings › System › Continue watching.
+    /// Settings › Media › Continue watching.
     Watching,
     /// Continue watching › YouTube account: the sign-in code.
     YouTubeLink,
@@ -387,7 +419,7 @@ pub enum Overlay {
         id: String,
         restore: Target,
     },
-    /// Apps webOS keeps in memory (Back on Home, Settings › System › TV controls).
+    /// Apps webOS keeps in memory (Back on Home, Settings › System › Apps).
     Running {
         restore: Target,
     },
@@ -463,7 +495,7 @@ pub enum Effect {
     Quit,
     Weather(weather::Command),
     HomeAssistant(crate::smart_home::Command),
-    /// Start media device linking (Settings › Stacks › media X).
+    /// Start media device linking (Settings › Media › Stacks › media X).
     /// Look for Jellyfin servers on the network (and the saved one).
     JellyfinDiscover,
     /// Start Quick Connect on this server.
@@ -595,7 +627,8 @@ pub struct State {
     /// Last link or fetch problem, shown on the link page.
     /// Jellyfin servers found on the network or entered on the phone.
     pub jellyfin_servers: Vec<crate::jellyfin::Server>,
-    /// Settings › Splendid server: servers found and how pairing stands.
+    /// Settings › System › Splendid as Home › Splendid server: servers found and how pairing
+    /// stands.
     pub server_link: crate::server_link::Link,
     /// Address Quick Connect runs against.
     pub jellyfin_selected: Option<String>,
@@ -607,8 +640,8 @@ pub struct State {
     pub jellyfin_qr_caption: (String, String),
     /// The phone address form is open.
     pub jellyfin_phone: bool,
-    /// The sign-in was started from Settings › Continue watching: it adds no rows to Home and
-    /// goes back there.
+    /// The sign-in was started from Settings › Media › Continue watching: it adds no rows to Home
+    /// and goes back there.
     pub jellyfin_for_watching: bool,
     /// Libraries of the signed-in user: ("view:<id>", name).
     pub jellyfin_views: Vec<(String, String)>,
@@ -627,7 +660,7 @@ pub struct State {
     /// The Library page opened from a row's View Library card.
     pub library: Option<crate::library::Library>,
     pub library_closing: Option<(Box<crate::library::Library>, Instant)>,
-    /// The setup over Home (first start, or Settings › General › Run setup again), and one
+    /// The setup over Home (first start, or Settings › System › Run setup again), and one
     /// fading out after it closed.
     pub setup: Option<crate::setup::Setup>,
     pub setup_closing: Option<(Box<crate::setup::Setup>, Instant)>,
@@ -806,9 +839,9 @@ pub struct State {
     /// This launcher runs as the TV's Home (SAM started it under LG Home's id): Splendid is
     /// Home, and the root helper that made it so is there. Opened as an app it is false.
     pub as_home: bool,
-    /// TV controls as last read (`None` until Settings › System › TV controls opened).
+    /// TV controls as last read (`None` until a page of Settings that shows them opened).
     pub tv: Option<crate::tv_controls::TvState>,
-    /// Settings › System › Ambient light: PicCap and Hue Sync as last read.
+    /// Settings › TV › Ambient light: PicCap and Hue Sync as last read.
     pub ambient_light: Option<crate::tv_controls::TvState>,
     /// The ambient-light change on its way (Hue Sync can take ten seconds to start).
     pub ambient_light_busy: Option<crate::tv_controls::Change>,
@@ -834,7 +867,7 @@ pub struct State {
     pub widget_detail_started: Option<Instant>,
     /// Home widget edit mode (hold OK on a widget).
     pub widget_edit: Option<crate::widgets::Edit>,
-    /// Settings › Widgets › Add: chosen type and size.
+    /// Settings › Home screen › Widgets › Add: chosen type and size.
     pub widget_add: (crate::widgets::Kind, crate::widgets::Size),
     /// Where focus returns when a page opened from a widget closes.
     pub widget_return: Option<Target>,
@@ -1464,7 +1497,8 @@ impl State {
     }
 
     /// Signed in to Jellyfin. From Stacks, Home gets two rows to start with (more from Settings ›
-    /// Stacks) and their settings open; from Continue watching, only its titles are added.
+    /// Media › Stacks) and their settings open; from Continue watching, only its titles are
+    /// added.
     pub fn jellyfin_linked(&mut self, link: crate::jellyfin::JellyfinLink) {
         let linking = self.settings_level == SettingsLevel::JellyfinLink;
         self.preferences.jellyfin = link;
@@ -1686,8 +1720,21 @@ impl State {
             .unwrap_or(0)
     }
 
+    /// The rows of Settings › System › Splendid as Home, in the order shown: the takeover, the
+    /// safety net, power on, the TV's updates, remote debugging. The two power-on rows need the
+    /// Homebrew Channel's root, and are left out without it.
+    pub fn home_rows(&self) -> Vec<usize> {
+        let mut rows = vec![0, 1, 2, 3];
+        if self.root.is_some() {
+            rows.extend([HOME_WAKE_ROW, HOME_AUTO_LAUNCH_ROW]);
+        }
+        rows.extend([HOME_BLOCK_UPDATES_ROW, 4]);
+        rows
+    }
+
     /// Settings › System › Splendid as Home: 0 takeover, 1 safe mode, 2 version/rollback,
-    /// 3 open LG Home now, 4 remote debugging.
+    /// 3 open LG Home now, 4 remote debugging, 5 and 6 what the TV opens at power on, 7 the
+    /// TV's own updates.
     fn home_row_activate(&mut self, index: usize) -> Vec<Effect> {
         let status = self.safety.clone().unwrap_or_default();
         match index {
@@ -1739,7 +1786,30 @@ impl State {
                     vec![]
                 }
             },
-            3 => vec![Effect::Safety("lg-home")],
+            // With Splendid as Home, LG's Home is under the mount: ask the supervisor for a
+            // temporary escape instead of launching it ourselves.
+            3 if status.mounted => vec![Effect::Safety("lg-home")],
+            3 => vec![Effect::Launch("com.webos.app.home".into())],
+            HOME_WAKE_ROW | HOME_AUTO_LAUNCH_ROW => {
+                let Some(root) = self.root.as_mut() else {
+                    return vec![];
+                };
+                let change = if index == HOME_WAKE_ROW {
+                    root.wake = !root.wake;
+                    crate::platform::RootSet::Wake(root.wake)
+                } else {
+                    let on = !root.home_auto_launch.unwrap_or(true);
+                    root.home_auto_launch = Some(on);
+                    crate::platform::RootSet::HomeAutoLaunch(on)
+                };
+                self.dirty = true;
+                vec![Effect::Root(Some(change))]
+            }
+            HOME_BLOCK_UPDATES_ROW => splendid_protocol::settings::find("tv.block_updates")
+                .map(|setting| {
+                    self.tv_setting_activate(setting, &Target::HomeRow(HOME_BLOCK_UPDATES_ROW))
+                })
+                .unwrap_or_default(),
             _ => self.server_open(),
         }
     }
@@ -2277,7 +2347,7 @@ impl State {
         self.subpage = None;
         self.settings_level = SettingsLevel::Root;
         if self.page == Page::Settings {
-            // Settings always opens on General; the row lights up only on Down.
+            // Settings always opens on its first section; the row lights up only on Down.
             self.section = 0;
         }
         self.panel_started = None;
@@ -2605,7 +2675,7 @@ impl State {
                 SettingsLevel::StackAdd => Target::StackSource(0),
                 SettingsLevel::Addons => Target::AddonRow(0),
                 SettingsLevel::HomeTakeover => Target::HomeRow(0),
-                SettingsLevel::Tv => Target::TvRow(0),
+                SettingsLevel::Tv(_) => Target::TvRow(0),
                 SettingsLevel::TvStatus => Target::TvStatusRow(0),
                 SettingsLevel::RemoteButtons => Target::RemoteRow(0),
                 SettingsLevel::Pick(_) => Target::Pick(0),
@@ -2751,7 +2821,7 @@ impl State {
                                 | SettingsLevel::StackShape(_)
                                 | SettingsLevel::Addons
                                 | SettingsLevel::HomeTakeover
-                                | SettingsLevel::Tv
+                                | SettingsLevel::Tv(_)
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
                                 | SettingsLevel::Pick(_)
@@ -2764,7 +2834,8 @@ impl State {
                                 | SettingsLevel::Watching
                         )
                         || self.section == STACKS_SECTION
-                        || self.section == SMARTHOME_SECTION)
+                        || self.section == SMARTHOME_SECTION
+                        || self.on_hub())
                 {
                     208.
                 } else if self.page == Page::Apps {
@@ -2793,7 +2864,7 @@ impl State {
                                 | SettingsLevel::StackShape(_)
                                 | SettingsLevel::Addons
                                 | SettingsLevel::HomeTakeover
-                                | SettingsLevel::Tv
+                                | SettingsLevel::Tv(_)
                                 | SettingsLevel::TvStatus
                                 | SettingsLevel::RemoteButtons
                                 | SettingsLevel::Pick(_)
@@ -2806,7 +2877,8 @@ impl State {
                                 | SettingsLevel::Watching
                         )
                         || self.section == STACKS_SECTION
-                        || self.section == SMARTHOME_SECTION)
+                        || self.section == SMARTHOME_SECTION
+                        || self.on_hub())
                 {
                     936.
                 } else {
@@ -2948,7 +3020,6 @@ impl State {
                     Target::SmartShowTab
                 }
             }
-            SYSTEM_SECTION => Target::Setting(11),
             APPEARANCE_SECTION => Target::AccentChoice(7),
             STACKS_SECTION => Target::StackRow(0),
             INPUTS_SECTION => self
@@ -2957,8 +3028,39 @@ impl State {
                 .first()
                 .map(|input| Target::InputMode(input.id.clone()))
                 .unwrap_or(Target::Setting(3)),
-            _ => Target::Setting(0),
+            // A menu opens on its first row.
+            section => Target::Setting(
+                crate::settings_hub::ids(section)
+                    .first()
+                    .copied()
+                    .unwrap_or(0),
+            ),
         }
+    }
+
+    /// Settings › Appearance: the rows under the accent's, top to bottom (text, motion and sound,
+    /// screen).
+    pub(crate) fn appearance_rows() -> [Target; 10] {
+        [
+            Target::HeadingFontOpen,
+            Target::TextFontOpen,
+            Target::HeadingSize,
+            Target::TextSize,
+            Target::PhraseTitleSize,
+            Target::PhraseSubtitleSize,
+            Target::Setting(REDUCED_MOTION_ROW),
+            Target::UiSounds,
+            Target::Screensaver,
+            Target::UiResolutionOpen,
+        ]
+    }
+
+    /// A section's menu is open (`settings_hub`), with no subpage over it.
+    fn on_hub(&self) -> bool {
+        self.page == Page::Settings
+            && self.settings_level == SettingsLevel::Section
+            && self.subpage.is_none()
+            && crate::settings_hub::is_hub(self.section)
     }
 
     pub(crate) fn settings_push(&mut self, level: SettingsLevel, target: Target) {
@@ -3191,7 +3293,6 @@ impl State {
                         | Target::WallpaperTab(1)
                         | Target::VideoGroup(0)
                         | Target::VideoPick(_)
-                        | Target::Setting(0)
                         | Target::WeatherToggle
                         | Target::SmartConnect
                         | Target::SmartShowTab
@@ -3543,7 +3644,44 @@ impl State {
             {
                 return effects;
             }
-            // Settings › Stacks: every page is one vertical list.
+            // A section's menu is one vertical list. Right opens a page, never flips a switch
+            // nor quits.
+            if let Target::Setting(id) = self.focus
+                && self.on_hub()
+                && let Some(at) = crate::settings_hub::position(self, id)
+            {
+                let ids = crate::settings_hub::ids(self.section);
+                let next = match direction {
+                    // Up from the first row reaches the Back arrow, as in every section.
+                    Direction::Up if at == 0 => Target::SettingsBack,
+                    Direction::Up => Target::Setting(ids[at - 1]),
+                    Direction::Down => Target::Setting(ids[(at + 1).min(ids.len() - 1)]),
+                    Direction::Right if crate::settings_hub::opens(self, id) => {
+                        return self.activate();
+                    }
+                    // Left already went back, above, as in every section.
+                    Direction::Left | Direction::Right => return vec![],
+                };
+                self.focus(next, controls);
+                return vec![];
+            }
+            // Splendid as Home: one list, whose power-on rows are there only with root.
+            if self.page == Page::Settings
+                && let Target::HomeRow(id) = self.focus
+            {
+                let rows = self.home_rows();
+                let at = rows.iter().position(|&row| row == id).unwrap_or(0);
+                let next = match direction {
+                    Direction::Up if at == 0 => Target::SettingsBack,
+                    Direction::Up => Target::HomeRow(rows[at - 1]),
+                    Direction::Down => Target::HomeRow(rows[(at + 1).min(rows.len() - 1)]),
+                    Direction::Left => Target::SettingsBack,
+                    Direction::Right => return self.activate(),
+                };
+                self.focus(next, controls);
+                return vec![];
+            }
+            // Settings › Media › Stacks: every page is one vertical list.
             if self.page == Page::Settings {
                 let list = match self.focus {
                     Target::StackRow(i) => Some((i, self.preferences.stacks.len() + 1)),
@@ -3552,8 +3690,13 @@ impl State {
                         i,
                         crate::addons::Addon::ALL.len() + self.packages.catalog.len(),
                     )),
-                    Target::HomeRow(i) => Some((i, HOME_ROWS)),
-                    Target::TvRow(i) => Some((i, crate::home_care::tv_page_rows())),
+                    Target::TvRow(i) => Some((
+                        i,
+                        match self.settings_level {
+                            SettingsLevel::Tv(page) => crate::home_care::tv_page_rows(page),
+                            _ => 1,
+                        },
+                    )),
                     Target::TvStatusRow(i) => Some((i, crate::tv_status::ROWS)),
                     Target::RemoteRow(i) => Some((i, crate::remote_buttons::rows().len())),
                     Target::PrivacyRow(i) => Some((i, crate::privacy::ROWS)),
@@ -3600,7 +3743,6 @@ impl State {
                         Target::StackRow(_) => Target::StackRow(n),
                         Target::StackSource(_) => Target::StackSource(n),
                         Target::AddonRow(_) => Target::AddonRow(n),
-                        Target::HomeRow(_) => Target::HomeRow(n),
                         Target::TvRow(_) => Target::TvRow(n),
                         Target::TvStatusRow(_) => Target::TvStatusRow(n),
                         Target::RemoteRow(_) => Target::RemoteRow(n),
@@ -3751,40 +3893,18 @@ impl State {
                     }
                     _ => {}
                 }
-                if matches!(
-                    self.focus,
-                    Target::HeadingFontOpen
-                        | Target::TextFontOpen
-                        | Target::HeadingSize
-                        | Target::TextSize
-                        | Target::PhraseTitleSize
-                        | Target::PhraseSubtitleSize
-                        | Target::UiSounds
-                        | Target::Screensaver
-                        | Target::UiResolutionOpen
-                ) && self.section == APPEARANCE_SECTION
+                // The rows under the accent's are one vertical list.
+                let rows = Self::appearance_rows();
+                if self.section == APPEARANCE_SECTION
                     && self.settings_level == SettingsLevel::Section
+                    && let Some(at) = rows.iter().position(|row| *row == self.focus)
                 {
-                    let next = match (&self.focus, direction) {
-                        (Target::HeadingFontOpen, Direction::Up) => Target::UiResolutionOpen,
-                        (Target::HeadingFontOpen, Direction::Down) => Target::TextFontOpen,
-                        (Target::TextFontOpen, Direction::Up) => Target::HeadingFontOpen,
-                        (Target::TextFontOpen, Direction::Down) => Target::HeadingSize,
-                        (Target::HeadingSize, Direction::Up) => Target::TextFontOpen,
-                        (Target::HeadingSize, Direction::Down) => Target::TextSize,
-                        (Target::TextSize, Direction::Up) => Target::HeadingSize,
-                        (Target::TextSize, Direction::Down) => Target::PhraseTitleSize,
-                        (Target::PhraseTitleSize, Direction::Up) => Target::TextSize,
-                        (Target::PhraseTitleSize, Direction::Down) => Target::PhraseSubtitleSize,
-                        (Target::PhraseSubtitleSize, Direction::Up) => Target::PhraseTitleSize,
-                        (Target::PhraseSubtitleSize, Direction::Down) => Target::UiSounds,
-                        (Target::UiSounds, Direction::Up) => Target::PhraseSubtitleSize,
-                        (Target::UiSounds, Direction::Down) => Target::Screensaver,
-                        (Target::Screensaver, Direction::Up) => Target::UiSounds,
-                        (Target::UiResolutionOpen, Direction::Up) => Target::AccentOption(2),
-                        (Target::UiResolutionOpen, Direction::Down) => Target::HeadingFontOpen,
-                        (_, Direction::Left) => Target::SettingsBack,
-                        _ => self.focus.clone(),
+                    let next = match direction {
+                        Direction::Up if at == 0 => Target::AccentOption(2),
+                        Direction::Up => rows[at - 1].clone(),
+                        Direction::Down => rows[(at + 1).min(rows.len() - 1)].clone(),
+                        Direction::Left => Target::SettingsBack,
+                        Direction::Right => self.focus.clone(),
                     };
                     self.focus(next, controls);
                     return vec![];
@@ -3812,7 +3932,7 @@ impl State {
                         Direction::Left if i == 0 => Target::SettingsBack,
                         Direction::Up if i == 0 => Target::AccentChoice(8),
                         Direction::Up => Target::AccentOption(i.saturating_sub(1)),
-                        Direction::Down if i == 2 => Target::UiResolutionOpen,
+                        Direction::Down if i == 2 => Target::HeadingFontOpen,
                         Direction::Down => Target::AccentOption((i + 1).min(2)),
                         _ => Target::AccentOption(i),
                     },
@@ -3824,10 +3944,7 @@ impl State {
             }
             if matches!(
                 self.focus,
-                Target::Setting(0 | 1 | 4 | 6 | RUN_SETUP_ROW)
-                    | Target::InputMode(_)
-                    | Target::WeatherLocation
-                    | Target::WeatherTemperature
+                Target::InputMode(_) | Target::WeatherLocation | Target::WeatherTemperature
             ) && matches!(direction, Direction::Right)
             {
                 return self.activate();
@@ -3835,10 +3952,6 @@ impl State {
             if matches!(self.focus, Target::Setting(_) | Target::WeatherToggle)
                 && matches!(direction, Direction::Right)
             {
-                return vec![];
-            }
-            if self.focus == Target::Setting(0) && matches!(direction, Direction::Up) {
-                self.focus(Target::Nav(self.settings_nav_index()), controls);
                 return vec![];
             }
             if self.focus == Target::WeatherToggle && matches!(direction, Direction::Up) {
@@ -4347,7 +4460,8 @@ impl State {
             .resize(self.preferences.stacks.len(), Vec::new());
     }
 
-    /// Swaps two Home rows together with their cards (Settings › Stacks › Move up / down).
+    /// Swaps two Home rows together with their cards (Settings › Media › Stacks › Move up /
+    /// down).
     fn swap_stacks(&mut self, a: usize, b: usize) {
         self.sync_stack_items();
         self.preferences.stacks.swap(a, b);
@@ -4742,7 +4856,9 @@ impl State {
                         return vec![Effect::Addon(crate::addons::Addon::ContinueWatching, !on)];
                     }
                     row::JELLYFIN if !self.addon_on(crate::addons::Addon::Jellyfin) => {
-                        self.notify("Turn on the Jellyfin add-on first (Settings › Add-ons)");
+                        self.notify(
+                            "Turn on the Jellyfin add-on first (Settings › System › Add-ons)",
+                        );
                         return vec![];
                     }
                     row::JELLYFIN if self.preferences.jellyfin.linked() => {
@@ -4817,7 +4933,12 @@ impl State {
                 self.dirty = true;
                 return vec![Effect::Save];
             }
-            Target::TvRow(index) => return self.tv_row_activate(index),
+            Target::TvRow(index) => {
+                return match self.settings_level {
+                    SettingsLevel::Tv(page) => self.tv_row_activate(page, index),
+                    _ => vec![],
+                };
+            }
             // The TV status rows only read out; OK does nothing.
             Target::TvStatusRow(_) => return vec![],
             Target::PrivacyRow(row) => return crate::privacy::activate(self, row),
@@ -5550,7 +5671,28 @@ impl State {
                         self.focus = Target::ClockFormat;
                         return vec![];
                     }
-                    2 => self.preferences.reduced_motion = !self.preferences.reduced_motion,
+                    STACKS_ROW => {
+                        self.section = STACKS_SECTION;
+                        let target = self.section_entry();
+                        self.settings_push(SettingsLevel::Section, target);
+                        return vec![];
+                    }
+                    WIDGETS_ROW => {
+                        self.section = WEATHER_SECTION;
+                        self.settings_push(
+                            SettingsLevel::Widgets(crate::widgets::SettingsPage::Root),
+                            Target::WidgetRow(0),
+                        );
+                        return vec![];
+                    }
+                    REMOTE_BATTERY_ROW => {
+                        return splendid_protocol::settings::find("home.remote_battery")
+                            .map(|setting| crate::shared_settings::activate(self, setting))
+                            .unwrap_or_default();
+                    }
+                    REDUCED_MOTION_ROW => {
+                        self.preferences.reduced_motion = !self.preferences.reduced_motion
+                    }
                     4 => {
                         self.subpage = Some(Subpage::Language);
                         self.focus = Target::Choice(self.preferences.language.index());
@@ -5560,29 +5702,6 @@ impl State {
                         return vec![];
                     }
                     5 => return vec![Effect::Quit],
-                    9 | 10 => {
-                        let Some(root) = self.root.as_mut() else {
-                            return vec![];
-                        };
-                        let change = if index == 9 {
-                            root.wake = !root.wake;
-                            crate::platform::RootSet::Wake(root.wake)
-                        } else {
-                            let on = !root.home_auto_launch.unwrap_or(true);
-                            root.home_auto_launch = Some(on);
-                            crate::platform::RootSet::HomeAutoLaunch(on)
-                        };
-                        self.dirty = true;
-                        return vec![Effect::Root(Some(change))];
-                    }
-                    7 => {
-                        // With Splendid as Home, LG's Home is under the mount: ask the
-                        // supervisor for a temporary escape instead of launching ourselves.
-                        if self.safety.as_ref().is_some_and(|s| s.mounted) {
-                            return vec![Effect::Safety("lg-home")];
-                        }
-                        return vec![Effect::Launch("com.webos.app.home".into())];
-                    }
                     11 => {
                         self.settings_push(SettingsLevel::Addons, Target::AddonRow(0));
                         return vec![];
@@ -5593,10 +5712,23 @@ impl State {
                     }
                     12 => {
                         self.settings_push(SettingsLevel::HomeTakeover, Target::HomeRow(0));
-                        return vec![];
+                        // Block TV updates is the TV's to answer, each time the page opens.
+                        return vec![Effect::Tv(None)];
                     }
-                    13 => {
-                        self.settings_push(SettingsLevel::Tv, Target::TvRow(0));
+                    PICTURE_ROW | POWER_ROW | SCREEN_CARE_ROW | APPS_ROW => {
+                        let Some(page) = crate::home_care::TvPage::of_row(index) else {
+                            return vec![];
+                        };
+                        self.settings_push(SettingsLevel::Tv(page), Target::TvRow(0));
+                        // The TV's own settings are read each time their page opens.
+                        return if page.reads_tv() {
+                            vec![Effect::Tv(None)]
+                        } else {
+                            vec![]
+                        };
+                    }
+                    SERVICE_MENU_ROW => {
+                        self.settings_push(SettingsLevel::ServiceMenu, Target::ServiceRow(0));
                         return vec![Effect::Tv(None)];
                     }
                     TV_STATUS_ROW => {
@@ -5629,7 +5761,9 @@ impl State {
                         self.settings_push(SettingsLevel::Playback, Target::PlaybackRow(0));
                         return vec![];
                     }
-                    8 => return vec![Effect::Launch("uk.scoty.splendid.aerials".into())],
+                    FULL_SCREEN_VIDEOS_ROW => {
+                        return vec![Effect::Launch("uk.scoty.splendid.aerials".into())];
+                    }
                     RUN_SETUP_ROW => {
                         self.open_setup(true);
                         return vec![];
@@ -6048,7 +6182,9 @@ impl State {
                 SettingsLevel::HomeTakeover => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(12))
                 }
-                SettingsLevel::Tv => self.settings_pop(SettingsLevel::Section, Target::Setting(13)),
+                SettingsLevel::Tv(page) => {
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(page.row()))
+                }
                 SettingsLevel::TvStatus => {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(TV_STATUS_ROW))
                 }
@@ -6072,10 +6208,7 @@ impl State {
                     self.settings_pop(SettingsLevel::Section, Target::Setting(SCREEN_TIME_ROW))
                 }
                 SettingsLevel::ServiceMenu => {
-                    let row = crate::home_care::tv_page()
-                        .position(|r| matches!(r, crate::home_care::TvPageRow::ServiceMenu))
-                        .unwrap_or(0);
-                    self.settings_pop(SettingsLevel::Tv, Target::TvRow(row))
+                    self.settings_pop(SettingsLevel::Section, Target::Setting(SERVICE_MENU_ROW))
                 }
                 SettingsLevel::Screensaver => {
                     self.settings_pop(SettingsLevel::Section, Target::Screensaver)
@@ -6157,9 +6290,15 @@ impl State {
                 SettingsLevel::TextFonts => {
                     self.settings_pop(SettingsLevel::Section, Target::TextFontOpen)
                 }
-                SettingsLevel::Section => {
-                    self.settings_pop(SettingsLevel::Root, Target::Sidebar(self.section))
-                }
+                // Back to the row that opened the section: in Settings' first list, or in
+                // another section's menu.
+                SettingsLevel::Section => match crate::settings_hub::parent(self.section) {
+                    Some((section, row)) => {
+                        self.section = section;
+                        self.settings_pop(SettingsLevel::Section, Target::Setting(row))
+                    }
+                    None => self.settings_pop(SettingsLevel::Root, Target::Sidebar(self.section)),
+                },
                 SettingsLevel::Root => {
                     if matches!(self.focus, Target::Nav(_)) {
                         self.open(0);

@@ -42,7 +42,9 @@ pub(super) const PANEL_RADIUS: f32 = 28.;
 pub(super) const CELL_RADIUS: f32 = 16.;
 pub(super) const MEDIA_RADIUS: f32 = 12.;
 // Root: 32 top + six 80px rows + five 12px gaps + 32 bottom.
-const ROOT_HEIGHT: f32 = 2. * S32 + 8. * ROW_HEIGHT + 7. * 12.;
+const ROOT_HEIGHT: f32 = 2. * S32
+    + crate::state::SECTION_COUNT as f32 * ROW_HEIGHT
+    + (crate::state::SECTION_COUNT - 1) as f32 * 12.;
 const PREVIEW_MIN: f32 = 568.;
 const BACK_SIZE: f32 = 56.;
 
@@ -411,9 +413,6 @@ pub(super) fn page_head(
         } else {
             744.
         }
-    } else if state.section == crate::state::SYSTEM_SECTION && state.subpage.is_none() {
-        // Its rows, the ROOT FEATURES heading and two described rows (scrolls).
-        MAX_HEIGHT
     } else if state.section == crate::state::INPUTS_SECTION && state.subpage.is_none() {
         let groups = [true, false]
             .into_iter()
@@ -553,73 +552,34 @@ fn art_preview(
 }
 fn root(out: &mut Scene, state: &State, assets: &Assets) {
     panels(out, ROOT_HEIGHT);
+    // The row the focus is on, or the one the open section is under.
     let selected = match state.focus {
-        Target::Sidebar(n) => n.min(7),
-        _ => state.section.min(7),
+        Target::Sidebar(n) => n,
+        _ => crate::settings_hub::top(state.section),
     };
-    let names = [
-        "General",
-        "Wallpaper",
-        "Widgets",
-        "Inputs",
-        "Smart Home",
-        "System",
-        "Appearance",
-        "Stacks",
-    ];
-    let hints = [
-        "Language, clock and motion",
-        "Photo or video behind Home",
-        "Weather, crypto, HDMI and Smart Home on Home",
-        "Connected HDMI devices",
-        "Home Assistant devices",
-        "Device and launcher controls",
-        "Accent color and highlights",
-        "Rows of media on Home",
-    ];
-    let widgets = &state.preferences.widgets;
-    let shown = widgets
-        .blocks
-        .iter()
-        .map(|b| b.kind)
-        .chain(widgets.text.iter().copied())
-        .filter(|k| super::widgets_view::available(state, *k))
-        .count();
-    let on_home = match shown {
-        0 => "Off".to_owned(),
-        n => format!("{n} on Home"),
-    };
-    let values = [
-        None,
-        Some(if state.preferences.background == "video" {
+    let value = |section: usize| match section {
+        1 => Some(if state.preferences.background == "video" {
             "Video"
         } else {
             "Photo"
         }),
-        Some(on_home.as_str()),
-        None,
-        None,
-        Some(assets.version.trim()),
-        Some(state.preferences.accent.id.as_str()),
-        None,
-    ];
+        crate::state::SYSTEM_SECTION => Some(assets.version.trim()),
+        crate::state::APPEARANCE_SECTION => Some(state.preferences.accent.id.as_str()),
+        _ => None,
+    };
     let preview_start = out.draw.len();
-    if selected == crate::state::WEATHER_SECTION {
-        widgets_settings::preview(out, state, assets, None, ROOT_HEIGHT);
-    } else {
-        art_preview(
-            out,
-            state,
-            assets,
-            Art::for_section(selected),
-            names[selected],
-            hints[selected],
-            ROOT_HEIGHT,
-        );
-    }
+    let (name, hint) = crate::settings_hub::title(selected);
+    art_preview(
+        out,
+        state,
+        assets,
+        Art::for_section(selected),
+        name,
+        hint,
+        ROOT_HEIGHT,
+    );
     out.settings_sidebar_range = preview_start..out.draw.len();
-    // Appearance follows Wallpaper visually; IDs of other sections remain
-    // unchanged so all existing routes retain their saved mappings.
+    // A section keeps its id wherever it is in the list, so every route into it holds.
     for (pos, &i) in crate::state::SECTION_ORDER.iter().enumerate() {
         cell(
             out,
@@ -628,8 +588,8 @@ fn root(out: &mut Scene, state: &State, assets: &Assets) {
             Target::Sidebar(i),
             list_cell(pos),
             CellContent {
-                name: names[i],
-                value: values[i],
+                name: crate::settings_hub::title(i).0,
+                value: value(i),
                 desc: None,
                 chevron: true,
                 checked: false,
@@ -639,7 +599,7 @@ fn root(out: &mut Scene, state: &State, assets: &Assets) {
     }
 }
 fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
-    let h = 640.;
+    let h = 732.;
     panels(out, h);
     let selected = crate::video_catalog::selected(&state.preferences.video_excluded);
     let items = [
@@ -684,6 +644,13 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
             false,
         ),
         (Target::VideoNext, "Play Next Clip", String::new(), true),
+        // The same clips in their own app, with nothing over them.
+        (
+            Target::Setting(crate::state::FULL_SCREEN_VIDEOS_ROW),
+            "Play Videos Full Screen",
+            String::new(),
+            true,
+        ),
     ];
     for (i, (target, name, value, arrow)) in items.into_iter().enumerate() {
         cell(
@@ -702,7 +669,7 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
             },
         );
     }
-    let help_y = list_cell(5).y;
+    let help_y = list_cell(6).y;
     out.shape(
         Rect::new(RIGHT + S24, help_y, WIDTH - S48, 120.),
         CELL_RADIUS,
@@ -1313,74 +1280,10 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
             },
         );
     }
-    // Independent font selection and bounded size controls, in the SAME component system.
-    for (i, label, value, target) in [
-        (
-            0,
-            "Heading font",
-            state.preferences.heading_font.name(),
-            Target::HeadingFontOpen,
-        ),
-        (
-            1,
-            "Text font",
-            state.preferences.text_font.name(),
-            Target::TextFontOpen,
-        ),
-    ] {
-        cell(
-            out,
-            state,
-            assets,
-            target,
-            Rect::new(
-                x,
-                opt_y + 44. + (4 + i) as f32 * 92.,
-                WIDTH - 2. * S32,
-                ROW_HEIGHT,
-            ),
-            CellContent {
-                name: label,
-                value: Some(value),
-                desc: None,
-                chevron: true,
-                checked: false,
-                partial: false,
-            },
-        );
-    }
+    // The rows under the accent's, in groups, in the same component system. Their order is
+    // `State::appearance_rows`, which the remote follows.
     let heading_size = format!("{}%  •  85–170%", state.preferences.heading_size_pct);
     let text_size = format!("{}%  •  90–150%", state.preferences.text_size_pct);
-    for (i, label, value, target) in [
-        (
-            0,
-            "Heading size",
-            heading_size.as_str(),
-            Target::HeadingSize,
-        ),
-        (1, "Text size", text_size.as_str(), Target::TextSize),
-    ] {
-        cell(
-            out,
-            state,
-            assets,
-            target,
-            Rect::new(
-                x,
-                opt_y + 44. + (6 + i) as f32 * 92.,
-                WIDTH - 2. * S32,
-                ROW_HEIGHT,
-            ),
-            CellContent {
-                name: label,
-                value: Some(value),
-                desc: None,
-                chevron: false,
-                checked: false,
-                partial: false,
-            },
-        );
-    }
     let title_size = format!(
         "{}%  •  {}–{}%",
         state.preferences.phrase_title_pct,
@@ -1393,92 +1296,111 @@ fn appearance(out: &mut Scene, state: &State, assets: &Assets) {
         crate::model::PHRASE_PCT_MIN,
         crate::model::PHRASE_PCT_MAX
     );
-    for (i, label, value, target) in [
-        (
-            0,
-            "Headline size",
-            title_size.as_str(),
+    let screensaver = crate::screensaver::row_value(state);
+    let selected_resolution = state.preferences.ui_resolution_value();
+    let on_off = |on: bool| if on { "On" } else { "Off" };
+    let entry = |heading, target, name, value, chevron| Entry {
+        heading,
+        target,
+        content: CellContent {
+            name,
+            value: Some(value),
+            desc: None,
+            chevron,
+            checked: false,
+            partial: false,
+        },
+    };
+    let entries = [
+        entry(
+            Some("TEXT"),
+            Target::HeadingFontOpen,
+            "Heading font",
+            state.preferences.heading_font.name(),
+            true,
+        ),
+        entry(
+            None,
+            Target::TextFontOpen,
+            "Text font",
+            state.preferences.text_font.name(),
+            true,
+        ),
+        entry(
+            None,
+            Target::HeadingSize,
+            "Heading size",
+            &heading_size,
+            false,
+        ),
+        entry(None, Target::TextSize, "Text size", &text_size, false),
+        entry(
+            None,
             Target::PhraseTitleSize,
+            "Headline size",
+            &title_size,
+            false,
         ),
-        (
-            1,
-            "Subtitle size",
-            subtitle_size.as_str(),
+        entry(
+            None,
             Target::PhraseSubtitleSize,
+            "Subtitle size",
+            &subtitle_size,
+            false,
         ),
-    ] {
+        entry(
+            Some("MOTION AND SOUND"),
+            Target::Setting(crate::state::REDUCED_MOTION_ROW),
+            state.preferences.language.t("reducedMotion"),
+            on_off(state.preferences.reduced_motion),
+            false,
+        ),
+        entry(
+            None,
+            Target::UiSounds,
+            "Navigation sounds",
+            on_off(state.preferences.ui_sounds),
+            false,
+        ),
+        entry(
+            Some("SCREEN"),
+            Target::Screensaver,
+            "Screensaver",
+            &screensaver,
+            true,
+        ),
+        entry(
+            None,
+            Target::UiResolutionOpen,
+            "UI resolution",
+            &selected_resolution,
+            true,
+        ),
+    ];
+    // 44px between a group's last row and the next title, as above the accent's rows.
+    let mut row_y = opt_y + 44. + 3. * 92.;
+    for entry in entries {
+        if let Some(title) = entry.heading {
+            row_y += 32.;
+            out.text(
+                title,
+                Rect::new(x + S8, row_y, WIDTH - 2. * S32, 40.),
+                text(25., 600, 0.03),
+                c(0xffffff, 0.55),
+                false,
+            );
+            row_y += 44.;
+        }
         cell(
             out,
             state,
             assets,
-            target,
-            Rect::new(
-                x,
-                opt_y + 44. + (8 + i) as f32 * 92.,
-                WIDTH - 2. * S32,
-                ROW_HEIGHT,
-            ),
-            CellContent {
-                name: label,
-                value: Some(value),
-                desc: None,
-                chevron: false,
-                checked: false,
-                partial: false,
-            },
+            entry.target,
+            Rect::new(x, row_y, WIDTH - 2. * S32, ROW_HEIGHT),
+            entry.content,
         );
+        row_y += 92.;
     }
-    cell(
-        out,
-        state,
-        assets,
-        Target::UiSounds,
-        Rect::new(x, opt_y + 44. + 10. * 92., WIDTH - 2. * S32, ROW_HEIGHT),
-        CellContent {
-            name: "Navigation sounds",
-            value: Some(if state.preferences.ui_sounds {
-                "On"
-            } else {
-                "Off"
-            }),
-            desc: None,
-            chevron: false,
-            checked: false,
-            partial: false,
-        },
-    );
-    let screensaver = crate::screensaver::row_value(state);
-    cell(
-        out,
-        state,
-        assets,
-        Target::Screensaver,
-        Rect::new(x, opt_y + 44. + 11. * 92., WIDTH - 2. * S32, ROW_HEIGHT),
-        CellContent {
-            name: "Screensaver",
-            value: Some(&screensaver),
-            desc: None,
-            chevron: true,
-            checked: false,
-            partial: false,
-        },
-    );
-    let selected_resolution = state.preferences.ui_resolution_value();
-    cell(
-        out,
-        state,
-        assets,
-        Target::UiResolutionOpen,
-        Rect::new(x, opt_y + 44. + 3. * 92., WIDTH - 2. * S32, ROW_HEIGHT),
-        CellContent {
-            name: "UI resolution",
-            value: Some(&selected_resolution),
-            desc: None,
-            chevron: true,
-            checked: false,
-            partial: false,
-        },
-    );
     // Clip only Appearance content; miniature preview and Back stay unaffected.
     out.draw.push(Draw::Clip(None));
     // Live 16:9 miniature with current wallpaper, tvOS navigation and Rude
@@ -1686,6 +1608,58 @@ fn described_list(out: &mut Scene, state: &State, assets: &Assets, entries: Vec<
     out.draw.push(Draw::Clip(None));
 }
 
+/// A section's menu (`settings_hub`): its rows in one scrolling list. The caption beside the list
+/// follows focus, saying what is behind the row before it is opened.
+fn hub(out: &mut Scene, state: &State, assets: &Assets) {
+    let rows = crate::settings_hub::rows(state);
+    let content: f32 = rows
+        .iter()
+        .map(|row| {
+            let heading = if row.heading.is_some() { 48. } else { 0. };
+            heading + if row.desc.is_some() { 104. } else { ROW_HEIGHT } + 12.
+        })
+        .sum();
+    let h = (2. * S32 + content - 12.).clamp(PREVIEW_MIN, MAX_HEIGHT);
+    panels(out, h);
+    let (title, detail) = crate::settings_hub::title(state.section);
+    let focused = match state.focus {
+        Target::Setting(id) => rows.iter().find(|row| row.id == id),
+        _ => None,
+    };
+    let start = out.draw.len();
+    if focused.is_some_and(|row| row.id == crate::state::WIDGETS_ROW) {
+        // The widgets as Home shows them now.
+        widgets_settings::preview(out, state, assets, None, h);
+    } else {
+        art_preview(
+            out,
+            state,
+            assets,
+            Art::for_section(state.section),
+            focused.map_or(title, |row| row.name.as_str()),
+            focused.map_or(detail, |row| row.hint),
+            h,
+        );
+    }
+    out.settings_sidebar_range = start..out.draw.len();
+    let entries = rows
+        .iter()
+        .map(|row| Entry {
+            heading: row.heading,
+            target: Target::Setting(row.id),
+            content: CellContent {
+                name: &row.name,
+                value: row.value.as_deref(),
+                desc: row.desc,
+                chevron: row.opens,
+                checked: false,
+                partial: false,
+            },
+        })
+        .collect();
+    described_list(out, state, assets, entries);
+}
+
 fn addons_page(out: &mut Scene, state: &State, assets: &Assets) {
     panels(out, MAX_HEIGHT);
     let start = out.draw.len();
@@ -1804,7 +1778,13 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
         Some(true) => "Connected",
         _ => "Off",
     };
-    let entries = vec![
+    let language = state.preferences.language;
+    let on_off = |on: bool| language.t(if on { "stateOn" } else { "stateOff" });
+    let wake = state.root.map_or("", |root| on_off(root.wake));
+    let auto_launch = state
+        .root
+        .map_or("", |root| root.home_auto_launch.map_or("?", on_off));
+    let mut entries = vec![
         Entry {
             heading: None,
             target: Target::HomeRow(0),
@@ -1851,7 +1831,11 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
             content: CellContent {
                 name: "Open LG Home now",
                 value: None,
-                desc: Some("Splendid takes Home back when you open another app"),
+                desc: Some(if status.mounted {
+                    "Splendid takes Home back when you open another app"
+                } else {
+                    "LG's own Home, as it was before Splendid"
+                }),
                 chevron: false,
                 checked: false,
                 partial: false,
@@ -1870,6 +1854,66 @@ fn home_page(out: &mut Scene, state: &State, assets: &Assets) {
             },
         },
     ];
+    // The TV's own updates can take root away, and Splendid as Home with it.
+    let updates = splendid_protocol::settings::find("tv.block_updates");
+    let updates_value = match (&state.tv, updates) {
+        (Some(tv), Some(setting)) => tv.value(setting),
+        _ => Some("…".to_owned()),
+    };
+    if let Some(setting) = updates {
+        let at = entries.len() - 1;
+        entries.insert(
+            at,
+            Entry {
+                heading: Some("TV UPDATES"),
+                target: Target::HomeRow(crate::state::HOME_BLOCK_UPDATES_ROW),
+                content: CellContent {
+                    name: setting.name,
+                    value: updates_value.as_deref(),
+                    desc: setting.description,
+                    chevron: false,
+                    checked: false,
+                    partial: false,
+                },
+            },
+        );
+    }
+    // What the TV opens when it turns on: the Homebrew Channel's root does this, so the rows
+    // are there only with it. They sit above the TV's updates, as `State::home_rows` has them.
+    if state.root.is_some() {
+        let at = entries.len() - 2;
+        entries.splice(
+            at..at,
+            [
+                Entry {
+                    heading: Some("AT POWER ON"),
+                    target: Target::HomeRow(crate::state::HOME_WAKE_ROW),
+                    content: CellContent {
+                        name: "Open Splendid at power on",
+                        value: Some(wake),
+                        desc: Some("Instead of the last input or LG Home"),
+                        chevron: false,
+                        checked: false,
+                        partial: false,
+                    },
+                },
+                Entry {
+                    heading: None,
+                    target: Target::HomeRow(crate::state::HOME_AUTO_LAUNCH_ROW),
+                    content: CellContent {
+                        name: "LG Home Auto Launch",
+                        value: Some(auto_launch),
+                        desc: Some(
+                            "Keep Off · LG: General › System › Additional Settings › Home Settings",
+                        ),
+                        chevron: false,
+                        checked: false,
+                        partial: false,
+                    },
+                },
+            ],
+        );
+    }
     described_list(out, state, assets, entries);
 }
 
@@ -1882,7 +1926,7 @@ fn playback_page(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Playback",
         summary.as_str(),
         MAX_HEIGHT,
@@ -1917,7 +1961,7 @@ fn watching_page(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Continue watching",
         "Up to three unfinished titles of the Favorites app you are on, as that app orders them",
         MAX_HEIGHT,
@@ -2105,35 +2149,39 @@ fn youtube_link(out: &mut Scene, state: &State, assets: &Assets) {
     );
 }
 
-fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
+fn tv_page(out: &mut Scene, state: &State, assets: &Assets, page: crate::home_care::TvPage) {
+    use crate::home_care::{TvPage, TvPageRow};
     panels(out, MAX_HEIGHT);
     let start = out.draw.len();
+    // The page's name and what is in it, as its row in the section's menu says them.
+    let row = crate::settings_hub::row(state, page.row());
     art_preview(
         out,
         state,
         assets,
-        Art::System,
-        "TV controls",
-        if state.tv.as_ref().is_some_and(|t| t.root) {
-            "Picture, sound, power and OLED care"
-        } else {
-            "Some controls need a rooted TV"
+        Art::for_section(state.section),
+        &row.name,
+        match page {
+            TvPage::Apps => row.hint,
+            _ if state.tv.as_ref().is_some_and(|t| t.root) => row.hint,
+            _ if state.tv.is_none() => row.hint,
+            _ => "Some controls need a rooted TV",
         },
         MAX_HEIGHT,
     );
     out.settings_sidebar_range = start..out.draw.len();
-    use crate::home_care::TvPageRow;
     let tv = state.tv.clone().unwrap_or_default();
-    let rows: Vec<(TvPageRow, Option<String>)> = crate::home_care::tv_page()
+    let rows: Vec<(TvPageRow, Option<String>)> = crate::home_care::tv_page(page)
         .map(|row| {
             let value = match row {
-                TvPageRow::Tv(setting) if state.tv.is_none() => {
+                TvPageRow::Setting(setting) if !setting.tv_control() => {
+                    Some(crate::shared_settings::label(state, setting))
+                }
+                TvPageRow::Setting(setting) if state.tv.is_none() => {
                     (!setting.is_action()).then(|| "…".into())
                 }
-                TvPageRow::Tv(setting) => tv.value(setting),
+                TvPageRow::Setting(setting) => tv.value(setting),
                 TvPageRow::RunningApps => None,
-                TvPageRow::ServiceMenu => Some(crate::service_menu::row_value(state).into()),
-                TvPageRow::Home(setting) => Some(crate::shared_settings::label(state, setting)),
             };
             (row, value)
         })
@@ -2143,16 +2191,11 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
         .enumerate()
         .map(|(i, (row, value))| {
             let (heading, name, desc) = match row {
-                TvPageRow::Tv(s) | TvPageRow::Home(s) => (s.group, s.name, s.description),
+                TvPageRow::Setting(s) => (s.group, s.name, s.description),
                 TvPageRow::RunningApps => (
-                    Some("HOME AND APPS"),
+                    None,
                     "Apps in memory",
                     Some("See and close apps kept in memory · also Back on Home"),
-                ),
-                TvPageRow::ServiceMenu => (
-                    Some("SERVICE"),
-                    "Service menu",
-                    Some("LG's In Start and EZ Adjust, behind two confirmations"),
                 ),
             };
             Entry {
@@ -2162,7 +2205,7 @@ fn tv_page(out: &mut Scene, state: &State, assets: &Assets) {
                     name,
                     value: value.as_deref(),
                     desc,
-                    chevron: matches!(row, TvPageRow::RunningApps | TvPageRow::ServiceMenu),
+                    chevron: matches!(row, TvPageRow::RunningApps),
                     checked: false,
                     partial: false,
                 },
@@ -2971,6 +3014,9 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::TextFonts => font_gallery(out, state, assets, false),
         SettingsLevel::UiResolution => ui_resolution_gallery(out, state, assets),
         SettingsLevel::Section if state.section == 1 => wallpaper(out, state, assets),
+        SettingsLevel::Section if crate::settings_hub::is_hub(state.section) => {
+            hub(out, state, assets)
+        }
         SettingsLevel::Section if state.section == crate::state::APPEARANCE_SECTION => {
             appearance(out, state, assets)
         }
@@ -2980,7 +3026,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         SettingsLevel::StackAdd => stack_add(out, state, assets),
         SettingsLevel::Addons => addons_page(out, state, assets),
         SettingsLevel::HomeTakeover => home_page(out, state, assets),
-        SettingsLevel::Tv => tv_page(out, state, assets),
+        SettingsLevel::Tv(page) => tv_page(out, state, assets, page),
         SettingsLevel::TvStatus => tv_status::render(out, state, assets),
         SettingsLevel::RemoteButtons => remote_buttons::render(out, state, assets),
         SettingsLevel::Pick(id) => pick::render(out, state, assets, id),

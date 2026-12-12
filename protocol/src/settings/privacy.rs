@@ -1,4 +1,4 @@
-//! Privacy (Settings › System › Privacy): what LG collects, in four kinds, each kept off by the
+//! Privacy (Settings › TV › Privacy): what LG collects, in four kinds, each kept off by the
 //! root helper when the person asks (helper/src/privacy.rs). Which settings and consent flags
 //! belong to each, and how LG's agreements work, are GlassHouse's research (MIT, Rory
 //! Gallagher), re-implemented here.

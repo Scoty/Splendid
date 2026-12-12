@@ -1,4 +1,4 @@
-//! Remote buttons (Settings › System › Remote buttons): what the Magic Remote's app buttons,
+//! Remote buttons (Settings › TV › Remote buttons): what the Magic Remote's app buttons,
 //! Guide, Home Hub and ? open, carried out as root in LG's own places, the way GlassHouse does
 //! on webOS 11 (its research, re-implemented):
 //!

@@ -39,6 +39,31 @@ fn controls(state: &State) -> Vec<crate::state::Control> {
     scene(state).controls
 }
 
+/// Every line of text on screen.
+fn texts(state: &State) -> Vec<String> {
+    scene(state)
+        .draw
+        .iter()
+        .filter_map(|d| match d {
+            crate::renderer::Draw::Text(text, ..) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Opens Settings on the menu that holds a row, with that row focused, as the remote reaches it.
+fn open_menu_row(state: &mut State, row: usize) {
+    state.open(2);
+    let section = crate::state::SECTION_ORDER
+        .into_iter()
+        .find(|&section| crate::settings_hub::ids(section).contains(&row))
+        .expect("the row is in a section's menu");
+    state.focus = Target::Sidebar(section);
+    state.activate();
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Section);
+    state.focus = Target::Setting(row);
+}
+
 #[test]
 fn remote_routes_from_header_and_back_through_settings() {
     let mut state = ready();
@@ -50,7 +75,8 @@ fn remote_routes_from_header_and_back_through_settings() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(0));
     state.activate();
-    assert_eq!(state.focus, Target::Setting(0));
+    // Home screen opens on its first row, the clock.
+    assert_eq!(state.focus, Target::Setting(1));
     assert!(state.back().is_empty());
     assert_eq!(state.focus, Target::Sidebar(0));
     state.back();
@@ -746,6 +772,33 @@ fn photo_list_moves_by_row_and_left_goes_back() {
 }
 
 #[test]
+fn wallpaper_plays_its_videos_full_screen_from_its_own_page() {
+    use crate::state::FULL_SCREEN_VIDEOS_ROW;
+    let mut state = ready();
+    state.open(2);
+    state.focus = Target::Sidebar(1);
+    state.activate();
+    // Under Play Next Clip, inside the panel; no longer a row of System.
+    state.focus = Target::VideoNext;
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(FULL_SCREEN_VIDEOS_ROW));
+    let row = controls(&state)
+        .into_iter()
+        .find(|c| c.target == state.focus)
+        .unwrap();
+    assert!(row.rect.y + row.rect.h <= 184. + 732. - 32.);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch("uk.scoty.splendid.aerials".into())]
+    );
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::VideoNext);
+    assert!(
+        !crate::settings_hub::ids(crate::state::SYSTEM_SECTION).contains(&FULL_SCREEN_VIDEOS_ROW)
+    );
+}
+
+#[test]
 fn wallpaper_menu_reaches_the_photo_list_from_the_remote() {
     use crate::state::SettingsLevel;
     let mut state = ready();
@@ -880,8 +933,7 @@ fn focused_navigation_tabs_switch_pages_immediately() {
 #[test]
 fn greeting_subpage_opens_the_keyboard_and_back_restores_its_parent() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     assert!(
         state
             .direction(Direction::Right, &controls(&state))
@@ -915,8 +967,7 @@ fn greeting_name_replacement_commits_on_every_keyboard_completion_route() {
     for route in 0..3 {
         let mut state = ready();
         state.preferences.greeting_name = "Ana".into();
-        state.open(2);
-        state.focus = Target::Setting(6);
+        open_menu_row(&mut state, 6);
         state.activate();
         state.direction(Direction::Down, &controls(&state));
         state.activate();
@@ -952,8 +1003,7 @@ fn greeting_name_replacement_commits_on_every_keyboard_completion_route() {
 fn remote_can_clear_a_saved_greeting_name_without_moving_the_controls() {
     let mut state = ready();
     state.preferences.greeting_name = "Ana".into();
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     state.activate();
     state.direction(Direction::Down, &controls(&state));
     let before: Vec<_> = controls(&state)
@@ -992,8 +1042,7 @@ fn app_name_settings_use_independent_defaults_including_with_legacy_preferences(
     let mut state = ready();
     assert!(!state.preferences.show_home_names);
     assert!(state.preferences.show_app_names);
-    state.open(2);
-    state.focus = Target::Setting(0);
+    open_menu_row(&mut state, 0);
     assert!(
         state
             .direction(Direction::Right, &controls(&state))
@@ -1112,8 +1161,7 @@ fn clock_format_subpage_saves_and_restores_its_parent_row() {
     let mut state = ready();
     state.preferences.hour_24 = false;
     state.preferences.show_seconds = false;
-    state.open(2);
-    state.focus = Target::Setting(1);
+    open_menu_row(&mut state, 1);
     assert!(
         state
             .direction(Direction::Right, &controls(&state))
@@ -1152,8 +1200,7 @@ fn time_format_selects_seconds_without_changing_the_hour_format() {
     let mut state = ready();
     state.preferences.hour_24 = true;
     state.preferences.show_seconds = false;
-    state.open(2);
-    state.focus = Target::Setting(1);
+    open_menu_row(&mut state, 1);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.subpage, Some(crate::state::Subpage::Clock));
     assert!(!state.preferences.show_seconds);
@@ -1203,32 +1250,33 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
             .iter()
             .any(|c| c.target == Target::Sidebar(crate::state::SYSTEM_SECTION))
     );
-    state.focus = Target::Sidebar(crate::state::SYSTEM_SECTION - 1);
+    // System closes Settings' list.
+    let order = crate::state::SECTION_ORDER;
+    state.focus = Target::Sidebar(order[order.len() - 2]);
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
-    // Add-ons, Splendid as Home, TV controls, TV status, Remote buttons, Privacy, Game,
-    // Ambient light, Screen time, Playback, Continue watching, then the launcher actions.
-    assert_eq!(state.focus, Target::Setting(11));
+    // Language, Add-ons, Splendid as Home, Apps, TV status; then, under ADVANCED, what is
+    // rarely needed.
+    assert_eq!(state.focus, Target::Setting(4));
     for target in [
+        11,
         12,
-        13,
+        crate::state::APPS_ROW,
         crate::state::TV_STATUS_ROW,
-        crate::state::REMOTE_BUTTONS_ROW,
-        crate::state::PRIVACY_ROW,
-        crate::state::GAME_ROW,
-        crate::state::AMBIENT_ROW,
-        crate::state::SCREEN_TIME_ROW,
-        14,
-        15,
         3,
     ] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(target));
     }
+    assert!(texts(&state).iter().any(|t| t == "ADVANCED"));
     assert_eq!(state.activate(), vec![Effect::Reload]);
-    for target in [7, 8, 5] {
+    for target in [
+        crate::state::SERVICE_MENU_ROW,
+        crate::state::RUN_SETUP_ROW,
+        5,
+    ] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(target));
     }
@@ -1361,8 +1409,10 @@ fn long_captions_expand_rows_without_overlapping_the_next_row() {
 fn reduced_motion_disables_panel_wallpaper_and_notification_animation() {
     let mut state = ready();
     state.preferences.reduced_motion = true;
-    state.open(2);
-    state.focus = Target::Setting(1);
+    open_menu_row(&mut state, 1);
+    // Opening the menu ends on the next frame.
+    state.tick();
+    assert!(!state.animating());
     state.activate();
     assert!(!state.animating());
     state.back();
@@ -1395,10 +1445,8 @@ fn pinning_a_hidden_app_restores_it_and_leaves_hidden_when_empty() {
 #[test]
 fn weather_location_keyboard_back_and_sidebar_routes_restore_focus() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Sidebar(crate::state::WEATHER_SECTION);
-    state.section = crate::state::WEATHER_SECTION;
-    // The sidebar row is Widgets now; Weather is its fourth row.
+    // Widgets opens from Home screen; Weather is its fourth row.
+    open_menu_row(&mut state, crate::state::WIDGETS_ROW);
     state.activate();
     assert_eq!(state.focus, Target::WidgetRow(0));
     for _ in 0..3 {
@@ -1491,8 +1539,7 @@ fn removing_weather_location_clears_cache_and_cancels_pending_results() {
 #[test]
 fn language_selection_restores_its_parent_and_is_saved_with_preferences() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Setting(4);
+    open_menu_row(&mut state, 4);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.subpage, Some(crate::state::Subpage::Language));
     assert_eq!(state.focus, Target::Choice(0));
@@ -1509,8 +1556,7 @@ fn language_selection_restores_its_parent_and_is_saved_with_preferences() {
 fn remote_can_select_and_restore_every_language() {
     for (index, language) in crate::i18n::Language::ALL.into_iter().enumerate() {
         let mut state = ready();
-        state.open(2);
-        state.focus = Target::Setting(4);
+        open_menu_row(&mut state, 4);
         state.activate();
         for _ in 0..index {
             state.direction(Direction::Down, &controls(&state));
@@ -2326,8 +2372,7 @@ fn classic_greeting_is_default_and_choice_persists_without_touching_other_prefer
         state.preferences.greeting_style,
         crate::weather_phrases::GreetingStyle::Classic
     );
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     state.activate();
     assert_eq!(state.focus, Target::GreetingStyle);
     state.activate();
@@ -2678,7 +2723,7 @@ fn settings_v2_glass_rows_are_exactly_80px_with_no_left_row_icons() {
         .iter()
         .filter(|c| matches!(c.target, Target::Sidebar(_)))
         .collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), crate::state::SECTION_COUNT);
     assert!(
         rows.iter()
             .all(|r| r.rect.h == 80. && r.rect.x == 864. && r.rect.w == 940.)
@@ -2856,15 +2901,16 @@ fn settings_preview_illustrations_stay_in_panel_with_centered_copy() {
     state.preferences.reduced_motion = true;
     let mut keys = Vec::new();
     for (section, name, summary) in [
-        (0, "General", "Language, clock and motion"),
+        (0, "Home screen", "Clock, greeting, widgets and app names"),
         (1, "Wallpaper", "Photo or video behind Home"),
-        (2, "Widgets", "Weather, crypto, HDMI and Smart Home on Home"),
         (3, "Inputs", "Connected HDMI devices"),
         (4, "Smart Home", "Home Assistant devices"),
-        (5, "System", "Device and launcher controls"),
-        (6, "Appearance", "Accent color and highlights"),
-        (7, "Stacks", "Rows of media on Home"),
+        (5, "System", "Language, add-ons and Splendid as Home"),
+        (6, "Appearance", "Accent, fonts, motion and screensaver"),
+        (8, "TV", "Picture, sound, power, game and privacy"),
+        (9, "Media", "Rows on Home, continue watching and playback"),
     ] {
+        assert!(crate::state::SECTION_ORDER.contains(&section));
         state.focus = Target::Sidebar(section);
         let layout = scene(&state);
         // Illustrations replaced the line icons.
@@ -2918,7 +2964,7 @@ fn settings_preview_illustrations_stay_in_panel_with_centered_copy() {
     }
     keys.sort_unstable();
     keys.dedup();
-    assert_eq!(keys.len(), 8);
+    assert_eq!(keys.len(), crate::state::SECTION_COUNT);
 }
 
 #[test]
@@ -3121,13 +3167,16 @@ fn settings_root_six_rows_have_symmetric_32px_inner_padding() {
         .filter_map(crate::view::tvos_settings_view::backdrop_rect)
         .collect::<Vec<_>>();
     assert_eq!(panels.len(), 6);
-    assert!(panels.iter().all(|r| (r.h - 788.).abs() < 0.01));
+    // 32 px above the first row and under the last, 80 px rows, 12 px between them.
+    let rows = crate::state::SECTION_COUNT as f32;
+    let height = 2. * 32. + rows * 80. + (rows - 1.) * 12.;
+    assert!(panels.iter().all(|r| (r.h - height).abs() < 0.01));
     let last = layout
         .controls
         .iter()
         .find(|c| c.target == Target::Sidebar(5))
         .unwrap();
-    assert!((last.rect.y + last.rect.h + 32. - (184. + 788.)).abs() < 0.01);
+    assert!((last.rect.y + last.rect.h + 32. - (184. + height)).abs() < 0.01);
 }
 #[test]
 fn settings_backdrops_stay_in_place_during_content_cascade_and_height_change() {
@@ -4085,9 +4134,8 @@ fn unsupported_saved_media_source_is_ignored_without_losing_other_settings() {
 #[test]
 fn playback_settings_cycle_and_save() {
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.focus = Target::Setting(14);
+    open_menu_row(&mut state, 14);
+    assert_eq!(state.section, crate::state::MEDIA_SECTION);
     assert!(state.activate().is_empty());
     assert_eq!(state.settings_level, crate::state::SettingsLevel::Playback);
     assert_eq!(state.focus, Target::PlaybackRow(0));
@@ -4945,7 +4993,7 @@ fn the_privacy_step_lists_lg_data_and_ad_servers_after_unwanted_apps() {
     // Up from the buttons comes back to the row it left.
     state.direction(Direction::Up, &controls(&state));
     assert_eq!(state.focus, Target::SetupPrivacy(4));
-    // OK changes the setting, as Settings › System › Privacy does.
+    // OK changes the setting, as Settings › TV › Privacy does.
     for (index, setting) in crate::setup::PRIVACY.iter().enumerate() {
         let setting = splendid_protocol::settings::find(setting).unwrap();
         let before = crate::shared_settings::value(&state, setting);
@@ -5338,15 +5386,15 @@ fn home_takes_the_settings_a_copy_opened_as_an_app_handed_over() {
 #[test]
 fn settings_runs_the_setup_again_and_back_returns_to_its_row() {
     let mut state = ready();
-    state.open(2);
-    state.focus = Target::Sidebar(0);
-    state.activate();
+    open_menu_row(&mut state, crate::state::RUN_SETUP_ROW);
+    assert_eq!(state.section, crate::state::SYSTEM_SECTION);
+    state.reveal_focus(&controls(&state));
+    state.scroll = state.scroll_goal;
     assert!(
         controls(&state)
             .iter()
             .any(|c| c.target == Target::Setting(crate::state::RUN_SETUP_ROW))
     );
-    state.focus = Target::Setting(crate::state::RUN_SETUP_ROW);
     assert!(state.activate().is_empty());
     assert!(state.setup.is_some());
     assert!(!state.preferences.setup_pending);
@@ -5938,38 +5986,452 @@ fn the_picture_decoded_while_the_window_opens_is_the_one_the_first_frame_draws_a
 }
 
 #[test]
-fn system_rows_never_overlap_the_root_features() {
+fn appearance_groups_its_rows_and_holds_reduced_motion() {
+    use crate::renderer::Draw;
+    use crate::state::{APPEARANCE_SECTION, REDUCED_MOTION_ROW};
     let mut state = ready();
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(11);
-    state.root = Some(Default::default());
-    let rows: Vec<_> = controls(&state)
-        .into_iter()
-        .filter(|c| matches!(c.target, Target::Setting(_)))
-        .collect();
-    assert!(rows.iter().any(|c| c.target == Target::Setting(9)));
-    for (i, a) in rows.iter().enumerate() {
-        for b in &rows[i + 1..] {
-            let apart = a.rect.y + a.rect.h <= b.rect.y || b.rect.y + b.rect.h <= a.rect.y;
-            assert!(apart, "{:?} and {:?} overlap", a.target, b.target);
-        }
+    state.focus = Target::Sidebar(APPEARANCE_SECTION);
+    state.activate();
+    // Under the accent's rows: text, motion and sound, screen, one after the other.
+    state.focus = Target::AccentOption(2);
+    for row in State::appearance_rows() {
+        state.direction(Direction::Down, &controls(&state));
+        state.scroll = state.scroll_goal;
+        assert_eq!(state.focus, row);
     }
-    // The last row is reachable with the remote.
-    for _ in 0..19 {
+    for row in State::appearance_rows().into_iter().rev().skip(1) {
+        state.direction(Direction::Up, &controls(&state));
+        assert_eq!(state.focus, row);
+    }
+    let screen = scene(&state);
+    for title in ["TEXT", "MOTION AND SOUND", "SCREEN"] {
+        assert!(
+            screen
+                .draw
+                .iter()
+                .any(|d| matches!(d, Draw::Text(text, ..) if text == title)),
+            "{title}"
+        );
+    }
+    // Reduced motion is switched here, beside Navigation sounds.
+    state.focus = Target::Setting(REDUCED_MOTION_ROW);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.reduced_motion);
+    assert!(!crate::settings_hub::ids(0).contains(&REDUCED_MOTION_ROW));
+    let setting = splendid_protocol::settings::find("general.reduced_motion").unwrap();
+    assert_eq!(setting.page, splendid_protocol::settings::Page::Appearance);
+}
+
+#[test]
+fn a_section_menu_scrolls_inside_its_panel_and_names_the_focused_row() {
+    use crate::renderer::Draw;
+    let mut state = ready();
+    open_menu_row(&mut state, 11);
+    let rows = crate::settings_hub::ids(crate::state::SYSTEM_SECTION);
+    // The caption beside the list says what the focused row holds.
+    let captions = |state: &State| -> Vec<String> {
+        scene(state)
+            .draw
+            .iter()
+            .filter_map(|d| match d {
+                Draw::Text(text, ..) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(
+        captions(&state)
+            .iter()
+            .any(|t| t == "Features you can switch off entirely")
+    );
+    // Down to the last row: the list scrolls under a clip, never over the navigation.
+    for _ in 0..rows.len() {
+        state.direction(Direction::Down, &controls(&state));
+        state.scroll = state.scroll_goal;
+    }
+    assert_eq!(state.focus, Target::Setting(*rows.last().unwrap()));
+    assert!(state.scroll > 0.);
+    let screen = scene(&state);
+    let last = screen
+        .controls
+        .iter()
+        .find(|c| c.target == state.focus)
+        .unwrap();
+    assert!(last.rect.y + last.rect.h <= 184. + 808. - 16.);
+    let clip = screen
+        .draw
+        .iter()
+        .find_map(|d| match d {
+            Draw::Clip(Some(r)) if r.y >= 184. => Some(*r),
+            _ => None,
+        })
+        .expect("the list is clipped to its panel");
+    assert!(clip.y + clip.h <= 184. + 808.);
+    // Right opens a page, and does nothing on a row that acts at once.
+    assert_eq!(state.focus, Target::Setting(5));
+    assert!(
+        state
+            .direction(Direction::Right, &controls(&state))
+            .is_empty()
+    );
+    assert_eq!(state.focus, Target::Setting(5));
+    // Left goes back to the section's row, as in every section; from the first row it and Up
+    // reach the Back arrow.
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
+    state.activate();
+    assert_eq!(state.focus, Target::Setting(rows[0]));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::SettingsBack);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(rows[0]));
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::SettingsBack);
+}
+
+#[test]
+fn home_screen_gathers_what_home_shows_and_widgets_open_from_it() {
+    use crate::home_care::RemoteBattery;
+    use crate::state::{
+        HOME_SCREEN_SECTION, REMOTE_BATTERY_ROW, SECTION_ORDER, SettingsLevel, WEATHER_SECTION,
+        WIDGETS_ROW,
+    };
+    let mut state = ready();
+    state.open(2);
+    // Widgets is no longer a section of its own: it is with the clock and the greeting.
+    assert!(!SECTION_ORDER.contains(&WEATHER_SECTION));
+    state.focus = Target::Sidebar(HOME_SCREEN_SECTION);
+    state.activate();
+    assert_eq!(
+        crate::settings_hub::ids(HOME_SCREEN_SECTION),
+        vec![1, 6, WIDGETS_ROW, 0, REMOTE_BATTERY_ROW]
+    );
+    let on_screen = texts(&state);
+    for name in [
+        "Clock",
+        "Greeting",
+        "Widgets",
+        "App names",
+        "Remote battery",
+    ] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    // The language and the setup are about all of Splendid: they are in System.
+    assert!(!on_screen.iter().any(|t| t == "Language"));
+    let system = crate::settings_hub::ids(crate::state::SYSTEM_SECTION);
+    assert!(system.contains(&4) && system.contains(&crate::state::RUN_SETUP_ROW));
+
+    // Widgets opens its page, and Back returns to its row, then to Home screen's.
+    state.focus = Target::Setting(WIDGETS_ROW);
+    state.activate();
+    assert_eq!(
+        state.settings_level,
+        SettingsLevel::Widgets(crate::widgets::SettingsPage::Root)
+    );
+    assert_eq!(state.focus, Target::WidgetRow(0));
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.section, HOME_SCREEN_SECTION);
+    assert_eq!(state.focus, Target::Setting(WIDGETS_ROW));
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Root);
+    assert_eq!(state.focus, Target::Sidebar(HOME_SCREEN_SECTION));
+
+    // The remote's battery after the date: OK goes through its choices and saves each.
+    state.activate();
+    state.focus = Target::Setting(REMOTE_BATTERY_ROW);
+    assert_eq!(state.preferences.remote_battery, RemoteBattery::Low);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.remote_battery, RemoteBattery::Always);
+    assert!(texts(&state).iter().any(|t| t == "Always"));
+    // Right opens a page, never changes a value.
+    assert!(
+        state
+            .direction(Direction::Right, &controls(&state))
+            .is_empty()
+    );
+    assert_eq!(state.preferences.remote_battery, RemoteBattery::Always);
+}
+
+#[test]
+fn media_gathers_stacks_continue_watching_and_playback() {
+    use crate::state::{
+        MEDIA_SECTION, SECTION_ORDER, STACKS_ROW, STACKS_SECTION, SYSTEM_SECTION, SettingsLevel,
+    };
+    let mut state = ready();
+    state.open(2);
+    // Stacks is no longer a section of its own: it is with the rest of what you watch.
+    assert!(SECTION_ORDER.contains(&MEDIA_SECTION) && !SECTION_ORDER.contains(&STACKS_SECTION));
+    state.focus = Target::Sidebar(MEDIA_SECTION);
+    state.activate();
+    assert_eq!(state.focus, Target::Setting(STACKS_ROW));
+    assert_eq!(
+        crate::settings_hub::ids(MEDIA_SECTION),
+        vec![STACKS_ROW, 15, 14]
+    );
+    let on_screen = texts(&state);
+    for name in ["Stacks", "Continue watching", "Playback"] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    let system = crate::settings_hub::ids(SYSTEM_SECTION);
+    assert!(!system.contains(&14) && !system.contains(&15));
+
+    // Stacks opens its list; a stack's page returns to the list, and the list to its row.
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.section, STACKS_SECTION);
+    assert_eq!(state.focus, Target::StackRow(0));
+    let add = Target::StackRow(state.preferences.stacks.len());
+    state.focus = add.clone();
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::StackAdd);
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.focus, add);
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.section, MEDIA_SECTION);
+    assert_eq!(state.focus, Target::Setting(STACKS_ROW));
+    // Left from the list goes back the same way.
+    state.activate();
+    state.direction(Direction::Down, &controls(&state));
+    state.direction(Direction::Left, &controls(&state));
+    if state.focus == Target::SettingsBack {
+        state.activate();
+    }
+    assert_eq!(state.focus, Target::Setting(STACKS_ROW));
+
+    // Continue watching and Playback open from here and return to their rows.
+    for (row, level) in [(15, SettingsLevel::Watching), (14, SettingsLevel::Playback)] {
+        state.focus = Target::Setting(row);
+        state.activate();
+        assert_eq!(state.settings_level, level);
+        state.back();
+        assert_eq!(state.settings_level, SettingsLevel::Section);
+        assert_eq!(state.section, MEDIA_SECTION);
+        assert_eq!(state.focus, Target::Setting(row));
+    }
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Root);
+    assert_eq!(state.focus, Target::Sidebar(MEDIA_SECTION));
+}
+
+#[test]
+fn the_tv_section_holds_the_tvs_pages_and_each_returns_to_its_row() {
+    use crate::home_care::TvPage;
+    use crate::state::{
+        APPS_ROW, PICTURE_ROW, POWER_ROW, SCREEN_CARE_ROW, SECTION_ORDER, SYSTEM_SECTION,
+        SettingsLevel, TV_SECTION,
+    };
+    let mut state = ready();
+    state.open(2);
+    assert!(SECTION_ORDER.contains(&TV_SECTION));
+    state.focus = Target::Sidebar(TV_SECTION);
+    state.activate();
+    // The TV's own settings come first; set-once care closes the list.
+    assert_eq!(state.focus, Target::Setting(PICTURE_ROW));
+    let on_screen = texts(&state);
+    for name in [
+        "Picture and sound",
+        "Power",
+        "Game",
+        "Remote buttons",
+        "Ambient light",
+        "Screen time",
+        "Privacy",
+        "Screen care",
+    ] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    // Nothing of the TV is left in System.
+    let system = crate::settings_hub::ids(SYSTEM_SECTION);
+    assert!(
+        crate::settings_hub::ids(TV_SECTION)
+            .iter()
+            .all(|row| !system.contains(row))
+    );
+
+    // Picture and sound reads the TV when it opens, and Back returns to its row.
+    assert_eq!(state.activate(), vec![Effect::Tv(None)]);
+    assert_eq!(state.settings_level, SettingsLevel::Tv(TvPage::Picture));
+    state.tv = Some(crate::tv_controls::demo());
+    let on_screen = texts(&state);
+    assert!(on_screen.iter().any(|t| t == "OLED light"));
+    assert!(on_screen.iter().any(|t| t == "SOUND"));
+    assert!(!on_screen.iter().any(|t| t == "Sleep timer"));
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.focus, Target::Setting(PICTURE_ROW));
+
+    // Power holds the TV's timer and Splendid's idle power-off side by side, then what
+    // happens now; restarting asks twice.
+    state.focus = Target::Setting(POWER_ROW);
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::Tv(TvPage::Power));
+    let on_screen = texts(&state);
+    for name in [
+        "Sleep timer",
+        "Turn TV off when idle",
+        "Quick Start+",
+        "NOW",
+    ] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::TvRow(1));
+    assert_eq!(state.preferences.idle_off_hours, 0);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.idle_off_hours, 1);
+    state.focus = Target::TvRow(4);
+    assert!(state.activate().is_empty());
+    assert!(matches!(
+        state.activate().as_slice(),
+        [Effect::Tv(Some(change))] if change.id == "tv.restart"
+    ));
+    state.back();
+    assert_eq!(state.focus, Target::Setting(POWER_ROW));
+
+    state.focus = Target::Setting(SCREEN_CARE_ROW);
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::Tv(TvPage::ScreenCare));
+    let on_screen = texts(&state);
+    for name in ["Screen shift", "Pixel shift on Home", "Panel hours"] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    state.back();
+    assert_eq!(state.focus, Target::Setting(SCREEN_CARE_ROW));
+
+    // Apps is Splendid's own, in System: it asks the TV nothing, and opens on the apps in
+    // memory.
+    open_menu_row(&mut state, APPS_ROW);
+    assert_eq!(state.section, SYSTEM_SECTION);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.settings_level, SettingsLevel::Tv(TvPage::Apps));
+    let on_screen = texts(&state);
+    for name in ["Apps in memory", "Keep apps ready", "Memory for ready apps"] {
+        assert!(on_screen.iter().any(|t| t == name), "{name}");
+    }
+    assert_eq!(state.activate(), vec![Effect::Running(None)]);
+    state.back();
+    assert_eq!(state.focus, Target::TvRow(0));
+    state.back();
+    assert_eq!(state.settings_level, SettingsLevel::Section);
+    assert_eq!(state.focus, Target::Setting(APPS_ROW));
+}
+
+#[test]
+fn splendid_as_home_holds_the_power_on_rows_when_the_tv_has_root() {
+    use crate::state::{
+        HOME_AUTO_LAUNCH_ROW, HOME_BLOCK_UPDATES_ROW, HOME_WAKE_ROW, SettingsLevel,
+    };
+    let mut state = ready();
+    open_menu_row(&mut state, 12);
+    // The TV's updates are read each time the page opens.
+    assert_eq!(state.activate(), vec![Effect::Tv(None)]);
+    assert_eq!(state.settings_level, SettingsLevel::HomeTakeover);
+    // Without root there is nothing to switch at power on.
+    assert_eq!(
+        state.home_rows(),
+        vec![0, 1, 2, 3, HOME_BLOCK_UPDATES_ROW, 4]
+    );
+    let shown = |state: &State, row: usize| {
+        controls(state)
+            .iter()
+            .any(|c| c.target == Target::HomeRow(row))
+    };
+    for _ in 0..8 {
         state.direction(Direction::Down, &controls(&state));
     }
-    assert_eq!(state.focus, Target::Setting(10));
+    assert_eq!(state.focus, Target::HomeRow(4));
+    assert!(!shown(&state, HOME_WAKE_ROW));
+
+    // With root they sit above the server row, under their own heading, and no rows overlap.
+    state.root = Some(Default::default());
+    state.focus = Target::HomeRow(0);
+    let mut order = vec![];
+    for _ in 0..9 {
+        if let Target::HomeRow(row) = state.focus {
+            order.push(row);
+        }
+        let rows: Vec<_> = controls(&state)
+            .into_iter()
+            .filter(|c| matches!(c.target, Target::HomeRow(_)))
+            .collect();
+        for (i, a) in rows.iter().enumerate() {
+            for b in &rows[i + 1..] {
+                let apart = a.rect.y + a.rect.h <= b.rect.y || b.rect.y + b.rect.h <= a.rect.y;
+                assert!(apart, "{:?} and {:?} overlap", a.target, b.target);
+            }
+        }
+        state.direction(Direction::Down, &controls(&state));
+        state.scroll = state.scroll_goal;
+    }
+    order.dedup();
+    assert_eq!(
+        order,
+        vec![
+            0,
+            1,
+            2,
+            3,
+            HOME_WAKE_ROW,
+            HOME_AUTO_LAUNCH_ROW,
+            HOME_BLOCK_UPDATES_ROW,
+            4
+        ]
+    );
+    let on_screen = texts(&state);
+    assert!(on_screen.iter().any(|t| t == "AT POWER ON"));
+    assert!(on_screen.iter().any(|t| t == "Open Splendid at power on"));
+
+    // OK switches them through the root helper.
+    state.focus = Target::HomeRow(HOME_WAKE_ROW);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Root(Some(crate::platform::RootSet::Wake(true)))]
+    );
+    state.focus = Target::HomeRow(HOME_AUTO_LAUNCH_ROW);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Root(Some(
+            crate::platform::RootSet::HomeAutoLaunch(false)
+        ))]
+    );
+    // Blocking the TV's updates keeps root, and Splendid as Home with it: it is here too.
+    state.tv = Some(crate::tv_controls::demo());
+    state.focus = Target::HomeRow(HOME_BLOCK_UPDATES_ROW);
+    assert!(texts(&state).iter().any(|t| t == "Block TV updates"));
+    assert!(matches!(
+        state.activate().as_slice(),
+        [Effect::Tv(Some(change))] if change.id == "tv.block_updates"
+    ));
+    // System no longer repeats them, nor a second way to LG's Home.
+    let system = crate::settings_hub::ids(crate::state::SYSTEM_SECTION);
+    assert!(!system.iter().any(|row| [7, 9, 10].contains(row)));
+}
+
+#[test]
+fn open_lg_home_now_works_as_an_app_and_as_home() {
+    let mut state = ready();
+    // Opened as an app: LG's Home is an app like any other.
+    state.focus = Target::HomeRow(3);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch("com.webos.app.home".into())]
+    );
+    // As Home, LG's Home is under Splendid: the supervisor lets it through for now.
+    state.safety = Some(crate::safety_link::SafetyStatus {
+        mounted: true,
+        ..Default::default()
+    });
+    assert_eq!(state.activate(), vec![Effect::Safety("lg-home")]);
 }
 
 #[test]
 fn tv_status_page_lists_every_row_and_returns_to_its_row() {
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(crate::state::TV_STATUS_ROW);
+    open_menu_row(&mut state, crate::state::TV_STATUS_ROW);
     state.telemetry = Some(splendid_protocol::Telemetry {
         cpu_percent: Some(28.),
         temperature_c: Some(60.),
@@ -6017,10 +6479,7 @@ fn tv_status_page_lists_every_row_and_returns_to_its_row() {
 #[test]
 fn remote_buttons_page_picks_what_a_button_opens() {
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(crate::state::REMOTE_BUTTONS_ROW);
+    open_menu_row(&mut state, crate::state::REMOTE_BUTTONS_ROW);
     state.inventory.apps = vec![
         crate::model::App::new("org.jellyfin.webos", "Jellyfin"),
         crate::model::App::new("com.webos.app.hdmi2", "HDMI 2"),
@@ -6138,7 +6597,7 @@ fn remote_buttons_status_is_read_only_while_the_page_is_open() {
     crate::remote_buttons::tick(&mut state, Some(&run), &mut at);
     assert!(state.remote_status.is_none(), "closed: nothing read");
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::TV_SECTION;
     state.settings_level = crate::state::SettingsLevel::RemoteButtons;
     crate::remote_buttons::tick(&mut state, Some(&run), &mut at);
     let status = state.remote_status.clone().unwrap();
@@ -6167,10 +6626,7 @@ fn privacy_status_reads_the_blocker_alone_too() {
 #[test]
 fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(crate::state::PRIVACY_ROW);
+    open_menu_row(&mut state, crate::state::PRIVACY_ROW);
     let shows = |state: &State, wanted: &str| {
         scene(state)
             .draw
@@ -6223,12 +6679,37 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     assert_eq!(state.focus, Target::PrivacyRow(crate::privacy::ROWS - 1));
     assert!(state.activate().is_empty());
     assert!(state.setup.is_none());
-    state.focus = Target::PrivacyRow(5);
+    let row = |id: &str| {
+        Target::PrivacyRow(
+            crate::privacy::rows()
+                .iter()
+                .position(|s| s.id == id)
+                .unwrap(),
+        )
+    };
+    state.focus = row("privacy.status");
     assert_eq!(state.activate(), vec![Effect::Tv(None)]);
 
+    // LG's own switches for its ads and tips sit with the ad blocker: they show what the TV
+    // has, and OK changes it on the TV.
+    assert!(shows(&state, "ADS AND TIPS"));
+    assert!(shows(&state, "LG ads and promotions") && shows(&state, "Smart Tips"));
+    state.focus = row("tv.promotions");
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Tv(Some(crate::tv_controls::Change {
+            id: "tv.promotions",
+            value: json!(true),
+        }))]
+    );
+    // They are on no other page.
+    assert!(crate::home_care::TvPage::ALL.into_iter().all(|page| {
+        splendid_protocol::settings::on_page(page.schema())
+            .all(|s| s.id != "tv.promotions" && s.id != "tv.smart_tips")
+    }));
+
     // The ad blocker is off until asked for; its note follows the helper's status.
-    assert!(shows(&state, "AD BLOCKER"));
-    state.focus = Target::PrivacyRow(4);
+    state.focus = row("privacy.blocker");
     assert!(!state.preferences.privacy.blocker);
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(state.preferences.privacy.blocker);
@@ -6273,10 +6754,7 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
 #[test]
 fn game_page_sets_moonlight_and_points_to_the_server_page() {
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(crate::state::GAME_ROW);
+    open_menu_row(&mut state, crate::state::GAME_ROW);
     let shows = |state: &State, wanted: &str| {
         scene(state)
             .draw
@@ -6355,10 +6833,7 @@ fn the_launcher_never_reads_the_game_inputs_settings() {
 fn ambient_light_page_reads_when_opened_and_shows_hue_sync_once_it_answers() {
     use crate::tv_controls::{Change, TvState};
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(crate::state::AMBIENT_ROW);
+    open_menu_row(&mut state, crate::state::AMBIENT_ROW);
     let shows = |state: &State, wanted: &str| {
         scene(state)
             .draw
@@ -6431,10 +6906,7 @@ fn ambient_light_page_reads_when_opened_and_shows_hue_sync_once_it_answers() {
 #[test]
 fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Section;
-    state.focus = Target::Setting(crate::state::SCREEN_TIME_ROW);
+    open_menu_row(&mut state, crate::state::SCREEN_TIME_ROW);
     state.inventory.apps = vec![
         crate::model::App::new("org.jellyfin.webos", "Jellyfin"),
         crate::model::App::new("com.webos.app.hdmi2", "HDMI 2"),
@@ -6465,9 +6937,12 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
         crate::state::SettingsLevel::ScreenTime
     );
     assert_eq!(state.focus, Target::ScreenTimeRow(0));
-    // No bedtime, no apps: their follow-on rows stay away.
-    assert_eq!(rows(&state), 7);
+    // No bedtime, no apps: their follow-on rows stay away. Record watch time, which the limits
+    // are counted with, closes the page.
+    assert_eq!(rows(&state), 8);
     assert!(shows(&state, "SCREEN TIME") && shows(&state, "APPS"));
+    assert!(shows(&state, "WATCH TIME") && shows(&state, "Record watch time"));
+    assert_eq!(row(&state, "home.watch_time"), 7);
     assert!(!shows(&state, "Bedtime ends"));
 
     // The switch brings Record watch time with it, and says so.
@@ -6516,7 +6991,7 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
     }
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(state.preferences.screen_time.bedtime, "21:30");
-    assert_eq!(rows(&state), 8);
+    assert_eq!(rows(&state), 9);
     assert!(shows(&state, "Bedtime ends") && shows(&state, "07:00"));
 
     // An app: the inputs, then the TV's apps by name, without Splendid.
@@ -6544,7 +7019,7 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
     assert_eq!(state.preferences.screen_time.app_1, "org.jellyfin.webos");
     assert_eq!(state.focus, Target::ScreenTimeRow(app_row));
     // Its time and what happens at its limit come in.
-    assert_eq!(rows(&state), 10);
+    assert_eq!(rows(&state), 11);
     assert!(shows(&state, "Jellyfin") && shows(&state, "App 1 each day"));
     assert!(shows(&state, "Go to Home"));
     // "Then" lists carry their page's sense.
@@ -6573,6 +7048,11 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
         ..Default::default()
     });
     assert!(shows(&state, "Paused: Record watch time is off"));
+    // Record watch time is switched on this page too.
+    state.focus = Target::ScreenTimeRow(row(&state, "home.watch_time"));
+    assert!(state.preferences.watch_time);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.watch_time);
 
     state.back();
     assert_eq!(state.focus, Target::Setting(crate::state::SCREEN_TIME_ROW));
@@ -6597,7 +7077,7 @@ fn screen_time_status_is_read_only_while_its_page_is_open() {
     crate::screen_time::tick(&mut state, Some(&run), &mut at);
     assert!(state.screen_time_status.is_none(), "closed: nothing read");
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::TV_SECTION;
     state.settings_level = crate::state::SettingsLevel::Pick("screen_time.app_2");
     crate::screen_time::tick(&mut state, Some(&run), &mut at);
     let status = state.screen_time_status.clone().unwrap();
@@ -6610,12 +7090,11 @@ fn screen_time_status_is_read_only_while_its_page_is_open() {
 fn service_menu_opens_only_once_allowed_and_confirmed() {
     use crate::tv_controls::Change;
     let mut state = ready();
-    state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
-    state.settings_level = crate::state::SettingsLevel::Tv;
+    // Its row is in System, under ADVANCED.
+    let entry = Target::Setting(crate::state::SERVICE_MENU_ROW);
+    open_menu_row(&mut state, crate::state::SERVICE_MENU_ROW);
+    assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.tv = Some(crate::tv_controls::demo());
-    let entry = crate::home_care::tv_page_rows() - 1;
-    state.focus = Target::TvRow(entry);
     let shows = |state: &State, wanted: &str| {
         scene(state)
             .draw
@@ -6624,7 +7103,8 @@ fn service_menu_opens_only_once_allowed_and_confirmed() {
     };
     let notice = |state: &State| state.notice.as_ref().map(|(t, _)| t.clone());
     assert!(shows(&state, "Service menu") && shows(&state, "Closed"));
-    assert!(state.activate().is_empty());
+    // Opening the page reads what this TV has of LG's menus.
+    assert_eq!(state.activate(), vec![Effect::Tv(None)]);
     assert_eq!(
         state.settings_level,
         crate::state::SettingsLevel::ServiceMenu
@@ -6704,8 +7184,8 @@ fn service_menu_opens_only_once_allowed_and_confirmed() {
     assert!(state.activate().is_empty());
 
     state.back();
-    assert_eq!(state.settings_level, crate::state::SettingsLevel::Tv);
-    assert_eq!(state.focus, Target::TvRow(entry));
+    assert_eq!(state.settings_level, crate::state::SettingsLevel::Section);
+    assert_eq!(state.focus, entry);
     assert!(shows(&state, "Allowed"));
 }
 
@@ -6897,6 +7377,31 @@ fn screensaver_page_sets_style_and_brightness_and_previews() {
     state.back();
     assert!(!state.saver_showing());
     assert_eq!(state.settings_level, SettingsLevel::Screensaver);
+    // LG's own screen saver has its rows here too, under its heading: whether it comes over a
+    // video wallpaper, and starting it now, which is the TV's to do with nothing read first.
+    assert!(shows(&state, "LG'S SCREEN SAVER"));
+    state.focus = Target::SaverRow(4);
+    assert!(state.preferences.tv_saver_handoff);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.preferences.tv_saver_handoff);
+    state.focus = Target::SaverRow(5);
+    assert!(state.tv.is_none());
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Tv(Some(crate::tv_controls::Change::screen_saver()))]
+    );
+    // The rows are the schema's Screensaver page in order.
+    let page: Vec<&str> =
+        splendid_protocol::settings::on_page(splendid_protocol::settings::Page::Screensaver)
+            .map(|s| s.id)
+            .collect();
+    let rows: Vec<&str> = (0..crate::screensaver::ROWS)
+        .map(|i| crate::screensaver::row(i).id)
+        .collect();
+    assert_eq!(page, rows);
+    assert!(crate::home_care::TvPage::ALL.into_iter().all(|page| {
+        splendid_protocol::settings::on_page(page.schema()).all(|s| !rows.contains(&s.id))
+    }));
     // Not on screen (from the server page while an app is in front): refused.
     state.on_screen = false;
     let preview = splendid_protocol::settings::find("appearance.saver_preview").unwrap();
@@ -6925,8 +7430,8 @@ fn saver_preferences_are_kept_sane() {
     );
 }
 
-/// Settings › Splendid as Home › Splendid server: finds a server, asks it, shows the code, and
-/// takes the request back on Back; once connected it offers Disconnect (two OKs).
+/// Settings › System › Splendid as Home › Splendid server: finds a server, asks it, shows the
+/// code, and takes the request back on Back; once connected it offers Disconnect (two OKs).
 #[test]
 fn splendid_server_page_pairs_from_the_tv() {
     use crate::server_link::{Board, Found};
@@ -7093,7 +7598,7 @@ fn jellyfin_sign_in_from_continue_watching_adds_no_rows_and_comes_back() {
     use crate::state::SettingsLevel;
     let mut state = ready();
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::MEDIA_SECTION;
     state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::JELLYFIN));
     assert_eq!(state.activate(), vec![Effect::JellyfinDiscover]);
     assert_eq!(state.settings_level, SettingsLevel::JellyfinLink);
@@ -7166,7 +7671,7 @@ fn signing_out_of_jellyfin_on_continue_watching_drops_its_titles() {
     crate::continue_watching::rebuild(&mut state);
     assert_eq!(state.continue_items.len(), 1);
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::MEDIA_SECTION;
     state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::JELLYFIN));
     // First OK asks to confirm; the second signs out.
     assert!(state.activate().is_empty());
@@ -7182,7 +7687,7 @@ fn continue_watching_page_offers_the_jellyfin_sign_in() {
     use crate::state::SettingsLevel;
     let mut state = ready();
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::MEDIA_SECTION;
     state.settings_push(SettingsLevel::Watching, Target::WatchingRow(row::ON));
     let targets: Vec<_> = controls(&state)
         .into_iter()
@@ -7580,7 +8085,7 @@ fn the_unwanted_check_follows_the_helpers_board_and_keeps_focus() {
     let mut state = ready();
     state.safety = Some(Default::default());
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::TV_SECTION;
     state.settings_level = crate::state::SettingsLevel::Privacy;
     let mut at = None;
     // Shown: a fresh look is asked for, and the board read.
@@ -7663,8 +8168,7 @@ fn the_text_caret_blinks_only_while_a_field_is_typed_in() {
     let mut state = ready();
     assert_eq!(state.caret_shown(), None);
     assert_eq!(state.caret_wake(), None);
-    state.open(2);
-    state.focus = Target::Setting(6);
+    open_menu_row(&mut state, 6);
     state.direction(Direction::Right, &controls(&state));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::GreetingName);

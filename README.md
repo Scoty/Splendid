@@ -19,13 +19,13 @@ an add-on system, a TV status widget, TV controls, a remote debugging server and
   up to three unfinished titles of that app, in the app's own order (watched last first). Litefin,
   Jellyfin, Plex and YouTube say what is unfinished; apps that do not (Netflix, GeForce NOW…) get
   no row. Litefin's titles come from your Jellyfin server once Splendid is signed in there
-  (Settings › System › Continue watching). Optionally sign in to YouTube to add what you watched
+  (Settings › Media › Continue watching). Optionally sign in to YouTube to add what you watched
   on your other devices.
 - Live video wallpapers (Apple and Amazon aerials, played in hardware) or photos.
 - One accent colour or gradient across the launcher and both players; fonts and UI resolution.
 - A short setup on first start: language, navigation sounds, greeting, clock, weather place, Home
   Assistant, your favorite apps, Splendid as Home and privacy. Run it again any time from
-  Settings › General.
+  Settings › System.
 - A greeting, the clock, and widgets: weather (Open-Meteo), **TV status** (CPU, memory, SoC
   temperature, OLED panel hours, uptime, storage wear), Home Assistant, **Home climate** (rooms,
   heating and air), HDMI preview, crypto. Settings › System › TV status shows all of it, per
@@ -63,13 +63,16 @@ HDMI preview are add-ons: switch off what you do not use and Splendid stops star
 
 **TV controls** (from GlassHouse, in Splendid's style)
 
-OLED light, energy saving, sound output, sleep timer, screen shift and logo luminance (OLED care),
-panel hours, Quick Start+, LG's ads and promotions, Smart Tips, blocking firmware updates, screen
-off, the screen saver, restart and power off, under Settings › System › TV controls. The picture
-mode is LG's own: Home's TV settings button opens LG's picture settings, which know this TV's modes
-and the ones you saved; the server page and Home Assistant only read out the mode in use.
+Settings › TV holds them by what they are for: **Picture and sound** (OLED light, energy saving,
+sound output), **Power** (sleep timer, Quick Start+, screen off, restart and power off) and
+**Screen care** (screen shift, logo luminance and panel hours). LG's ads and promotions and Smart
+Tips are on its Privacy page, LG's screen saver is with Splendid's under Settings › Appearance ›
+Screensaver, and blocking firmware updates is under Settings › System › Splendid as Home. The
+picture mode is LG's own: Home's TV settings button opens LG's picture settings, which know this
+TV's modes and the ones you saved; the server page and Home Assistant only read out the mode in
+use.
 
-Its **Service menu** page opens LG's own service menus, In Start (diagnostics, power-on hours,
+Settings › System › **Service menu** opens LG's own service menus, In Start (diagnostics, power-on hours,
 error logs, OLED panel care) and EZ Adjust (hardware and Tool Options), and switches LG's lock that
 cuts the menu down. Changes made there can harm the TV, so it takes two confirmations: Allow
 opening must be on (it is off until you turn it on), and each open asks once more, on the TV and
@@ -97,14 +100,14 @@ on the server page alike. LG then asks for its PIN, often 0413. Needs root.
 
 The Magic Remote's app buttons (Netflix, Prime Video, Disney+, LG Channels, Rakuten TV, Movies),
 Guide, Home Hub and ? (pressed or held) can open Splendid, the input list, Live TV, an HDMI input
-or any app on the TV, and all but ? can do nothing, under Settings › System › Remote buttons or
+or any app on the TV, and all but ? can do nothing, under Settings › TV › Remote buttons or
 from the server page. Splendid changes them in LG's own settings and puts LG's back when you
 choose "As LG has it" or remove it. Needs root and webOS 11; a TV with the older key handling says
 so and is left as it is.
 
 **Privacy** (also from GlassHouse)
 
-Settings › System › Privacy keeps what LG collects off: viewing information (Live Plus and screen
+Settings › TV › Privacy keeps what LG collects off: viewing information (Live Plus and screen
 content recognition), ad tracking, usage reports, and LG's log uploads, which its menus don't
 show. LG turns some of these on again by itself, so Splendid checks after each switch-on and
 hourly. The page shows what is on now. It never turns anything on: that is for LG's menus, where
@@ -129,7 +132,7 @@ The server page's Game tab shows what the HDMI input on screen sends (frame rate
 range, ALLM, HDR, whether Game Optimizer is on) and changes LG's Game Optimizer for it while you
 play: genre, Boost, VRR & G-Sync, FreeSync, ALLM, dark room mode, the stabilizers and AI Game
 Sound. A change LG's own menu would grey out is refused. New in Splendid: Game Optimizer for
-Moonlight (Settings › System › Game, also on the server page) switches the picture to LG's Game
+Moonlight (Settings › TV › Game, also on the server page) switches the picture to LG's Game
 Optimizer while Moonlight streams and puts your picture mode back after. Needs root.
 
 **Screensavers** (also from GlassHouse)
@@ -146,7 +149,7 @@ while Splendid is on screen; LG's screen saver itself is left as it is.
 
 **Ambient light** (also from GlassHouse)
 
-Settings › System › Ambient light, and the server page, switch lights that follow the picture on
+Settings › TV › Ambient light, and the server page, switch lights that follow the picture on
 and off: PicCap (the Homebrew Channel's screen capture for a Hyperion server) and LG's Philips Hue
 Sync app, with Hue Sync's own settings (mode, intensity, brightness, background lights, starting
 with the TV) and whether its bridge is connected. Starting Hue Sync is checked and sent again
@@ -155,7 +158,7 @@ never asked. Needs root.
 
 **Screen time** (also from GlassHouse)
 
-Settings › System › Screen time, and the server page, set a daily limit for everything on screen,
+Settings › TV › Screen time, and the server page, set a daily limit for everything on screen,
 a bedtime, and limits for up to three apps or inputs (live TV, an HDMI port). Five minutes before
 a limit the TV says so; a minute after it, it switches off, turns the screen off, goes Home (for
 an app) or only warns, as chosen. Switched back on while the limit still holds, the TV says so and
@@ -181,7 +184,7 @@ and its health, through MQTT discovery, with TLS if you want it. See
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/title-ratings.jpg" alt="Title page with MDBList ratings"></td>
-    <td width="50%"><img src="docs/screenshots/playback.jpg" alt="Settings › System › Playback"></td>
+    <td width="50%"><img src="docs/screenshots/playback.jpg" alt="Settings › Media › Playback"></td>
   </tr>
 </table>
 
@@ -277,7 +280,7 @@ More in [development.md](development.md), [docs/ARCHITECTURE.md](docs/ARCHITECTU
 
 - No analytics, no accounts, no ads. The TV status widget and the remote server read the TV's own
   numbers and send them nowhere you did not set up.
-- Watch time (for the server's Metrics) is off unless you turn on Settings › System › TV controls
+- Watch time (for the server's Metrics) is off unless you turn on Settings › TV › Screen time
   › Record watch time. It stays on the TV, readable by root alone, and turning it off deletes it.
 - Continue watching keeps its record on the TV: which apps were in front and when, and the YouTube
   videos this TV played (ids and positions). Titles and thumbnails come from YouTube's public pages;

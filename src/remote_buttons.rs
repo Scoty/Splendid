@@ -1,4 +1,4 @@
-//! Settings › System › Remote buttons: what the Magic Remote's app buttons, Guide, Home Hub and
+//! Settings › TV › Remote buttons: what the Magic Remote's app buttons, Guide, Home Hub and
 //! ? open. The choices are preferences (`remote_keys`, in the shared settings schema); the root
 //! helper writes them into LG's own settings and keeps them there (helper/src/remote_keys.rs),
 //! and publishes how it went in `remote-keys.json` in the run directory.

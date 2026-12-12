@@ -1,4 +1,4 @@
-//! Settings › System › Screen time: the limits on the right (lists open from them), today's time
+//! Settings › TV › Screen time: the limits on the right (lists open from them), today's time
 //! on the left.
 use super::settings_art::Art;
 use super::*;
@@ -11,7 +11,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Screen time",
         &summary,
         MAX_HEIGHT,

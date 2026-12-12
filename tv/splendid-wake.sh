@@ -3,7 +3,7 @@
 # 70-splendid-autostart never runs after the power button. This watches the
 # power state and opens Splendid each time the TV comes back to Active.
 # LG system apps are not changed.
-# Installed and switched by Splendid Settings › System › Root features.
+# Installed and switched by Splendid Settings › System › Splendid as Home.
 # Disable: touch /var/lib/webosbrew/splendid-autostart-disabled
 if [ -z "$SPLENDID_WAKE_CHILD" ]; then
   # In a scope of its own: started from a hook or the Homebrew Channel, it would otherwise sit in

@@ -1,4 +1,4 @@
-//! Settings › System › Screen time: a daily limit, a bedtime and limits for up to three apps.
+//! Settings › TV › Screen time: a daily limit, a bedtime and limits for up to three apps.
 //! They are preferences (`screen_time`, in the shared settings schema); the root helper keeps
 //! them (helper/src/screen_time.rs), counted from Record watch time, and publishes today's time
 //! in `screen-time.json` in the run directory.
@@ -56,7 +56,8 @@ pub fn tick(state: &mut State, run: Option<&Path>, at: &mut Option<Instant>) {
 }
 
 /// The page's rows, in the schema's order: "Bedtime ends" only with a bedtime, an app's time
-/// only with an app chosen, what happens at an app's limit only with one.
+/// only with an app chosen, what happens at an app's limit only with one. Record watch time,
+/// which the limits are counted with, is the last.
 pub fn rows(state: &State) -> Vec<&'static Setting> {
     let limits = &state.preferences.screen_time;
     let apps = [&limits.app_1, &limits.app_2, &limits.app_3];

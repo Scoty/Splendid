@@ -44,8 +44,8 @@ How it works (`src/addons.rs`):
   (`inbox/played-off`).
   While it is on, Jellyfin's Resume and Plex's On Deck rows are folded into it. Litefin keeps its
   list on the Jellyfin server and shares it with no other app, so Splendid reads it from the
-  server: Settings › System › Continue watching › Your Jellyfin server signs in with Quick Connect
-  (the same sign-in as Stacks, but it adds no rows to Home) and signs out again. Settings › System
+  server: Settings › Media › Continue watching › Your Jellyfin server signs in with Quick Connect
+  (the same sign-in as Stacks, but it adds no rows to Home) and signs out again. Settings › Media
   › Continue watching also offers an optional YouTube sign-in (`src/youtube_account.rs`): the
   account's watch history from every device, read the way the TV's YouTube app reads it (a
   google.com/device code; the app's OAuth client is read from youtube.com/tv at sign-in and is
@@ -55,7 +55,7 @@ How it works (`src/addons.rs`):
   switched-off add-on cannot be placed, and video wallpapers fall back to a photo.
 
 Playback options for the Jellyfin add-on (player, skipping, ratings) are in
-Settings › System › Playback.
+Settings › Media › Playback.
 
 The Home Assistant add-on's tab groups what it finds into panels (`src/smart_panels.rs`), built
 once per state update from the entities and the device registry:

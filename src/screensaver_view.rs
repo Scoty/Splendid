@@ -1,5 +1,6 @@
-//! Settings › Appearance › Screensaver: when it starts, which style, how bright, how long, and a
-//! preview. The left glass shows the chosen style live; Random takes each in turn.
+//! Settings › Appearance › Screensaver: when it starts, which style, how bright, and a preview;
+//! then LG's own screen saver. The left glass shows the chosen style live; Random takes each in
+//! turn.
 use super::*;
 use crate::saver::Style;
 use crate::screensaver::{self, ROWS};
@@ -16,7 +17,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
     let notes: Vec<String> = (0..ROWS).map(|i| screensaver::note(state, i)).collect();
     let entries = (0..ROWS)
         .map(|i| Entry {
-            heading: (i == ROWS - 1).then_some("TRY IT"),
+            heading: screensaver::row(i).group,
             target: Target::SaverRow(i),
             content: CellContent {
                 name: screensaver::row(i).name,

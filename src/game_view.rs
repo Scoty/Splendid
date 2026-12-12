@@ -1,4 +1,4 @@
-//! Settings › System › Game: Moonlight in Game Optimizer, and where LG's Game Optimizer is.
+//! Settings › TV › Game: Moonlight in Game Optimizer, and where LG's Game Optimizer is.
 use super::settings_art::Art;
 use super::*;
 
@@ -10,7 +10,7 @@ pub(super) fn render(out: &mut Scene, state: &State, assets: &Assets) {
         out,
         state,
         assets,
-        Art::System,
+        Art::for_section(state.section),
         "Game",
         &summary,
         MAX_HEIGHT,

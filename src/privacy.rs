@@ -1,11 +1,12 @@
-//! Settings › System › Privacy: what LG collects (viewing information, ad tracking, usage
+//! Settings › TV › Privacy: what LG collects (viewing information, ad tracking, usage
 //! reports, log uploads), each as LG has it or kept off. The choices are preferences in the
 //! shared settings schema; the root helper keeps them off (helper/src/privacy.rs) and says how
 //! it went in `privacy.json` in the run directory. The ad blocker is the helper's too
 //! (helper/src/adblock.rs, `adblock.json`). "On now" is read from the TV each time the page
 //! opens (`settings::tv`, as root). Unwanted apps are the helper's too (helper/src/unwanted.rs):
 //! "Block unwanted apps" is a preference, "Found on this TV" opens the setup's check alone
-//! (`src/unwanted.rs`).
+//! (`src/unwanted.rs`). LG's own switches for its promotions and Smart Tips are here too, with
+//! the ad blocker: they are the TV's settings, read and changed like the TV controls.
 use crate::state::{Effect, State};
 use serde::Deserialize;
 use splendid_protocol::settings::{self, Kind as SettingKind, Page, Setting, privacy::Kind};
@@ -13,9 +14,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// The page's rows: the four kinds, the ad blocker, "On now", then Block unwanted apps and
-/// Found on this TV.
-pub const ROWS: usize = 8;
+/// The page's rows: the four kinds, the ad blocker with LG's own switches for its ads and
+/// tips, "On now", then Block unwanted apps and Found on this TV.
+pub const ROWS: usize = 10;
 /// "Found on this TV".
 pub const UNWANTED: &str = "privacy.unwanted";
 
@@ -78,6 +79,10 @@ pub fn activate(state: &mut State, row: usize) -> Vec<Effect> {
     }
     if matches!(setting.kind, SettingKind::Info) {
         return vec![Effect::Tv(None)];
+    }
+    // LG's own switches for its ads and tips are the TV's to change.
+    if setting.tv_control() {
+        return state.tv_setting_activate(setting, &crate::state::Target::PrivacyRow(row));
     }
     crate::shared_settings::activate(state, setting)
 }

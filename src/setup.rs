@@ -1,7 +1,7 @@
 //! Setup: a few questions over Home (language, navigation sounds, greeting, clock, weather
 //! place, Home Assistant, favorite apps, Splendid as Home, privacy and unwanted apps).
 //! It opens on the first start, when there is no settings file yet, and again from Settings ›
-//! General › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
+//! System › Run setup again. Every answer is saved as it is chosen, like in Settings, so a
 //! setup left halfway keeps what was picked and carries on at the step it was left at;
 //! finishing or skipping it marks it done.
 //!
@@ -10,7 +10,7 @@
 //! and shows while the root helper runs, which it does once Splendid is Home: chosen in a copy
 //! opened as an app (where the helper may not run yet, or not be reachable from LG's jail), the
 //! launcher that is Home then carries the setup on at the privacy step. The unwanted apps check
-//! alone opens from Settings › System › Privacy › Found on this TV.
+//! alone opens from Settings › TV › Privacy › Found on this TV.
 use crate::i18n::Language;
 use crate::model::App;
 use crate::smart_home::Command;
@@ -1016,7 +1016,7 @@ impl State {
 }
 
 /// What LG collects and LG's ad servers, as the setup's privacy step lists them (ids in the
-/// shared settings schema, Settings › System › Privacy).
+/// shared settings schema, Settings › TV › Privacy).
 pub const PRIVACY: [&str; 5] = [
     "privacy.viewing",
     "privacy.ads",

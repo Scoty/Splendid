@@ -1,7 +1,7 @@
 //! Unwanted apps, the launcher's side: apps that sell the TV's internet connection or mine
 //! crypto on it. The root helper finds and removes them (helper/src/unwanted.rs; rules and shapes
 //! in `splendid_protocol::unwanted`) and publishes what it found in `unwanted.json` in the run
-//! directory. The launcher reads that only while the setup's check or Settings › System ›
+//! directory. The launcher reads that only while the setup's check or Settings › TV ›
 //! Privacy shows, asks for a fresh look when either opens, and hands the person's removals over
 //! in its inbox (`inbox/unwanted`). Nothing is removed without two presses of OK on that app.
 use crate::state::{Effect, State, Target};
@@ -262,7 +262,7 @@ fn key(row: &Row) -> String {
     }
 }
 
-/// Settings › System › Privacy, "Found on this TV": its value.
+/// Settings › TV › Privacy, "Found on this TV": its value.
 pub fn found_value(state: &State) -> String {
     match state.unwanted.as_ref() {
         None if state.unwanted_unanswered() => "Couldn't check".into(),

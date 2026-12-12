@@ -1,5 +1,5 @@
 //! What the remote and the pointer do with Home widgets: focus routes, OK,
-//! Back, edit mode, the full-screen pages and Settings › Widgets.
+//! Back, edit mode, the full-screen pages and Settings › Home screen › Widgets.
 use crate::{
     model::Input,
     smart_home::Entity,
@@ -11,7 +11,7 @@ use crate::{
 };
 use std::time::Instant;
 
-/// One row of a Settings › Widgets page.
+/// One row of a Settings › Home screen › Widgets page.
 pub struct Row {
     pub label: String,
     pub value: Option<String>,
@@ -234,7 +234,7 @@ impl State {
 
     // ------------------------------------------------------------ remote
 
-    /// Arrow keys for widgets, their pages and Settings › Widgets. None hands
+    /// Arrow keys for widgets, their pages and Settings › Home screen › Widgets. None hands
     /// the key to the generic route.
     pub fn widget_direction(
         &mut self,
@@ -359,17 +359,6 @@ impl State {
     // ---------------------------------------------------------------- OK
 
     pub fn widget_activate(&mut self) -> Option<Vec<Effect>> {
-        if self.page == Page::Settings
-            && self.settings_level == SettingsLevel::Root
-            && self.focus == Target::Sidebar(WEATHER_SECTION)
-        {
-            self.section = WEATHER_SECTION;
-            self.settings_push(
-                SettingsLevel::Widgets(SettingsPage::Root),
-                Target::WidgetRow(0),
-            );
-            return Some(vec![]);
-        }
         let editing = self.widget_edit.is_some();
         Some(match self.focus.clone() {
             Target::Widget(i) => {
@@ -529,11 +518,11 @@ impl State {
                 return vec![];
             }
             Kind::Telemetry => {
-                // The TV status opens the TV controls (Settings › System).
+                // The TV status widget leads to its page's row (Settings › System › TV status).
                 self.open_settings();
                 self.section = crate::state::SYSTEM_SECTION;
                 self.settings_level = SettingsLevel::Section;
-                self.change_focus(Target::Setting(13));
+                self.change_focus(Target::Setting(crate::state::TV_STATUS_ROW));
                 return vec![];
             }
             Kind::Hdmi => {
@@ -619,8 +608,13 @@ impl State {
         let page = self.widget_page()?;
         use SettingsPage as P;
         let (level, row) = match page {
+            // Widgets opens from Settings › Home screen.
             P::Root => {
-                self.settings_pop(SettingsLevel::Root, Target::Sidebar(WEATHER_SECTION));
+                self.section = crate::state::HOME_SCREEN_SECTION;
+                self.settings_pop(
+                    SettingsLevel::Section,
+                    Target::Setting(crate::state::WIDGETS_ROW),
+                );
                 return Some(vec![]);
             }
             P::Text => (P::Root, 1),
@@ -738,7 +732,7 @@ impl State {
         vec![]
     }
 
-    // ---------------------------------------------- Settings › Widgets
+    // ---------------------------------------------- Settings › Home screen › Widgets
 
     pub fn widget_add_allowed(&self, kind: Kind, size: Size) -> bool {
         let prefs = &self.preferences.widgets;
