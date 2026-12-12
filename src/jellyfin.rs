@@ -66,7 +66,7 @@ pub enum Command {
     Fetch(JellyfinLink, Vec<(usize, String)>),
     /// The user's libraries, offered as row contents.
     Views(JellyfinLink),
-    /// A title page; `true` also fetches ratings (Settings › System › Playback).
+    /// A title page; `true` also fetches ratings (Settings › Media › Playback).
     Details(JellyfinLink, i64, bool),
     Play(JellyfinLink, PlayRequest),
     /// Songs and cover of an album card.

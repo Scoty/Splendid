@@ -100,7 +100,7 @@ Each TV's page has three tabs: **Control** (below), **Metrics** and **Settings**
   (OLED light, energy saving, sound output, sleep timer, screen shift, logo luminance, LG's ads
   and promotions, Quick Start+, blocking TV updates, screen off, restart, power off, and the
   picture mode in use, read out only), what the remote's buttons open (any app on the TV, by name) and what LG collects
-  (kept off, and what is on now), page by page as on the TV. A change is sent at once and shows on the TV at once,
+  (kept off, and what is on now), page by page under the TV's own sections (Home screen, Wallpaper, Appearance, Media, TV, System). A change is sent at once and shows on the TV at once,
   without restarting Splendid. The pages and their settings come from the TV itself, so a TV
   with a newer Splendid shows its new settings here too. Settings that need root say so on a TV
   without it. Restarting or turning off the TV asks first.

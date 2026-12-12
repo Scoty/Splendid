@@ -88,7 +88,7 @@ pub fn read(luna: &impl Luna) -> TvState {
     }
 }
 
-/// PicCap and Hue Sync, each only when installed (Settings › System › Ambient light).
+/// PicCap and Hue Sync, each only when installed (Settings › TV › Ambient light).
 pub fn read_ambient(luna: &impl Luna) -> TvState {
     let reading = settings::tv::read(luna, settings::on_page(Page::Ambient));
     TvState {

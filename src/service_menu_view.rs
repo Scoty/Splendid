@@ -1,4 +1,4 @@
-//! Settings › System › TV controls › Service menu.
+//! Settings › System › Service menu.
 use super::settings_art::Art;
 use super::*;
 

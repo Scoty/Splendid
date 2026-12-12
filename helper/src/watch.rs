@@ -1,4 +1,4 @@
-//! Watch time, when the person turns it on (Settings › System › TV controls › Record watch time,
+//! Watch time, when the person turns it on (Settings › TV › Screen time › Record watch time,
 //! or the server page): how long each app or input was on screen, per hour, for the server's
 //! Metrics › Watch time. Off by default; turning it off deletes what was recorded.
 //!

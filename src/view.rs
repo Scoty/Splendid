@@ -3147,7 +3147,8 @@ fn legacy_settings_body(out: &mut Scene, state: &State, assets: &Assets) {
         WEATHER_SECTION => weather_settings(out, state, assets),
         crate::state::SMARTHOME_SECTION => smart_home_settings_view::render(out, state, assets),
         crate::state::INPUTS_SECTION => input_settings_groups(out, state, assets),
-        // General and System are menus (`settings_hub`), drawn by `tvos_settings_view`.
+        // Home screen, Media, TV and System are menus (`settings_hub`), drawn by
+        // `tvos_settings_view`.
         _ => {}
     }
 }

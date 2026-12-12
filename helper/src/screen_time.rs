@@ -1,4 +1,4 @@
-//! Screen time (Settings › System › Screen time): a daily limit, a bedtime and limits for up to
+//! Screen time (Settings › TV › Screen time): a daily limit, a bedtime and limits for up to
 //! three apps or inputs, kept by the supervisor. Ported from GlassHouse's
 //! server/lib/screentime.js (MIT, Rory Gallagher), and counted the same way, from watch time
 //! (`watch.rs`): the limits apply only while Record watch time is on, which turns on with them.

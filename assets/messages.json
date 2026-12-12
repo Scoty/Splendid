@@ -1449,11 +1449,11 @@
     "pt": "Procurando apps que vendem a conexão de internet desta TV ou mineram cripto nela."
   },
   "setupUnwantedHintFailed": {
-    "en": "Splendid's root helper didn't answer. Settings › System › Privacy checks again.",
-    "de": "Splendids Root-Helfer hat nicht geantwortet. Einstellungen › System › Privacy prüft erneut.",
-    "es": "El asistente root de Splendid no respondió. Ajustes › System › Privacy vuelve a revisar.",
-    "zh": "Splendid 的 root 助手没有响应。可在 设置 › System › Privacy 中重新检查。",
-    "pt": "O auxiliar root do Splendid não respondeu. Ajustes › System › Privacy verifica de novo."
+    "en": "Splendid's root helper didn't answer. Settings › TV › Privacy checks again.",
+    "de": "Splendids Root-Helfer hat nicht geantwortet. Einstellungen › TV › Privacy prüft erneut.",
+    "es": "El asistente root de Splendid no respondió. Ajustes › TV › Privacy vuelve a revisar.",
+    "zh": "Splendid 的 root 助手没有响应。可在 设置 › TV › Privacy 中重新检查。",
+    "pt": "O auxiliar root do Splendid não respondeu. Ajustes › TV › Privacy verifica de novo."
   },
   "setupUnwantedRemove": {
     "en": "Remove",
@@ -1589,11 +1589,11 @@
     "pt": "Um app que vende a conexão desta TV ou minera cripto é removido assim que é instalado, e a TV avisa."
   },
   "setupUnwantedBlockOff": {
-    "en": "Such apps can install. They are listed here and in Settings › System › Privacy.",
-    "de": "Solche Apps lassen sich installieren. Sie stehen hier und unter Einstellungen › System › Privacy.",
-    "es": "Estas apps se pueden instalar. Aparecen aquí y en Ajustes › System › Privacy.",
-    "zh": "此类应用可以安装，并会列在此处及 设置 › System › Privacy 中。",
-    "pt": "Esses apps podem ser instalados. Eles aparecem aqui e em Ajustes › System › Privacy."
+    "en": "Such apps can install. They are listed here and in Settings › TV › Privacy.",
+    "de": "Solche Apps lassen sich installieren. Sie stehen hier und unter Einstellungen › TV › Privacy.",
+    "es": "Estas apps se pueden instalar. Aparecen aquí y en Ajustes › TV › Privacy.",
+    "zh": "此类应用可以安装，并会列在此处及 设置 › TV › Privacy 中。",
+    "pt": "Esses apps podem ser instalados. Eles aparecem aqui e em Ajustes › TV › Privacy."
   },
   "setupUnwantedChecked": {
     "en": "{n} apps checked",
@@ -1855,11 +1855,11 @@
     "pt": "Nenhum app encontrado ainda. Você pode escolher favoritos depois em Apps."
   },
   "setupSaved": {
-    "en": "All set. Run setup again any time in Settings › General.",
-    "de": "Fertig. Die Einrichtung startest du jederzeit erneut unter Einstellungen › General.",
-    "es": "Listo. Puedes repetir la configuración en Ajustes › General.",
-    "zh": "设置完成。可随时在 设置 › General 中重新运行。",
-    "pt": "Tudo pronto. Refaça a configuração quando quiser em Ajustes › General."
+    "en": "All set. Run setup again any time in Settings › System.",
+    "de": "Fertig. Die Einrichtung startest du jederzeit erneut unter Einstellungen › System.",
+    "es": "Listo. Puedes repetir la configuración en Ajustes › System.",
+    "zh": "设置完成。可随时在 设置 › System 中重新运行。",
+    "pt": "Tudo pronto. Refaça a configuração quando quiser em Ajustes › System."
   },
   "runSetup": {
     "en": "Run setup again",

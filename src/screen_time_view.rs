@@ -1,4 +1,4 @@
-//! Settings › System › Screen time: the limits on the right (lists open from them), today's time
+//! Settings › TV › Screen time: the limits on the right (lists open from them), today's time
 //! on the left.
 use super::settings_art::Art;
 use super::*;

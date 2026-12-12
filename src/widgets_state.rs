@@ -1,5 +1,5 @@
 //! What the remote and the pointer do with Home widgets: focus routes, OK,
-//! Back, edit mode, the full-screen pages and Settings › Widgets.
+//! Back, edit mode, the full-screen pages and Settings › Home screen › Widgets.
 use crate::{
     model::Input,
     smart_home::Entity,
@@ -11,7 +11,7 @@ use crate::{
 };
 use std::time::Instant;
 
-/// One row of a Settings › Widgets page.
+/// One row of a Settings › Home screen › Widgets page.
 pub struct Row {
     pub label: String,
     pub value: Option<String>,
@@ -234,7 +234,7 @@ impl State {
 
     // ------------------------------------------------------------ remote
 
-    /// Arrow keys for widgets, their pages and Settings › Widgets. None hands
+    /// Arrow keys for widgets, their pages and Settings › Home screen › Widgets. None hands
     /// the key to the generic route.
     pub fn widget_direction(
         &mut self,
@@ -732,7 +732,7 @@ impl State {
         vec![]
     }
 
-    // ---------------------------------------------- Settings › Widgets
+    // ---------------------------------------------- Settings › Home screen › Widgets
 
     pub fn widget_add_allowed(&self, kind: Kind, size: Size) -> bool {
         let prefs = &self.preferences.widgets;

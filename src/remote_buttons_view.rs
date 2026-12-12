@@ -1,4 +1,4 @@
-//! Settings › System › Remote buttons: each button and what it opens (chosen from `pick_view`).
+//! Settings › TV › Remote buttons: each button and what it opens (chosen from `pick_view`).
 use super::settings_art::Art;
 use super::*;
 

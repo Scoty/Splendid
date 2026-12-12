@@ -969,7 +969,8 @@ fn compose(
 
 static SERVER_LINK: std::sync::OnceLock<server_link::Service> = std::sync::OnceLock::new();
 
-/// Settings › Splendid server: finding runs on its own thread, the root calls on the platform's.
+/// Settings › System › Splendid as Home › Splendid server: finding runs on its own thread, the
+/// root calls on the platform's.
 fn server_effect(effect: Effect, platform: &Platform) {
     use platform::RemoteCall;
     match effect {
@@ -2248,7 +2249,7 @@ fn run() -> Result<(), String> {
             }
         }
     }
-    // Desktop QA of Settings › Splendid server:
+    // Desktop QA of Settings › System › Splendid as Home › Splendid server:
     // SPLENDID_SERVER_PREVIEW=search|choose|code|error|connected (connected: with SPLENDID_RUN
     // naming a folder whose status.json has "remoteServer").
     #[cfg(debug_assertions)]
@@ -3195,7 +3196,7 @@ fn run() -> Result<(), String> {
                         state.show_package(id);
                     } else {
                         state.notify(if id == platform::NATIVE_PLAYER_ID {
-                            "Install Splendid Player from the Homebrew Channel, or choose the web player in Settings › System › Playback"
+                            "Install Splendid Player from the Homebrew Channel, or choose the web player in Settings › Media › Playback"
                         } else {
                             "Install Splendid's web player from the Homebrew Channel"
                         });

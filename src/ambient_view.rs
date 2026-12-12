@@ -1,4 +1,4 @@
-//! Settings › System › Ambient light: PicCap, Hue Sync and Hue Sync's own settings.
+//! Settings › TV › Ambient light: PicCap, Hue Sync and Hue Sync's own settings.
 use super::settings_art::Art;
 use super::*;
 

@@ -1,4 +1,4 @@
-//! Game Optimizer for Moonlight (Settings › System › Game): while Moonlight is in front, the
+//! Game Optimizer for Moonlight (Settings › TV › Game): while Moonlight is in front, the
 //! picture mode is LG's Game Optimizer, for the input lag a game stream needs; the mode it had
 //! comes back afterwards. LG switches to it by itself only for an HDMI source asking for low
 //! latency (ALLM), never for an app.

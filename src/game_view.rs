@@ -1,4 +1,4 @@
-//! Settings › System › Game: Moonlight in Game Optimizer, and where LG's Game Optimizer is.
+//! Settings › TV › Game: Moonlight in Game Optimizer, and where LG's Game Optimizer is.
 use super::settings_art::Art;
 use super::*;
 

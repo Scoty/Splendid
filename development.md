@@ -36,25 +36,25 @@ woff2, Python/fontTools, CMake and Git. Linux includes Mesa and Xvfb. Supported 
 Apple Silicon macOS and ARM64/x86-64 Linux. Without Nix, supply those tools and Rust 1.88+,
 including `armv7-unknown-linux-gnueabi` for TV builds. No browser installation is needed.
 
-| Command                   | Purpose                                                    |
-| ------------------------- | ---------------------------------------------------------- |
-| `pnpm dev [--options]`    | Run the desktop preview                                    |
-| `pnpm assets [--4k]`      | Prepare fonts, vector artwork and raster backgrounds       |
-| `pnpm screenshots`        | Capture native Home, Apps, General and Inputs into `docs/` |
-| `pnpm assets:vector`      | Recompile bundled SVG icon/logo meshes                     |
-| `pnpm assets:fonts`       | Restore checksum-pinned Noto font source if needed         |
-| `pnpm sdk`                | Download/relocate a pinned host webOS SDK                  |
-| `pnpm runtime`            | Prepare checksum-pinned SDL-webOS                          |
-| `pnpm build`              | Release ARM cross-build using `WEBOS_NDK`                  |
-| `pnpm run package`        | Assets, cross-build, IPK verification and Homebrew feed    |
-| `pnpm deploy --device tv` | Build/install/launch through an ares device profile        |
-| `pnpm check`              | Oxlint and workspace Clippy, without executing tests       |
-| `pnpm format:check`       | Rust and tooling/document formatting checks                |
-| `pnpm test`               | Release-tooling and Rust workspace unit tests              |
-| `pnpm test:icons`         | Mocked runtime icon reads and bundled vector checks        |
-| `pnpm test:smoke`         | Desktop rendering, mocked weather and localization checks  |
-| `pnpm changeset`          | Add a release note and requested version bump to a PR      |
-| `pnpm version:check`      | Check synchronized app release versions                    |
+| Command                   | Purpose                                                     |
+| ------------------------- | ----------------------------------------------------------- |
+| `pnpm dev [--options]`    | Run the desktop preview                                     |
+| `pnpm assets [--4k]`      | Prepare fonts, vector artwork and raster backgrounds        |
+| `pnpm screenshots`        | Capture native Home, Apps, Settings and Inputs into `docs/` |
+| `pnpm assets:vector`      | Recompile bundled SVG icon/logo meshes                      |
+| `pnpm assets:fonts`       | Restore checksum-pinned Noto font source if needed          |
+| `pnpm sdk`                | Download/relocate a pinned host webOS SDK                   |
+| `pnpm runtime`            | Prepare checksum-pinned SDL-webOS                           |
+| `pnpm build`              | Release ARM cross-build using `WEBOS_NDK`                   |
+| `pnpm run package`        | Assets, cross-build, IPK verification and Homebrew feed     |
+| `pnpm deploy --device tv` | Build/install/launch through an ares device profile         |
+| `pnpm check`              | Oxlint and workspace Clippy, without executing tests        |
+| `pnpm format:check`       | Rust and tooling/document formatting checks                 |
+| `pnpm test`               | Release-tooling and Rust workspace unit tests               |
+| `pnpm test:icons`         | Mocked runtime icon reads and bundled vector checks         |
+| `pnpm test:smoke`         | Desktop rendering, mocked weather and localization checks   |
+| `pnpm changeset`          | Add a release note and requested version bump to a PR       |
+| `pnpm version:check`      | Check synchronized app release versions                     |
 
 The TV target is ARMv7 **soft-float calling convention**, `gnueabi`, not `gnueabihf`. Codegen
 uses the NDK's Cortex-A9/VFP baseline with NEON disabled for Rust code. Hardware floating point
@@ -96,13 +96,14 @@ It does not execute the test suites. A desktop display is required; on headless 
 Backspace deletes while editing. Native Back uses SDL's webOS-specific keycode. Back dismisses
 the keyboard first; Weather Location then returns to its parent Location row, HDMI choices to
 that HDMI row, and the Background gallery to Background in the sidebar. Back from the sidebar
-focuses the Settings tab, then returns Home. **System** in the sidebar groups **Refresh apps & inputs**
-and the vector power-icon **Quit app** action separately from General preferences.
+focuses the Settings tab, then returns Home. **System** keeps **Refresh apps & inputs**, the service
+menu, the setup and the vector power-icon **Quit app** action under its Advanced heading, after the rows
+used more often.
 The **Clock** subpage contains **Clock format** (12-hour or 24-hour, defaulting to 24-hour) and
 **Time format** (`HH:MM` or `HH:MM:SS`, defaulting to `HH:MM:SS`). Choosing a format returns to its row in Clock, and Back
-from Clock restores its General row. With seconds shown, the header clock redraws once per second
+from Clock restores its Home screen row. With seconds shown, the header clock redraws once per second
 instead of once per minute. Existing saved hour and seconds preferences are retained.
-General has an **App names** subpage with independent **Show on Home** and **Show on Apps** toggles.
+Home screen has an **App names** subpage with independent **Show on Home** and **Show on Apps** toggles.
 Home captions default to off and Apps captions default to on, stored independently in `show_home_names`
 and `show_app_names`. The legacy `show_names` preference does not override these defaults. Hidden
 captions do not reserve layout space.
@@ -110,7 +111,7 @@ The **Greeting** subpage contains **Name** and **Clear name**. Selecting Name op
 (the system keyboard on the TV) and the name is appended to the Home greeting ("Good evening, Ana.").
 The keyboard starts empty; closing it without a name preserves the saved value. Clear name removes
 it. Preferences are saved when the keyboard closes, including automatic system-keyboard dismissal.
-Back from either subpage restores its General row. Input name removal also uses **Clear name**.
+Back from either subpage restores its Home screen row. Input name removal also uses **Clear name**.
 Choice checkmarks identify saved values, while the bright row fill identifies only the current focus.
 
 Home favorites form one horizontal strip, never a second row. Left/Right follows saved order,
@@ -154,16 +155,16 @@ webOS 25 or 26, or root without the helper yet). OK on Splendid as Home takes Ho
 The **Privacy** step comes last and shows while the root helper runs, as it does in Splendid as
 Home (it put Splendid there): apps that sell the TV's connection or mine crypto and **Block
 unwanted apps** first, then what LG collects (viewing information, ad tracking, usage reports, log
-uploads) and **Block LG's ad servers**, the same settings as Settings › System › Privacy. On a
+uploads) and **Block LG's ad servers**, the same settings as Settings › TV › Privacy. On a
 first run in Splendid opened as an app the helper usually runs only once Splendid is Home, so the
 setup asks this in Home. Four rows show at a time and the list scrolls with focus; apps the first
 check finds take focus, and the check is asked for again each second until a helper takes it.
-Opened alone from Settings › System › Privacy, the step shows only the apps.
+Opened alone from Settings › TV › Privacy, the step shows only the apps.
 The favorite apps step shows Home's row, at two thirds of its size, in a tray above the grid. The
 previews are still between changes (a 0.18 s fade on a new value), so the setup does not animate
 while idle, and nothing is fetched for a place that is only in focus.
 Back steps back; on the first step it does nothing on a first start and returns to Settings when
-the setup was opened from **Settings › General › Run setup again**. Favorites start from Home's
+the setup was opened from **Settings › System › Run setup again**. Favorites start from Home's
 current six; picking more makes the Home row scroll, as before. Until favorites are chosen, Home's
 six are Netflix, YouTube, Apple TV, Max, Prime Video and SkyShowtime where installed, then other
 apps in the TV's order, never Disney+ or Live TV. Scripted desktop runs

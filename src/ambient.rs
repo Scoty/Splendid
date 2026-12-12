@@ -1,4 +1,4 @@
-//! Settings › System › Ambient light: PicCap (screen capture for Hyperion) and LG's Philips Hue
+//! Settings › TV › Ambient light: PicCap (screen capture for Hyperion) and LG's Philips Hue
 //! Sync app, from GlassHouse's feature catalogue (MIT, Rory Gallagher). The rows come from the
 //! shared settings schema; reading and changing them is `settings::ambient`, which the root
 //! agent uses for the server page too. They are read when the page opens, on a worker of their

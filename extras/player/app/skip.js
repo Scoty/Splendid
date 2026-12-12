@@ -2,7 +2,7 @@
 // - segments from the server's Media Segments API, then Intro Skipper's older endpoints, then
 //   chapter names ("Intro", "Opening", "Credits", "Recap"…), merged per type;
 // - per type (Intro, Outro, Recap, Preview): None, AskToSkip (a button) or Skip (automatic),
-//   chosen in Splendid's Settings › System › Playback and passed in the launch parameters.
+//   chosen in Splendid's Settings › Media › Playback and passed in the launch parameters.
 // Written from the API (see docs/research/player.md §3.2 and §4); no Litefin code.
 // Plain ES5 so it runs in the oldest webOS browsers; also loads in Node for the tests.
 (function (root) {

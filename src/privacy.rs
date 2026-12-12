@@ -1,4 +1,4 @@
-//! Settings › System › Privacy: what LG collects (viewing information, ad tracking, usage
+//! Settings › TV › Privacy: what LG collects (viewing information, ad tracking, usage
 //! reports, log uploads), each as LG has it or kept off. The choices are preferences in the
 //! shared settings schema; the root helper keeps them off (helper/src/privacy.rs) and says how
 //! it went in `privacy.json` in the run directory. The ad blocker is the helper's too

@@ -372,7 +372,7 @@ pub struct Grab {
     pub at: (f32, f32),
 }
 
-/// Pages of Settings › Widgets.
+/// Pages of Settings › Home screen › Widgets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum SettingsPage {
     Root,

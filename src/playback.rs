@@ -1,4 +1,4 @@
-//! Settings › System › Playback: which player opens Jellyfin titles, what happens at intros,
+//! Settings › Media › Playback: which player opens Jellyfin titles, what happens at intros,
 //! credits, recaps and previews (the way Litefin and jellyfin-web do it), and MDBList ratings on
 //! title pages. Both players read the same choices from their launch parameters.
 use serde::{Deserialize, Serialize};
@@ -149,7 +149,7 @@ impl Playback {
     }
 }
 
-/// Rows of Settings › System › Playback.
+/// Rows of Settings › Media › Playback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Player,

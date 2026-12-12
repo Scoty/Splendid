@@ -1,4 +1,4 @@
-//! Settings › System › Privacy: each kind of collection and what is on now.
+//! Settings › TV › Privacy: each kind of collection and what is on now.
 use super::settings_art::Art;
 use super::*;
 

@@ -15,7 +15,7 @@
 #   - the Homebrew Channel's own failsafe skips every hook after a boot that
 #     died during them.
 #
-# A restart asked for in Splendid (Settings › TV controls › Restart TV, the
+# A restart asked for in Splendid (Settings › TV › Power › Restart TV, the
 # remote page's Reboot) leaves $S/restarted: that boot is no failed start,
 # and the supervisor brings Splendid's Home to the front once it takes over.
 R="${SPLENDID_ROOT:-}"

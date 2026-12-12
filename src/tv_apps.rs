@@ -18,7 +18,7 @@ pub struct RunningApp {
     pub foreground: bool,
     /// Web apps are ended through WebAppMgr: closeByAppId only sends them to the background.
     pub web: bool,
-    /// Kept ready by Splendid (Settings › System › TV controls › Keep apps ready).
+    /// Kept ready by Splendid (Settings › System › Apps › Keep apps ready).
     pub ready: bool,
 }
 

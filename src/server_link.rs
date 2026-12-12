@@ -269,7 +269,7 @@ impl Service {
     }
 }
 
-/// What Settings › Splendid server shows.
+/// What Settings › System › Splendid as Home › Splendid server shows.
 #[derive(Clone, Debug, Default)]
 pub struct Link {
     pub servers: Vec<Found>,

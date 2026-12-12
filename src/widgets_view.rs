@@ -2846,7 +2846,7 @@ fn crypto_detail(out: &mut Scene, state: &State, assets: &Assets, coin: usize) {
         out.control(target, r, false);
     }
     out.text(
-        "Up and down switch the coin.\nPick coins in Settings › Widgets.",
+        "Up and down switch the coin.\nPick coins in Settings › Home screen › Widgets.",
         Rect::new(1392., 760., 416., 64.),
         ts(assets, 20., 500).leading(1.4),
         c(0xffffff, 0.65),

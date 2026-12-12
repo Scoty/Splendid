@@ -1314,7 +1314,7 @@ fn favorites(out: &mut Scene, state: &State, assets: &Assets, setup: &Setup) {
         language.t("setupFavoritesTitle"),
         language.t("setupFavoritesHint"),
     );
-    // Ready apps (Settings › System › TV controls › Keep apps ready): the first favourites stay
+    // Ready apps (Settings › System › Apps › Keep apps ready): the first favourites stay
     // loaded until enough apps were used, which is also why the TV's memory looks full.
     let ready = state.preferences.ready_apps;
     if ready > 0 {

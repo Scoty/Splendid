@@ -7,7 +7,7 @@
 //!   title (its launch parameters take a TMDB id).
 //! - YouTube's come from the TV's own YouTube app, recorded by the root helper as a linked
 //!   remote would see them (`/var/lib/splendid/youtube.json`), and from the user's YouTube
-//!   history when they signed in (Settings › System › Continue watching).
+//!   history when they signed in (Settings › Media › Continue watching).
 //!
 //! The row follows the remote at once. Under the pointer a tile counts once the pointer rests on
 //! it, so passing over other tiles on the way down to the row does not change it.
@@ -29,7 +29,7 @@ pub const POINTER_REST: std::time::Duration = std::time::Duration::from_millis(3
 /// New titles fade in over this long (seconds).
 pub const FADE: f32 = 0.18;
 pub const SOURCE: &str = "continue";
-/// Rows on Settings › System › Continue watching, top to bottom.
+/// Rows on Settings › Media › Continue watching, top to bottom.
 pub mod row {
     pub const ON: usize = 0;
     /// Sign in to the Jellyfin server Litefin and Jellyfin use.

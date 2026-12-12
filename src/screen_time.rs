@@ -1,4 +1,4 @@
-//! Settings › System › Screen time: a daily limit, a bedtime and limits for up to three apps.
+//! Settings › TV › Screen time: a daily limit, a bedtime and limits for up to three apps.
 //! They are preferences (`screen_time`, in the shared settings schema); the root helper keeps
 //! them (helper/src/screen_time.rs), counted from Record watch time, and publishes today's time
 //! in `screen-time.json` in the run directory.

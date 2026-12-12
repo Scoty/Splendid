@@ -44,8 +44,16 @@
 - **Add-ons** (`src/addons.rs`): see [ADDONS.md](ADDONS.md).
 - **Safety link** (`src/safety_link.rs`): heartbeat, safe start, the supervisor's status and
   telemetry, requests to the supervisor.
+- **Settings** (`src/settings_hub.rs`, `src/tvos_settings_view.rs`): the first list is Home
+  screen, Wallpaper, Appearance, Media, Inputs, Smart Home, TV and System (`SECTION_ORDER`). Home
+  screen, Media, TV and System are menus whose rows open pages; Widgets and Stacks are sections
+  that open from a menu row (`settings_hub::parent`), and Back returns to that row. A page of
+  plain settings is drawn from the shared schema (`protocol/src/settings.rs`, `home_care::TvPage`),
+  which also names each page's section for the server page. Setting ids and the preferences they
+  are stored in never change when a setting moves to another page.
 - **TV controls** (`src/tv_controls.rs`): settings and power actions over luna, root actions via
-  the Homebrew Channel's elevated `exec`. Its Service menu page (`src/service_menu.rs`; schema
+  the Homebrew Channel's elevated `exec`, shown under Settings › TV (Picture and sound, Power,
+  Screen care). The Service menu page (Settings › System; `src/service_menu.rs`; schema
   page `service-menu`) launches `com.webos.app.factorywin` with `irKey` `inStart` or `ezAdjust`
   and switches LG's `svcMenuFlag`. Both wait for the `service_menu` preference
   (`settings::needs`/`held_back`), checked by the launcher and by the agent before anything

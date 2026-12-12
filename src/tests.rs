@@ -4976,7 +4976,7 @@ fn the_privacy_step_lists_lg_data_and_ad_servers_after_unwanted_apps() {
     // Up from the buttons comes back to the row it left.
     state.direction(Direction::Up, &controls(&state));
     assert_eq!(state.focus, Target::SetupPrivacy(4));
-    // OK changes the setting, as Settings › System › Privacy does.
+    // OK changes the setting, as Settings › TV › Privacy does.
     for (index, setting) in crate::setup::PRIVACY.iter().enumerate() {
         let setting = splendid_protocol::settings::find(setting).unwrap();
         let before = crate::shared_settings::value(&state, setting);
@@ -5997,7 +5997,7 @@ fn appearance_groups_its_rows_and_holds_reduced_motion() {
             "{title}"
         );
     }
-    // Reduced motion is switched here, beside Navigation sounds, and no longer in General.
+    // Reduced motion is switched here, beside Navigation sounds.
     state.focus = Target::Setting(REDUCED_MOTION_ROW);
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(state.preferences.reduced_motion);
@@ -6673,8 +6673,8 @@ fn privacy_page_keeps_kinds_off_and_reads_what_is_on() {
     state.focus = row("privacy.status");
     assert_eq!(state.activate(), vec![Effect::Tv(None)]);
 
-    // LG's own switches for its ads and tips sit with the ad blocker, off the TV controls
-    // page: they show what the TV has, and OK changes it on the TV.
+    // LG's own switches for its ads and tips sit with the ad blocker: they show what the TV
+    // has, and OK changes it on the TV.
     assert!(shows(&state, "ADS AND TIPS"));
     assert!(shows(&state, "LG ads and promotions") && shows(&state, "Smart Tips"));
     state.focus = row("tv.promotions");
@@ -6921,7 +6921,7 @@ fn screen_time_page_sets_limits_from_lists_and_shows_todays_time() {
     );
     assert_eq!(state.focus, Target::ScreenTimeRow(0));
     // No bedtime, no apps: their follow-on rows stay away. Record watch time, which the limits
-    // are counted with, closes the page instead of sitting under TV controls.
+    // are counted with, closes the page.
     assert_eq!(rows(&state), 8);
     assert!(shows(&state, "SCREEN TIME") && shows(&state, "APPS"));
     assert!(shows(&state, "WATCH TIME") && shows(&state, "Record watch time"));
@@ -7373,7 +7373,7 @@ fn screensaver_page_sets_style_and_brightness_and_previews() {
         state.activate(),
         vec![Effect::Tv(Some(crate::tv_controls::Change::screen_saver()))]
     );
-    // The rows are the schema's Screensaver page in order, and no longer on TV controls.
+    // The rows are the schema's Screensaver page in order.
     let page: Vec<&str> =
         splendid_protocol::settings::on_page(splendid_protocol::settings::Page::Screensaver)
             .map(|s| s.id)
@@ -7413,8 +7413,8 @@ fn saver_preferences_are_kept_sane() {
     );
 }
 
-/// Settings › Splendid as Home › Splendid server: finds a server, asks it, shows the code, and
-/// takes the request back on Back; once connected it offers Disconnect (two OKs).
+/// Settings › System › Splendid as Home › Splendid server: finds a server, asks it, shows the
+/// code, and takes the request back on Back; once connected it offers Disconnect (two OKs).
 #[test]
 fn splendid_server_page_pairs_from_the_tv() {
     use crate::server_link::{Board, Found};

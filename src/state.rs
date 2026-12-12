@@ -158,7 +158,7 @@ pub enum Target {
     VideoTitle,
     /// Home stack card: (stack row, card index).
     StackCard(usize, usize),
-    /// Settings › Stacks list row; index == stacks.len() is "Add Stack".
+    /// Settings › Media › Stacks list row; index == stacks.len() is "Add Stack".
     StackRow(usize),
     StackSource(usize),
     StackOpt(usize),
@@ -170,19 +170,19 @@ pub enum Target {
     TvRow(usize),
     /// Settings › System › TV status row (index in `tv_status::rows`).
     TvStatusRow(usize),
-    /// Settings › System › Remote buttons row (index in `remote_buttons::rows`).
+    /// Settings › TV › Remote buttons row (index in `remote_buttons::rows`).
     RemoteRow(usize),
     /// A choice in a setting's list (index in `shared_settings::choices`).
     Pick(usize),
-    /// Settings › System › Privacy row (index in `privacy::rows`).
+    /// Settings › TV › Privacy row (index in `privacy::rows`).
     PrivacyRow(usize),
-    /// Settings › System › Game row (index in `game_view`'s list).
+    /// Settings › TV › Game row (index in `game_view`'s list).
     GameRow(usize),
-    /// Settings › System › Ambient light row (index in `ambient::rows`).
+    /// Settings › TV › Ambient light row (index in `ambient::rows`).
     AmbientRow(usize),
-    /// Settings › System › Screen time row (index in `screen_time::rows`).
+    /// Settings › TV › Screen time row (index in `screen_time::rows`).
     ScreenTimeRow(usize),
-    /// Settings › System › TV controls › Service menu row (index in `service_menu::rows`).
+    /// Settings › System › Service menu row (index in `service_menu::rows`).
     ServiceRow(usize),
     /// Settings › Appearance › Screensaver row (`screensaver::ROWS`).
     SaverRow(usize),
@@ -347,7 +347,7 @@ pub enum SettingsLevel {
     StackCollection(usize),
     /// Content type of a stack (movies, series, …).
     StackShape(usize),
-    /// Settings › Widgets and its pages.
+    /// Settings › Home screen › Widgets and its pages.
     Widgets(crate::widgets::SettingsPage),
     /// Settings › System › Add-ons.
     Addons,
@@ -376,9 +376,9 @@ pub enum SettingsLevel {
     ServiceMenu,
     /// Settings › Appearance › Screensaver.
     Screensaver,
-    /// Settings › System › Playback (player, skip segments, ratings).
+    /// Settings › Media › Playback (player, skip segments, ratings).
     Playback,
-    /// Settings › System › Continue watching.
+    /// Settings › Media › Continue watching.
     Watching,
     /// Continue watching › YouTube account: the sign-in code.
     YouTubeLink,
@@ -419,7 +419,7 @@ pub enum Overlay {
         id: String,
         restore: Target,
     },
-    /// Apps webOS keeps in memory (Back on Home, Settings › System › TV controls).
+    /// Apps webOS keeps in memory (Back on Home, Settings › System › Apps).
     Running {
         restore: Target,
     },
@@ -495,7 +495,7 @@ pub enum Effect {
     Quit,
     Weather(weather::Command),
     HomeAssistant(crate::smart_home::Command),
-    /// Start media device linking (Settings › Stacks › media X).
+    /// Start media device linking (Settings › Media › Stacks › media X).
     /// Look for Jellyfin servers on the network (and the saved one).
     JellyfinDiscover,
     /// Start Quick Connect on this server.
@@ -627,7 +627,8 @@ pub struct State {
     /// Last link or fetch problem, shown on the link page.
     /// Jellyfin servers found on the network or entered on the phone.
     pub jellyfin_servers: Vec<crate::jellyfin::Server>,
-    /// Settings › Splendid server: servers found and how pairing stands.
+    /// Settings › System › Splendid as Home › Splendid server: servers found and how pairing
+    /// stands.
     pub server_link: crate::server_link::Link,
     /// Address Quick Connect runs against.
     pub jellyfin_selected: Option<String>,
@@ -639,8 +640,8 @@ pub struct State {
     pub jellyfin_qr_caption: (String, String),
     /// The phone address form is open.
     pub jellyfin_phone: bool,
-    /// The sign-in was started from Settings › Continue watching: it adds no rows to Home and
-    /// goes back there.
+    /// The sign-in was started from Settings › Media › Continue watching: it adds no rows to Home
+    /// and goes back there.
     pub jellyfin_for_watching: bool,
     /// Libraries of the signed-in user: ("view:<id>", name).
     pub jellyfin_views: Vec<(String, String)>,
@@ -659,7 +660,7 @@ pub struct State {
     /// The Library page opened from a row's View Library card.
     pub library: Option<crate::library::Library>,
     pub library_closing: Option<(Box<crate::library::Library>, Instant)>,
-    /// The setup over Home (first start, or Settings › General › Run setup again), and one
+    /// The setup over Home (first start, or Settings › System › Run setup again), and one
     /// fading out after it closed.
     pub setup: Option<crate::setup::Setup>,
     pub setup_closing: Option<(Box<crate::setup::Setup>, Instant)>,
@@ -838,9 +839,9 @@ pub struct State {
     /// This launcher runs as the TV's Home (SAM started it under LG Home's id): Splendid is
     /// Home, and the root helper that made it so is there. Opened as an app it is false.
     pub as_home: bool,
-    /// TV controls as last read (`None` until Settings › System › TV controls opened).
+    /// TV controls as last read (`None` until a page of Settings that shows them opened).
     pub tv: Option<crate::tv_controls::TvState>,
-    /// Settings › System › Ambient light: PicCap and Hue Sync as last read.
+    /// Settings › TV › Ambient light: PicCap and Hue Sync as last read.
     pub ambient_light: Option<crate::tv_controls::TvState>,
     /// The ambient-light change on its way (Hue Sync can take ten seconds to start).
     pub ambient_light_busy: Option<crate::tv_controls::Change>,
@@ -866,7 +867,7 @@ pub struct State {
     pub widget_detail_started: Option<Instant>,
     /// Home widget edit mode (hold OK on a widget).
     pub widget_edit: Option<crate::widgets::Edit>,
-    /// Settings › Widgets › Add: chosen type and size.
+    /// Settings › Home screen › Widgets › Add: chosen type and size.
     pub widget_add: (crate::widgets::Kind, crate::widgets::Size),
     /// Where focus returns when a page opened from a widget closes.
     pub widget_return: Option<Target>,
@@ -1496,7 +1497,8 @@ impl State {
     }
 
     /// Signed in to Jellyfin. From Stacks, Home gets two rows to start with (more from Settings ›
-    /// Stacks) and their settings open; from Continue watching, only its titles are added.
+    /// Media › Stacks) and their settings open; from Continue watching, only its titles are
+    /// added.
     pub fn jellyfin_linked(&mut self, link: crate::jellyfin::JellyfinLink) {
         let linking = self.settings_level == SettingsLevel::JellyfinLink;
         self.preferences.jellyfin = link;
@@ -2345,7 +2347,7 @@ impl State {
         self.subpage = None;
         self.settings_level = SettingsLevel::Root;
         if self.page == Page::Settings {
-            // Settings always opens on General; the row lights up only on Down.
+            // Settings always opens on its first section; the row lights up only on Down.
             self.section = 0;
         }
         self.panel_started = None;
@@ -3679,7 +3681,7 @@ impl State {
                 self.focus(next, controls);
                 return vec![];
             }
-            // Settings › Stacks: every page is one vertical list.
+            // Settings › Media › Stacks: every page is one vertical list.
             if self.page == Page::Settings {
                 let list = match self.focus {
                     Target::StackRow(i) => Some((i, self.preferences.stacks.len() + 1)),
@@ -4458,7 +4460,8 @@ impl State {
             .resize(self.preferences.stacks.len(), Vec::new());
     }
 
-    /// Swaps two Home rows together with their cards (Settings › Stacks › Move up / down).
+    /// Swaps two Home rows together with their cards (Settings › Media › Stacks › Move up /
+    /// down).
     fn swap_stacks(&mut self, a: usize, b: usize) {
         self.sync_stack_items();
         self.preferences.stacks.swap(a, b);
@@ -4853,7 +4856,9 @@ impl State {
                         return vec![Effect::Addon(crate::addons::Addon::ContinueWatching, !on)];
                     }
                     row::JELLYFIN if !self.addon_on(crate::addons::Addon::Jellyfin) => {
-                        self.notify("Turn on the Jellyfin add-on first (Settings › Add-ons)");
+                        self.notify(
+                            "Turn on the Jellyfin add-on first (Settings › System › Add-ons)",
+                        );
                         return vec![];
                     }
                     row::JELLYFIN if self.preferences.jellyfin.linked() => {
