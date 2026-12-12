@@ -1351,7 +1351,7 @@ impl Renderer {
         }
     }
 
-    fn image(&mut self, path: &str, mut rect: Rect, radius: f32, contain: bool, tint: Color) {
+    fn image(&mut self, path: &str, rect: Rect, radius: f32, contain: bool, tint: Color) {
         if let Some(source) = path.strip_suffix("#frost") {
             self.frost(source, rect, radius, tint, None);
             return;
@@ -1368,6 +1368,20 @@ impl Renderer {
             self.vector_image(path, rect, contain, tint);
             return;
         }
+        if let Some((id, rect, uv, tint)) = self.artwork(path, rect, contain, tint) {
+            self.quad(rect, uv, radius, 0., tint, id);
+        }
+    }
+
+    /// The texture, rect, UVs and tint `image` draws the picture at `path` with, loading it
+    /// on first use. `None` while it is still decoding or when it cannot be read.
+    fn artwork(
+        &mut self,
+        path: &str,
+        mut rect: Rect,
+        contain: bool,
+        tint: Color,
+    ) -> Option<(GLuint, Rect, [f32; 4], Color)> {
         let path = if self.stats.viewport.scale > 1.
             && self.info.max_texture_size >= 3840
             && Path::new(path)
@@ -1407,7 +1421,7 @@ impl Renderer {
                 }
                 match self.cameras.get(camera) {
                     Some(previous) if self.textures.contains_key(previous) => previous.clone(),
-                    _ => return,
+                    _ => return None,
                 }
             }
             // media posters, banners and stills decode off the GL thread
@@ -1417,7 +1431,7 @@ impl Renderer {
             _ if is_poster_cache(&path) && !self.textures.contains_key(&path) => {
                 self.upload_posters();
                 if !self.textures.contains_key(&path) && self.posters.want(&path) {
-                    return;
+                    return None;
                 }
                 path
             }
@@ -1431,7 +1445,7 @@ impl Renderer {
             && self.stills.want(&path, false)
         {
             // Still decoding: drawn in the frame after it is in.
-            return;
+            return None;
         }
         let tint = match self.appeared.get(&path) {
             Some(at) => {
@@ -1461,7 +1475,7 @@ impl Renderer {
             });
         let Some(texture) = entry else {
             self.stats.missing_images += 1;
-            return;
+            return None;
         };
         texture.frame = frame;
         let id = texture.id;
@@ -1481,7 +1495,7 @@ impl Renderer {
         } else {
             [0., 0., 1., 1.]
         };
-        self.quad(rect, uv, radius, 0., tint, id);
+        Some((id, rect, uv, tint))
     }
 
     fn upload_posters(&mut self) {
@@ -2107,6 +2121,62 @@ impl Renderer {
                     merged_next = true;
                     continue;
                 }
+                // An opaque full-screen photo under a black bottom gradient
+                // (the Home floor): black over an opaque pixel is the pixel
+                // times 1 - alpha, so darken the photo itself instead of
+                // blending a second layer over 72 % of the screen. Only where
+                // both draw at full coverage: on their 1 px anti-aliased
+                // screen edges the floor is still blended over the photo. The
+                // photo's parts share its one quad frame (edges, UVs, underlay),
+                // so they meet without a seam.
+                (
+                    Draw::Image(path, rect, radius, false),
+                    Some(Draw::RoundedGradient(floor, 0., top, bottom)),
+                ) if plain
+                    && covers_screen(*rect)
+                    && is_jpeg(path)
+                    && floor.x <= 0.
+                    && floor.x + floor.w >= 1920.
+                    && floor.y > 0.
+                    && floor.y + floor.h >= 1080.
+                    && [top, bottom]
+                        .iter()
+                        .all(|c| c[..3].iter().all(|v| *v <= 0.001)) =>
+                {
+                    let shaded = intersect(rect.inset(radius.max(0.) + 1.), floor.inset(1.));
+                    match self.artwork(path, *rect, false, [1.; 4]) {
+                        Some((id, photo, uv, tint))
+                            if tint[3] >= 0.999 && shaded.w > 0. && shaded.h > 0. =>
+                        {
+                            // The floor's alpha ramp as a multiplier, extended over the photo.
+                            let keep = |y: f32| {
+                                let a = top[3] + (bottom[3] - top[3]) * (y - floor.y) / floor.h;
+                                [1. - a, 1. - a, 1. - a, 1.]
+                            };
+                            let ramp = Ramp::Vertical(keep(photo.y), keep(photo.y + photo.h));
+                            self.holes = vec![shaded];
+                            self.quad(photo, uv, *radius, 0., [1.; 4], id);
+                            self.holes = around(photo, shaded).to_vec();
+                            self.gradient_quad(photo, uv, *radius, 0., ramp, id);
+                            self.holes = vec![shaded];
+                            self.gradient_quad(
+                                *floor,
+                                [0., 0., 1., 1.],
+                                0.,
+                                0.,
+                                Ramp::Vertical(*top, *bottom),
+                                self.white.id,
+                            );
+                            self.holes.clear();
+                            merged_next = true;
+                        }
+                        // Not opaque: the photo as it is, the floor over it next.
+                        Some((id, photo, uv, tint)) => self.quad(photo, uv, *radius, 0., tint, id),
+                        // Not loaded yet: the floor alone, as before.
+                        None => {}
+                    }
+                    continue;
+                }
                 _ => {}
             }
             match command {
@@ -2707,6 +2777,16 @@ fn intersect(a: Rect, b: Rect) -> Rect {
         (a.x + a.w).min(b.x + b.w) - x,
         (a.y + a.h).min(b.y + b.h) - y,
     )
+}
+/// The parts of `outer` around `inner` (inside it): above, below, left and right.
+fn around(outer: Rect, inner: Rect) -> [Rect; 4] {
+    let (right, bottom) = (inner.x + inner.w, inner.y + inner.h);
+    [
+        Rect::new(outer.x, outer.y, outer.w, inner.y - outer.y),
+        Rect::new(outer.x, bottom, outer.w, outer.y + outer.h - bottom),
+        Rect::new(outer.x, inner.y, inner.x - outer.x, inner.h),
+        Rect::new(right, inner.y, outer.x + outer.w - right, inner.h),
+    ]
 }
 /// `rect` minus `holes` as row-merged grid cells in rect-normalized coordinates.
 fn subtract_holes(rect: Rect, holes: &[Rect]) -> Vec<[f32; 4]> {
@@ -3405,6 +3485,29 @@ mod tests {
         assert!(stills.pending.is_empty());
         drop(jobs);
         assert!(!stills.want("video-stills/2.jpg", false));
+    }
+
+    #[test]
+    fn a_photo_carrying_its_floor_is_split_into_parts_that_cover_it_once() {
+        let photo = Rect::new(0., 0., 1920., 1080.);
+        let floor = Rect::new(0., 300., 1920., 780.);
+        // Darkened only inside the 1 px anti-aliased edges of both.
+        let shaded = intersect(photo.inset(1.), floor.inset(1.));
+        assert_eq!(shaded, Rect::new(1., 301., 1918., 778.));
+        // With everything around it left out, the photo draws just that part ...
+        let inside = subtract_holes(photo, &around(photo, shaded));
+        let part = [1. / 1920., 301. / 1080., 1919. / 1920., 1079. / 1080.];
+        assert_eq!(inside, vec![part]);
+        // ... and with it left out, the rest: no gap and no overlap between them.
+        let rest = subtract_holes(photo, &[shaded]);
+        let area = |c: &[f32; 4]| (c[2] - c[0]) * (c[3] - c[1]);
+        let total = area(&part) + rest.iter().map(area).sum::<f32>();
+        assert!((total - 1.).abs() < 1e-6);
+        for cell in &rest {
+            let w = cell[2].min(part[2]) - cell[0].max(part[0]);
+            let h = cell[3].min(part[3]) - cell[1].max(part[1]);
+            assert!(w <= 0. || h <= 0., "{cell:?} overlaps {part:?}");
+        }
     }
 
     #[test]
