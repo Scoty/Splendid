@@ -2793,18 +2793,20 @@ impl Renderer {
                 }
             }
             eprintln!(
-                "SPLENDID_FILL frame={} shapes={:.2} textures={:.2} underlay={:.2} batches={} gl={}",
+                "SPLENDID_FILL frame={} shapes={:.2} textures={:.2} underlay={:.2} batches={} gl={} text_tris={} icon_tris={}",
                 self.frame,
                 fill[0],
                 fill[1],
                 fill[4],
                 self.batches.len(),
-                self.stats.gl_commands
+                self.stats.gl_commands,
+                self.stats.text_triangles,
+                self.stats.vector_triangles
             );
         }
         if trace_gl && self.frame.is_multiple_of(30) {
             eprintln!(
-                "SPLENDID_GL_PROFILE frame={} target={}x{} effect_ms={:.3} crisp_ms={:.3} total_ms={:.3} cached={} calls={} gl={}",
+                "SPLENDID_GL_PROFILE frame={} target={}x{} effect_ms={:.3} crisp_ms={:.3} total_ms={:.3} cached={} calls={} gl={} tris={}",
                 self.frame,
                 width,
                 height,
@@ -2813,7 +2815,8 @@ impl Renderer {
                 self.stats.cpu_submission_ms,
                 self.stats.cached_effect,
                 self.stats.draw_calls,
-                self.stats.gl_commands
+                self.stats.gl_commands,
+                self.stats.text_triangles + self.stats.vector_triangles
             );
         }
     }
