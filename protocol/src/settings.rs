@@ -46,6 +46,9 @@ pub enum Page {
 pub struct PageInfo {
     pub page: Page,
     pub title: &'static str,
+    /// The entry of Settings' first list that holds it on the TV. The server page lists its
+    /// pages under these names, in the TV's order.
+    pub section: &'static str,
     /// Where it is in the launcher's Settings.
     pub path: &'static str,
     pub summary: &'static str,
@@ -55,108 +58,126 @@ pub const PAGES: &[PageInfo] = &[
     PageInfo {
         page: Page::HomeScreen,
         title: "Home screen",
+        section: "Home screen",
         path: "Settings › Home screen",
         summary: "Clock, greeting, app names and the remote's battery",
     },
     PageInfo {
         page: Page::Widgets,
         title: "Widgets",
+        section: "Home screen",
         path: "Settings › Home screen › Widgets",
         summary: "Weather on Home",
     },
     PageInfo {
         page: Page::Wallpaper,
         title: "Wallpaper",
+        section: "Wallpaper",
         path: "Settings › Wallpaper",
         summary: "Photo or video behind Home",
     },
     PageInfo {
         page: Page::Appearance,
         title: "Appearance",
+        section: "Appearance",
         path: "Settings › Appearance",
         summary: "Accent, fonts, motion and sounds",
     },
     PageInfo {
         page: Page::Screensaver,
         title: "Screensaver",
+        section: "Appearance",
         path: "Settings › Appearance › Screensaver",
         summary: "When Splendid's screensaver starts and how it looks, and LG's own screen saver",
     },
     PageInfo {
         page: Page::Playback,
         title: "Playback",
+        section: "Media",
         path: "Settings › Media › Playback",
         summary: "Player and skipping intros, credits, recaps",
     },
     PageInfo {
         page: Page::Picture,
         title: "Picture and sound",
+        section: "TV",
         path: "Settings › TV › Picture and sound",
         summary: "OLED light, picture mode, energy saving and where the sound plays",
     },
     PageInfo {
         page: Page::Power,
         title: "Power",
+        section: "TV",
         path: "Settings › TV › Power",
         summary: "Sleep timer, idle power-off, Quick Start+, screen off, restart and off",
     },
     PageInfo {
         page: Page::Game,
         title: "Game",
+        section: "TV",
         path: "Settings › TV › Game",
         summary: "Frame rate and VRR on screen, LG's Game Optimizer, Moonlight",
     },
     PageInfo {
         page: Page::RemoteButtons,
         title: "Remote buttons",
+        section: "TV",
         path: "Settings › TV › Remote buttons",
         summary: "What the Magic Remote's app buttons, Guide and ? open",
     },
     PageInfo {
         page: Page::Ambient,
         title: "Ambient light",
+        section: "TV",
         path: "Settings › TV › Ambient light",
         summary: "Lights that follow the picture: PicCap and Philips Hue Sync",
     },
     PageInfo {
         page: Page::ScreenTime,
         title: "Screen time",
+        section: "TV",
         path: "Settings › TV › Screen time",
         summary: "Watch time, a daily limit, a bedtime and limits for apps",
     },
     PageInfo {
         page: Page::Privacy,
         title: "Privacy",
+        section: "TV",
         path: "Settings › TV › Privacy",
         summary: "What LG collects: viewing, ad tracking, usage reports, log uploads; the ad blocker, LG's ads and tips; unwanted apps",
     },
     PageInfo {
         page: Page::ScreenCare,
         title: "Screen care",
+        section: "TV",
         path: "Settings › TV › Screen care",
         summary: "What protects the OLED panel: screen shift, pixel shift on Home, logo dimming",
     },
     PageInfo {
         page: Page::System,
         title: "System",
+        section: "System",
         path: "Settings › System",
         summary: "Language, the TV's updates and the first-run setup",
     },
     PageInfo {
         page: Page::Addons,
         title: "Add-ons",
+        section: "System",
         path: "Settings › System › Add-ons",
         summary: "Features you can switch off entirely",
     },
     PageInfo {
         page: Page::Apps,
         title: "Apps",
+        section: "System",
         path: "Settings › System › Apps",
         summary: "Apps kept ready in the background, and how much memory they may use",
     },
     PageInfo {
         page: Page::ServiceMenu,
         title: "Service menu",
+        section: "System",
         path: "Settings › System › Service menu",
         summary: "LG's In Start and EZ Adjust, behind two confirmations",
     },
@@ -2120,6 +2141,32 @@ mod tests {
                 on_page(page.page).next().is_some(),
                 "{:?} is empty",
                 page.page
+            );
+        }
+    }
+
+    #[test]
+    fn pages_are_listed_by_section_in_the_tvs_order() {
+        // Settings' first list on the TV, top to bottom, for the sections that hold a page.
+        let order = [
+            "Home screen",
+            "Wallpaper",
+            "Appearance",
+            "Media",
+            "TV",
+            "System",
+        ];
+        let mut sections: Vec<&str> = PAGES.iter().map(|p| p.section).collect();
+        // A section's pages follow one another, so the server page shows each name once.
+        sections.dedup();
+        assert_eq!(sections, order);
+        for page in PAGES {
+            let top = format!("Settings › {}", page.section);
+            assert!(
+                page.path == top || page.path.starts_with(&format!("{top} › ")),
+                "{:?} is not under {}",
+                page.page,
+                page.section
             );
         }
     }

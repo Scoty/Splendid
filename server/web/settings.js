@@ -57,7 +57,8 @@ function showTab(id, tab) {
 const settingsState = {
   /** Device id → { schema, values, root, launcher, apps, pageNotes }. */
   byDevice: new Map(),
-  page: 'general',
+  /** The page shown: a page id of the schema; the first page until one is picked. */
+  page: '',
   loading: null,
   /** Re-read after a TV setting changed: LG may change others with it (picture mode → light). */
   reread: null,
@@ -154,7 +155,11 @@ function renderSettings(id, message) {
       h(
         'nav',
         { class: 'card settings-pages', 'aria-label': 'Settings pages' },
-        ...pages.map((p) =>
+        ...pages.flatMap((p, i) => [
+          // The TV's own sections, in its order (a TV with an older Splendid names none).
+          p.section && p.section !== pages[i - 1]?.section
+            ? h('h4', { class: 'settings-section' }, p.section)
+            : null,
           h(
             'button',
             {
@@ -169,7 +174,7 @@ function renderSettings(id, message) {
             h('b', {}, p.title),
             h('span', {}, p.summary),
           ),
-        ),
+        ]),
         h(
           'div',
           { class: 'actions mt-16' },
