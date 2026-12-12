@@ -384,6 +384,13 @@ struct TextKey {
     detail: u16,
 }
 
+/// A compiled icon: its header, and the meshes of the detail levels drawn so far (`None`: the
+/// level could not be loaded).
+struct VectorArt {
+    artwork: vector::Artwork,
+    meshes: HashMap<usize, Option<vector::Mesh>>,
+}
+
 struct TextRun {
     mesh: Option<vector::Mesh>,
     missing_glyphs: usize,
@@ -485,6 +492,7 @@ enum BatchKind {
     },
     Vector {
         path: String,
+        level: usize,
         rect: Rect,
         tint: Color,
     },
@@ -713,7 +721,7 @@ pub struct Renderer {
     textures: HashMap<String, Option<Texture>>,
     stills: StillLoader,
     posters: PosterLoader,
-    vectors: HashMap<String, Option<vector::Mesh>>,
+    vectors: HashMap<String, Option<VectorArt>>,
     artwork_variants: HashMap<String, String>,
     vertices: Vec<f32>,
     batches: Vec<Batch>,
@@ -1919,23 +1927,27 @@ impl Renderer {
         if rect.w <= 0. || rect.h <= 0. {
             return;
         }
-        let mesh = self.vectors.entry(path.into()).or_insert_with(|| {
-            match vector::Mesh::load(Path::new(path)) {
-                Ok(mesh) => Some(mesh),
+        let art = self.vectors.entry(path.into()).or_insert_with(|| {
+            match vector::Artwork::read(Path::new(path)) {
+                Ok(artwork) => Some(VectorArt {
+                    artwork,
+                    meshes: HashMap::new(),
+                }),
                 Err(error) => {
                     eprintln!("{error}");
                     None
                 }
             }
         });
-        let Some(mesh) = mesh else {
+        let Some(art) = art else {
             self.stats.missing_images += 1;
             return;
         };
+        let (mesh_width, mesh_height) = (art.artwork.width, art.artwork.height);
         if contain {
-            let scale = (rect.w / mesh.width).min(rect.h / mesh.height);
-            let width = mesh.width * scale;
-            let height = mesh.height * scale;
+            let scale = (rect.w / mesh_width).min(rect.h / mesh_height);
+            let width = mesh_width * scale;
+            let height = mesh_height * scale;
             rect = Rect::new(
                 rect.x + (rect.w - width) / 2.,
                 rect.y + (rect.h - height) / 2.,
@@ -1958,10 +1970,34 @@ impl Renderer {
         if clip.w <= 0. || clip.h <= 0. {
             return;
         }
+        // Physical px per mesh unit, as the vector shader scales it; the larger axis when the
+        // artwork is stretched. Only the levels drawn are read and uploaded.
+        let viewport = self.stats.viewport;
+        let per_unit = (rect.w / mesh_width * viewport.width as f32 / 1920.)
+            .max(rect.h / mesh_height * viewport.height as f32 / 1080.);
+        let level = art.artwork.level(per_unit);
+        let mesh = art.meshes.entry(level).or_insert_with(|| {
+            match art
+                .artwork
+                .read_level(Path::new(path), level)
+                .and_then(|vertices| vector::Mesh::upload(mesh_width, mesh_height, &vertices))
+            {
+                Ok(mesh) => Some(mesh),
+                Err(error) => {
+                    eprintln!("{error}");
+                    None
+                }
+            }
+        });
+        let Some(mesh) = mesh else {
+            self.stats.missing_images += 1;
+            return;
+        };
         self.stats.vector_triangles += mesh.vertices as usize / 3;
         self.batches.push(Batch {
             kind: BatchKind::Vector {
                 path: path.into(),
+                level,
                 rect,
                 tint,
             },
@@ -2600,8 +2636,19 @@ impl Renderer {
                             gl::DrawArrays(gl::TRIANGLES, *start as i32, *count as i32);
                             bound.commands += 1;
                         }
-                        BatchKind::Vector { path, rect, tint } => {
-                            let Some(mesh) = self.vectors.get(path).and_then(Option::as_ref) else {
+                        BatchKind::Vector {
+                            path,
+                            level,
+                            rect,
+                            tint,
+                        } => {
+                            let Some(mesh) = self
+                                .vectors
+                                .get(path)
+                                .and_then(Option::as_ref)
+                                .and_then(|art| art.meshes.get(level))
+                                .and_then(Option::as_ref)
+                            else {
                                 continue;
                             };
                             self.draw_mesh(
@@ -2686,8 +2733,14 @@ impl Renderer {
                 .retain(|source, _| textures.contains_key(&format!("{source}#frost")));
         }
         self.trim_text_geometry();
-        self.stats.vector_meshes = self.vectors.values().flatten().count();
-        self.stats.vector_bytes = self.vectors.values().flatten().map(|mesh| mesh.bytes).sum();
+        let meshes = || {
+            self.vectors
+                .values()
+                .flatten()
+                .flat_map(|art| art.meshes.values().flatten())
+        };
+        self.stats.vector_meshes = meshes().count();
+        self.stats.vector_bytes = meshes().map(|mesh| mesh.bytes).sum();
         self.stats.artwork_bytes = bytes + self.stats.vector_bytes;
         self.stats.draw_calls = self.batches.len();
         self.stats.cpu_submission_ms = started.elapsed().as_secs_f64() * 1000.;

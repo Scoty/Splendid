@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { prepareWebosRuntime, verifyWebosSdl } from './webos-runtime.mjs';
-import { normalizeAndVerifyPackage } from './ipk.mjs';
+import { isVectorGeometry, normalizeAndVerifyPackage } from './ipk.mjs';
 import { packageWebPlayer } from './package-player.mjs';
 import { buildCatalog, buildInfo, readPlayerPin, releaseTag } from './catalog.mjs';
 
@@ -58,15 +58,9 @@ for (const file of vectorManifest.assets) {
   if (typeof file !== 'string' || !/^(logos|ui-icons)\/[a-z0-9-]+\.lvec$/.test(file)) {
     throw new Error('Invalid native vector artwork path.');
   }
-  const mesh = await fs.readFile(path.join(out, 'assets', file));
-  if (
-    mesh.length < 20 ||
-    mesh.subarray(0, 8).toString() !== 'LUMAVEC1' ||
-    mesh.readUInt32LE(16) === 0 ||
-    mesh.readUInt32LE(16) % 3 !== 0 ||
-    mesh.length !== 20 + mesh.readUInt32LE(16) * 36
-  ) {
-    throw new Error(`Invalid native vector geometry: ${file}`);
+  // An older cache holds LUMAVEC1 meshes, which this launcher does not read.
+  if (!isVectorGeometry(await fs.readFile(path.join(out, 'assets', file)))) {
+    throw new Error(`Invalid native vector geometry: ${file}. Regenerate native assets.`);
   }
 }
 const stage = path.join(out, 'package');

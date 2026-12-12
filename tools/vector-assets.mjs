@@ -6,6 +6,13 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.build/assets');
 const sources = path.join(root, '.build/vector-sources');
+// Detail levels, by the size in physical px of the artwork's larger side at which each is 0.15 px
+// precise; the launcher draws the smallest level at least the drawn size. The largest app logo is
+// Jellyfin's on a focused 270 px card: 270 x 1.07 x 0.83 = 240 px at 1080p, 480 in 4K and at
+// --capture-scale 2 (most are 110 to 220 at 1080p). The largest interface icon is the input icon
+// of a large HDMI widget, 132 px: 264 in 4K. Most icons are 16 to 32 px at 1080p.
+const LOGO_SIZES = [240, 480];
+const ICON_SIZES = [32, 264];
 
 export async function generateVectorAssets() {
   await fs.mkdir(sources, { recursive: true });
@@ -52,7 +59,7 @@ export async function generateVectorAssets() {
       ].includes(name),
       light_ink: expanded && !['live-tv', 'browser'].includes(name),
       trim: expanded,
-      reference_size: 1536,
+      reference_sizes: LOGO_SIZES,
     });
   }
 
@@ -64,7 +71,7 @@ export async function generateVectorAssets() {
     assets.push({
       source: path.join(root, 'assets/ui-icons', file),
       output: path.join(out, 'ui-icons', `${name}.lvec`),
-      reference_size: 256,
+      reference_sizes: ICON_SIZES,
     });
   }
 

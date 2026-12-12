@@ -33,7 +33,9 @@
   `tools/webos-runtime.mjs` records archive/library SHA-256. Notice at `assets/licenses/sdl2.txt`.
 
 The bundled icon/logo SVG sources are compiled into derived `.lvec` triangles with the same
-source licenses. Apple TV, Disney+, Prime Video and Das Erste retain the white display treatment.
+source licenses, each at a few detail levels for the sizes it is drawn at (see
+[development.md](development.md#vector-rendering)). Apple TV, Disney+, Prime Video and Das Erste
+retain the white display treatment.
 YouTube's wordmark is white and its play mark red. Jellyfin retains its gradient and in-file
 CC BY-SA attribution. Source licence notices and this document travel inside the IPK.
 

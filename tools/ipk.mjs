@@ -45,6 +45,31 @@ function entries(tar) {
   return result;
 }
 
+/**
+ * Whether `data` (a Buffer) is a whole LUMAVEC2 mesh file from tools/vector-assets: width and
+ * height, 1 to 8 detail levels, coarsest first (increasing scales), each with whole triangles,
+ * and exactly the length its levels need (36 bytes per vertex). src/vector.rs checks the same.
+ */
+export function isVectorGeometry(data) {
+  if (data.length < 20 || data.subarray(0, 8).toString() !== 'LUMAVEC2') return false;
+  const width = data.readFloatLE(8);
+  const height = data.readFloatLE(12);
+  if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) return false;
+  const levels = data.readUInt32LE(16);
+  if (levels < 1 || levels > 8 || data.length < 20 + levels * 8) return false;
+  let length = 20 + levels * 8;
+  let previous = 0;
+  for (let level = 0; level < levels; level++) {
+    const scale = data.readFloatLE(20 + level * 8);
+    const vertices = data.readUInt32LE(24 + level * 8);
+    if (!Number.isFinite(scale) || scale <= previous) return false;
+    if (vertices === 0 || vertices % 3 !== 0 || vertices > 1_000_000) return false;
+    previous = scale;
+    length += vertices * 36;
+  }
+  return data.length === length;
+}
+
 export function normalizeAndVerifyPackage(bytes, manifest) {
   const archive = members(bytes);
   const member = archive.find((entry) => entry.name === 'data.tar.gz');
@@ -164,13 +189,7 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     throw new Error('Packaged assets were generated for another version.');
   const vectorFiles = owned.filter((file) => file.name.endsWith('.lvec'));
   for (const file of vectorFiles) {
-    if (
-      file.data.length < 20 ||
-      file.data.subarray(0, 8).toString() !== 'LUMAVEC1' ||
-      file.data.readUInt32LE(16) === 0 ||
-      file.data.readUInt32LE(16) % 3 !== 0 ||
-      file.data.length !== 20 + file.data.readUInt32LE(16) * 36
-    )
+    if (!isVectorGeometry(file.data))
       throw new Error(`Invalid packaged vector geometry: ${file.name}`);
   }
   for (const file of owned) {
