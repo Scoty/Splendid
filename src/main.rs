@@ -2007,6 +2007,29 @@ fn smoothing_test(webos: bool) -> Option<u8> {
     }
 }
 
+/// Test switch for timing icons without their one-pixel soft rim, never set in a normal run:
+/// `SPLENDID_ICON_RIM=off`, or on the TV the first line of `icon-rim-test` in the app's developer
+/// folder. Anything else is noted and ignored. With MSAA, icons then draw only their fill, as
+/// text does; without it the rim is their only smoothing and stays.
+fn icon_rim_test(webos: bool) -> bool {
+    let text = match std::env::var_os("SPLENDID_ICON_RIM") {
+        Some(value) => value.to_string_lossy().into_owned(),
+        None if webos => {
+            match std::fs::read_to_string("/media/developer/uk.scoty.splendid/icon-rim-test") {
+                Ok(text) => text,
+                Err(_) => return false,
+            }
+        }
+        None => return false,
+    };
+    let text = text.lines().next().unwrap_or_default().trim();
+    if text == "off" {
+        return true;
+    }
+    eprintln!("Splendid icon rim test: {text:?} ignored, use off");
+    false
+}
+
 /// The MSAA sample counts to try, best first. `asked` is the test switch above.
 fn smoothing_order(four_k_on_tv: bool, asked: Option<u8>) -> &'static [u8] {
     // Prefer true sample coverage of intact glyph outlines. Some TV EGL stacks
@@ -2668,6 +2691,15 @@ fn run() -> Result<(), String> {
     if let Some(asked) = smoothing_asked {
         eprintln!("Splendid smoothing test: asked for {asked}x, got {samples}x");
     }
+    let icon_rims = !icon_rim_test(webos);
+    if !icon_rims {
+        // The renderer asks the target every frame: a capture's single-sample target keeps rims.
+        if samples > 1 {
+            eprintln!("Splendid icon rim test: off, applies with {samples}x smoothing");
+        } else {
+            eprintln!("Splendid icon rim test: off, no effect without smoothing");
+        }
+    }
     if webos {
         // `window` is the size asked for and `drawable` the size the compositor gave, which can
         // differ (a fullscreen window got 1920x1080 for 2560x1440 on a C4).
@@ -2701,6 +2733,7 @@ fn run() -> Result<(), String> {
         state.preferences.heading_size_pct,
         state.preferences.text_size_pct,
     );
+    renderer.set_icon_rims(icon_rims);
     startup_stage(&format!(
         "renderer ({} of 3 shaders from the cache, {:.0} ms)",
         renderer.info.programs_cached, renderer.info.programs_ms
