@@ -1691,6 +1691,33 @@ impl State {
         }
     }
 
+    /// Makes the video the wallpaper; Type › Photo goes back to the photo it replaces. Says why
+    /// Home keeps the photo while video wallpapers are off.
+    fn use_video(&mut self) {
+        if self.preferences.background != "video" {
+            self.photo_background_backup = self.preferences.background.clone();
+            self.preferences.background = "video".into();
+            self.previous_background = None;
+        }
+        if self.safe_start {
+            self.notify("Safe start: videos play after a restart of Splendid");
+        } else if !self.addon_on(crate::addons::Addon::VideoWallpaper) {
+            self.notify("Video wallpapers are off in Settings › System › Add-ons");
+        }
+        self.dirty = true;
+    }
+
+    /// Plays `clip` as the wallpaper now, and keeps it among the clips that play.
+    fn play_clip(&mut self, clip: usize) {
+        let Some(video) = crate::video_catalog::all().get(clip) else {
+            return;
+        };
+        self.preferences.video_excluded.remove(&video.id);
+        self.preferences.video_index = clip;
+        self.video_frame_ready = false;
+        self.use_video();
+    }
+
     /// Which clip the hardware video plane really plays, if any (`hw_wallpaper::Player`): only
     /// the clip of the wallpaper counts. When it starts, its still fades out over `VIDEO_HANDOFF`;
     /// when it stops (a failure, a stall, a swap, a screen saver) or another clip is chosen, the
@@ -4270,15 +4297,7 @@ impl State {
             && let Target::VideoPick(index) = self.focus
             && index < crate::video_catalog::all().len()
         {
-            let id = &crate::video_catalog::all()[index].id;
-            self.preferences.video_excluded.remove(id);
-            self.preferences.video_index = index;
-            if self.preferences.background != "video" {
-                self.photo_background_backup = self.preferences.background.clone();
-            }
-            self.preferences.background = "video".into();
-            self.video_frame_ready = false;
-            self.dirty = true;
+            self.play_clip(index);
             return vec![Effect::Save];
         }
         if self.page == Page::Home && self.overlay.is_none() {
@@ -5789,10 +5808,9 @@ impl State {
             }
             Target::WallpaperTab(tab) => {
                 let video = tab == 1;
-                if video && self.preferences.background != "video" {
-                    self.photo_background_backup = self.preferences.background.clone();
-                    self.preferences.background = "video".into();
-                } else if !video && self.preferences.background == "video" {
+                if video {
+                    self.use_video();
+                } else if self.preferences.background == "video" {
                     self.preferences.background = self.photo_background_backup.clone();
                 }
                 self.wallpaper_gallery_video = video;
@@ -5869,6 +5887,12 @@ impl State {
                 if index >= crate::video_catalog::all().len() {
                     return vec![];
                 }
+                // Like picking a photo: with a photo on Home, picking a clip changes the
+                // wallpaper to it. Once videos play, OK chooses which ones do.
+                if self.preferences.background != "video" {
+                    self.play_clip(index);
+                    return vec![Effect::Save];
+                }
                 if !crate::video_catalog::toggle(&mut self.preferences.video_excluded, index) {
                     self.notify("Keep at least one video selected");
                     return vec![];
@@ -5903,6 +5927,8 @@ impl State {
                     self.preferences.video_shuffle_seed,
                 )
                 .unwrap_or(self.preferences.video_index);
+                // With a photo on Home there is no clip to follow: the videos start.
+                self.use_video();
                 return vec![Effect::Save];
             }
             Target::InputMode(id) => {
