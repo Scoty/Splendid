@@ -478,12 +478,7 @@ pub const SAVER_STYLES: &[Choice] = &[
     c("rain", "Rain"),
     c("random", "Random"),
 ];
-pub const UI_RESOLUTIONS: &[Choice] = &[
-    c("auto", "Auto"),
-    c("4k", "4K"),
-    c("1440p", "1440p"),
-    c("1080p", "1080p"),
-];
+pub const UI_RESOLUTIONS: &[Choice] = &[c("auto", "Auto"), c("4k", "4K"), c("1080p", "1080p")];
 pub const UNITS: &[Choice] = &[c("celsius", "°C"), c("fahrenheit", "°F")];
 pub const READY_APPS: &[Choice] = &[
     n(3, "Last 3 apps"),
@@ -904,7 +899,7 @@ pub const SETTINGS: &[Setting] = &[
         Appearance,
         "UI resolution",
         choice(UI_RESOLUTIONS),
-        pref("/ui_resolution", Raw::Text("1440p")),
+        pref("/ui_resolution", Raw::Text("1080p")),
     )
     .group("SCREEN")
     .desc("Sharper text costs memory and start-up time; takes effect at the next start"),
@@ -1872,11 +1867,15 @@ impl Setting {
         let refuse = || format!("{}: not a valid value", self.name);
         match self.kind {
             Kind::Toggle => value.as_bool().map(Value::Bool).ok_or_else(refuse),
-            Kind::Choice { options } => options
-                .iter()
-                .find(|o| o.value.matches(value))
-                .map(|o| o.value.to_value())
-                .ok_or_else(refuse),
+            Kind::Choice { options } => {
+                let replaced = replaced(self.id, value);
+                let value = replaced.as_ref().unwrap_or(value);
+                options
+                    .iter()
+                    .find(|o| o.value.matches(value))
+                    .map(|o| o.value.to_value())
+                    .ok_or_else(refuse)
+            }
             Kind::Number { min, max, step, .. } => {
                 let n = value
                     .as_i64()
@@ -2003,6 +2002,18 @@ fn plain(value: &Value) -> String {
     }
 }
 
+/// The choice that took the place of one no longer offered, which a preferences file may still
+/// hold and a page with an older list may still send.
+fn replaced(id: &str, value: &Value) -> Option<Value> {
+    match id {
+        // A start at 1440p drew at 1920x1080 on the TV, exactly like 1080p.
+        "appearance.ui_resolution" if Raw::Text("1440p").matches(value) => {
+            Some(Value::from("1080p"))
+        }
+        _ => None,
+    }
+}
+
 /// A preference's value in a preferences.json document, or its default when the file does not
 /// have it (a file from an older build).
 pub fn pref_value(preferences: &Value, setting: &Setting) -> Value {
@@ -2010,7 +2021,7 @@ pub fn pref_value(preferences: &Value, setting: &Setting) -> Value {
         Store::Pref { pointer, default } => preferences
             .pointer(pointer)
             .filter(|v| !v.is_null())
-            .cloned()
+            .map(|v| replaced(setting.id, v).unwrap_or_else(|| v.clone()))
             .unwrap_or_else(|| default.to_value()),
         _ => Value::Null,
     }
@@ -2272,6 +2283,40 @@ mod tests {
             json!(true)
         );
         assert!(set_pref(&mut prefs, find("tv.backlight").unwrap(), json!(1)).is_err());
+    }
+
+    #[test]
+    fn the_old_1440p_choice_is_1080p() {
+        let resolution = find("appearance.ui_resolution").unwrap();
+        let Kind::Choice { options } = resolution.kind else {
+            panic!("not a list of choices");
+        };
+        let offered: Vec<Value> = options.iter().map(|o| o.value.to_value()).collect();
+        assert_eq!(offered, [json!("auto"), json!("4k"), json!("1080p")]);
+        // Read from a file an older build saved, or one without it.
+        assert_eq!(
+            pref_value(&json!({"ui_resolution": "1440p"}), resolution),
+            json!("1080p")
+        );
+        assert_eq!(pref_value(&json!({}), resolution), json!("1080p"));
+        // Sent by a page that still shows the older list.
+        assert_eq!(resolution.check(&json!("1440p")), Ok(json!("1080p")));
+        let changes = [("appearance.ui_resolution".into(), json!("1440p"))].into();
+        assert_eq!(check_changes(&changes).unwrap()[0].1, json!("1080p"));
+        // The choices on offer are read and taken as they are, anything else is still refused.
+        for value in offered {
+            let file = json!({"ui_resolution": value.clone()});
+            assert_eq!(pref_value(&file, resolution), value);
+            assert_eq!(resolution.check(&value), Ok(value));
+        }
+        assert!(resolution.check(&json!("720p")).is_err());
+        // Only this setting's: elsewhere the text is just text.
+        let name = find("general.greeting_name").unwrap();
+        assert_eq!(name.check(&json!("1440p")), Ok(json!("1440p")));
+        assert_eq!(
+            pref_value(&json!({"greeting_name": "1440p"}), name),
+            json!("1440p")
+        );
     }
 
     #[test]

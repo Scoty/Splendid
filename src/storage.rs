@@ -475,8 +475,9 @@ pub fn load(path: &Path) -> Result<Preferences, String> {
             migrate_selection(&bytes, &mut preferences);
             preferences.sanitize();
             preferences.as_read = AsRead::new(&bytes, &preferences);
-            // After `as_read`, so the names taken out are saved as changed.
+            // After `as_read`, so what these two change is saved as changed.
             preferences.drop_old_input_names();
+            preferences.drop_old_ui_resolution();
             Ok(preferences)
         }
         // No settings file: a first start, which opens the setup.
@@ -518,6 +519,7 @@ pub fn load_or_recover(path: &Path) -> (Preferences, Option<String>) {
     preferences.sanitize();
     preferences.as_read = AsRead::new(&bytes, &preferences);
     preferences.drop_old_input_names();
+    preferences.drop_old_ui_resolution();
     let note = if kept_in_file {
         "Some settings could not be read: Splendid uses its defaults for them and keeps them for the version that saved them"
     } else if kept_copy {
