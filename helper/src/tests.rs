@@ -39,6 +39,8 @@ struct Fixture {
     shows: RefCell<Vec<String>>,
     /// A launcher that answers settings requests (`settings::REQUEST`) at the next nap.
     answers: Cell<bool>,
+    /// SIGTERM is only noted: the launcher takes its time to close (`exits`).
+    slow_to_close: Cell<bool>,
     /// `mount --bind` fails, as on a TV whose kernel refuses it.
     refuses_bind: Cell<bool>,
     /// The wall clock at uptime 0, when a test sets it (else the real one).
@@ -72,6 +74,7 @@ impl Fixture {
             policy: RefCell::new(vec![]),
             shows: RefCell::new(vec![]),
             answers: Cell::new(false),
+            slow_to_close: Cell::new(false),
             refuses_bind: Cell::new(false),
             wall: Cell::new(None),
             utc_offset: Cell::new(0),
@@ -174,6 +177,12 @@ impl Fixture {
             let _ = fs::remove_dir_all(self.p(&format!("/proc/{pid}")));
         }
     }
+    /// The launcher closes by itself: it says goodbye and nothing is in front any more.
+    fn exits(&self, pid: u32) {
+        self.put(safety::BYE, format!("{pid}\n").as_bytes());
+        fs::remove_dir_all(self.p(&format!("/proc/{pid}"))).unwrap();
+        self.front.borrow_mut().clear();
+    }
     fn alive(&self, pid: u32) -> bool {
         self.p(&format!("/proc/{pid}")).exists()
     }
@@ -274,7 +283,9 @@ impl System for Fixture {
         self.calls
             .borrow_mut()
             .push(format!("kill -{} {pid}", if hard { 9 } else { 15 }));
-        let _ = fs::remove_dir_all(self.p(&format!("/proc/{pid}")));
+        if hard || !self.slow_to_close.get() {
+            let _ = fs::remove_dir_all(self.p(&format!("/proc/{pid}")));
+        }
         Ok(())
     }
     fn relaunch(&self, pid: u32) -> crate::Result<()> {
@@ -1251,6 +1262,137 @@ fn requests_from_the_launcher_are_served_and_resume_leaves_safe_mode() {
     s.tick(&[]);
     assert!(safety::safe_mode(&f).is_none());
     assert!(Home::new(&f).mounted());
+}
+
+fn home_opened(f: &Fixture) -> usize {
+    f.calls()
+        .iter()
+        .filter(|c| c.contains("applicationManager/launch") && c.contains(HOME))
+        .count()
+}
+
+/// Splendid runs healthy as Home and closes slowly; the calls so far are forgotten.
+fn slow_home<'a>(f: &'a Fixture) -> (Supervisor<'a, Fixture>, u32) {
+    let config = enabled(f);
+    Home::new(f).apply(&config, true).unwrap();
+    let mut s = supervisor(f);
+    let pid = run_healthy(f, &mut s, "0.1.0");
+    f.slow_to_close.set(true);
+    f.calls.borrow_mut().clear();
+    (s, pid)
+}
+
+#[test]
+fn a_restart_opens_home_only_once_the_old_launcher_is_gone() {
+    let f = Fixture::new();
+    let (mut s, old) = slow_home(&f);
+    let starts = system::text(&f, safety::STARTS);
+    f.put(safety::REQUEST, b"restart\n");
+    // SAM would take a launch now for a relaunch of the process that is about to end.
+    tick_for(&f, &mut s, 4, None);
+    assert!(f.calls().contains(&format!("kill -15 {old}")));
+    assert_eq!(home_opened(&f), 0);
+    f.exits(old);
+    tick_for(&f, &mut s, 1, None);
+    assert_eq!(home_opened(&f), 1);
+    let new = f.launcher();
+    tick_for(&f, &mut s, 20, Some(new));
+    assert_eq!(home_opened(&f), 1);
+    assert!(!f.calls().contains(&format!("kill -9 {old}")));
+    // It was asked for: no start that followed a bad end.
+    assert_eq!(system::text(&f, safety::STARTS), starts);
+}
+
+#[test]
+fn a_restart_kills_a_launcher_that_does_not_close() {
+    let f = Fixture::new();
+    let (mut s, old) = slow_home(&f);
+    let starts = system::text(&f, safety::STARTS);
+    f.put(safety::REQUEST, b"restart\n");
+    tick_for(&f, &mut s, 8, None);
+    assert!(f.alive(old));
+    assert_eq!(home_opened(&f), 0);
+    tick_for(&f, &mut s, 2, None);
+    assert!(!f.alive(old));
+    assert_eq!(home_opened(&f), 1);
+    let new = f.launcher();
+    tick_for(&f, &mut s, 20, Some(new));
+    assert_eq!(home_opened(&f), 1);
+    assert_eq!(system::text(&f, safety::STARTS), starts);
+}
+
+#[test]
+fn a_restart_opens_home_again_when_no_launcher_appears_and_gives_up_after_three() {
+    let f = Fixture::new();
+    let (mut s, old) = slow_home(&f);
+    f.put(safety::REQUEST, b"restart\n");
+    tick_for(&f, &mut s, 1, None);
+    f.exits(old);
+    tick_for(&f, &mut s, 3, None);
+    assert_eq!(home_opened(&f), 1);
+    tick_for(&f, &mut s, 3, None);
+    assert_eq!(home_opened(&f), 2);
+    tick_for(&f, &mut s, 30, None);
+    assert_eq!(home_opened(&f), 3);
+    let log = String::from_utf8(f.read(safety::LOG)).unwrap();
+    assert!(log.contains("restart: Home did not start again"));
+
+    // Asked for once more, with nothing in front and no launcher left: Home is opened.
+    f.front.borrow_mut().clear();
+    f.put(safety::REQUEST, b"restart\n");
+    tick_for(&f, &mut s, 1, None);
+    assert_eq!(home_opened(&f), 4);
+}
+
+#[test]
+fn a_restart_leaves_another_app_in_front_and_a_tv_that_is_off() {
+    // The person opened an app while the old launcher closed.
+    let f = Fixture::new();
+    let (mut s, old) = slow_home(&f);
+    f.put(safety::REQUEST, b"restart\n");
+    tick_for(&f, &mut s, 2, None);
+    f.exits(old);
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    tick_for(&f, &mut s, 10, None);
+    assert_eq!(home_opened(&f), 0);
+
+    // An app was in front all along: the launcher behind it closes, Home opens when needed.
+    let f = Fixture::new();
+    let (mut s, old) = slow_home(&f);
+    *f.front.borrow_mut() = "com.netflix.app".into();
+    f.put(safety::REQUEST, b"restart\n");
+    tick_for(&f, &mut s, 1, None);
+    assert!(f.calls().contains(&format!("kill -15 {old}")));
+    f.exits(old);
+    tick_for(&f, &mut s, 10, None);
+    assert_eq!(home_opened(&f), 0);
+
+    // The TV was switched off meanwhile: LG opens Home when it is switched on.
+    let f = Fixture::new();
+    let (mut s, old) = slow_home(&f);
+    f.put(safety::REQUEST, b"restart\n");
+    tick_for(&f, &mut s, 1, None);
+    f.exits(old);
+    *f.power.borrow_mut() = "Active Standby".into();
+    tick_for(&f, &mut s, 10, None);
+    assert_eq!(home_opened(&f), 0);
+}
+
+#[test]
+fn giving_home_back_ends_a_restart_still_under_way() {
+    let f = Fixture::new();
+    let (mut s, old) = slow_home(&f);
+    f.put(safety::REQUEST, b"restart\n");
+    tick_for(&f, &mut s, 1, None);
+    f.put(safety::REQUEST, b"stock\n");
+    tick_for(&f, &mut s, 1, None);
+    assert!(!Home::new(&f).mounted());
+    let opened = home_opened(&f);
+    if f.alive(old) {
+        f.exits(old);
+    }
+    tick_for(&f, &mut s, 20, None);
+    assert_eq!(home_opened(&f), opened);
 }
 
 #[test]

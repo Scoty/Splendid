@@ -52,6 +52,19 @@ struct RelaunchWatch {
     again: u32,
 }
 
+/// A restart asked for (`splendidctl restart`, the server's page) with Home in front: Home is
+/// opened again once the old launcher is gone (see `Supervisor::finish_restart`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Restart {
+    /// The launchers told to close.
+    old: Vec<u32>,
+    /// When they were told (uptime ms).
+    since: u64,
+    /// When Home was last opened for it, and how many times.
+    opened: Option<u64>,
+    opens: u32,
+}
+
 /// The last relaunch the Home registration passed on: (launcher pid, uptime ms). Written by the
 /// registration's reader thread, taken by the supervisor's tick.
 type Relaunched = Arc<Mutex<Option<(u32, u64)>>>;
@@ -65,6 +78,14 @@ pub const RELAUNCH_ASK_AGAIN_MS: u64 = 2_000;
 /// Still hidden this long after the relaunch, the launcher is started again: a new window
 /// always shows.
 pub const RELAUNCH_RESTART_MS: u64 = 6_000;
+
+/// A launcher told to close for a restart has this long to do so before it is killed.
+const RESTART_CLOSE_MS: u64 = 8_000;
+/// After Home was opened for a restart, its launcher has this long to appear before Home is
+/// opened again …
+const RESTART_OPEN_MS: u64 = 3_000;
+/// … this many times in all.
+const RESTART_OPENS: u32 = 3;
 
 /// The launcher's nice value: frames came out steadier at -10 on a busy TV (native-tv on a B3:
 /// 14-19 ms apart at normal priority, 15-18 ms at -10, with LG's driver threads keeping the load
@@ -177,6 +198,8 @@ pub struct Supervisor<'a, S: System> {
     /// Relaunches the registration passed on, for `watch_relaunch`.
     relaunched: Relaunched,
     relaunch_watch: Option<RelaunchWatch>,
+    /// A restart asked for whose new launcher has not been seen yet.
+    restart: Option<Restart>,
     /// Next time Home's preload switch is sent.
     preload_next: u64,
     /// The preload manager accepted "don't preload Home" and has not been told otherwise yet.
@@ -249,6 +272,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             registration_failures: 0,
             relaunched: Arc::default(),
             relaunch_watch: None,
+            restart: None,
             youtube_next: 0,
             youtube_away: None,
             packages: None,
@@ -473,6 +497,10 @@ impl<'a, S: System> Supervisor<'a, S> {
             {
                 *pending = None;
             }
+            // A launcher that slept had no time to close.
+            if let Some(restart) = &mut self.restart {
+                restart.since = now;
+            }
             self.stale_checks = 0;
             self.healthy_since = None;
             self.grace_until = now + 10_000;
@@ -529,6 +557,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
 
         self.track_starts(now);
+        self.finish_restart(now);
         self.weigh_boot(now);
         if safety::crash_loop(&self.starts, now) {
             self.escalate();
@@ -699,13 +728,15 @@ impl<'a, S: System> Supervisor<'a, S> {
 
     /// A new recovery helper was installed in `bin/` (`confirm` copies a healthy update's tools
     /// there, and `enable` does): this supervisor should hand over to it rather than keep running
-    /// the old one until the next reboot. Not while a player update it started is still running.
+    /// the old one until the next reboot. Not while a player update it started is still running, or
+    /// a restart still has to open Home again.
     fn replaced(&mut self) -> bool {
         let system = self.system;
         let Some(ours) = self.helper else {
             return false;
         };
         if self.replace_failed
+            || self.restart.is_some()
             || self
                 .packages
                 .as_mut()
@@ -1063,13 +1094,17 @@ impl<'a, S: System> Supervisor<'a, S> {
             }
             "restart" => {
                 let front = self.home().foreground().unwrap_or_default();
-                for pid in self.launcher_pids() {
-                    let _ = system.signal(pid, false);
+                let old = self.launcher_pids();
+                for pid in &old {
+                    let _ = system.signal(*pid, false);
                 }
-                if front == HOME {
-                    std::thread::sleep(Duration::from_millis(500));
-                    let _ = self.home().launch(HOME);
-                }
+                // Nothing in front is a Home that did not come back: this brings it back too.
+                self.restart = (front == HOME || front.is_empty()).then(|| Restart {
+                    old,
+                    since: system.uptime_ms(),
+                    opened: None,
+                    opens: 0,
+                });
             }
             // Continue watching: forget the apps in front and the YouTube videos recorded.
             "forget-played" => {
@@ -1103,6 +1138,63 @@ impl<'a, S: System> Supervisor<'a, S> {
         self.publish();
     }
 
+    /// Opens Home again once the launcher told to close for a restart is gone. Asked while it is
+    /// still closing, SAM takes the launch for a relaunch of the process that is about to end:
+    /// nothing starts, and the screen stays empty until Home is opened (a G5's launcher took
+    /// 4 s to close). One that does not close in time is killed, which is no crash; and Home is
+    /// opened again if no new launcher appears. Another app in front, or the TV switched off,
+    /// ends it: Home then opens when it is next needed.
+    fn finish_restart(&mut self, now: u64) {
+        let system = self.system;
+        let Some(mut restart) = self.restart.take() else {
+            return;
+        };
+        let running = self.launcher_pids();
+        if running.iter().any(|pid| !restart.old.contains(pid)) {
+            return;
+        }
+        if !running.is_empty() {
+            if now.saturating_sub(restart.since) >= RESTART_CLOSE_MS {
+                for pid in running {
+                    safety::log(
+                        system,
+                        &format!("restart: launcher {pid} did not close: killed"),
+                    );
+                    self.dismissed.push(pid);
+                    let _ = system.signal(pid, true);
+                }
+                self.look_again();
+            }
+            self.restart = Some(restart);
+            return;
+        }
+        if restart
+            .opened
+            .is_some_and(|at| now.saturating_sub(at) < RESTART_OPEN_MS)
+        {
+            self.restart = Some(restart);
+            return;
+        }
+        if restart.opens >= RESTART_OPENS {
+            safety::log(system, "restart: Home did not start again");
+            return;
+        }
+        let front = self.home().foreground().unwrap_or_default();
+        if covers_home(&front) || webos::tv_off(system) {
+            return;
+        }
+        if restart.opens > 0 {
+            safety::log(system, "restart: no launcher yet, opening Home again");
+        }
+        let _ = self.home().launch(HOME);
+        // LG's Home (Splendid gave it back) has no launcher to wait for.
+        if self.home().mounted() {
+            restart.opened = Some(now);
+            restart.opens += 1;
+            self.restart = Some(restart);
+        }
+    }
+
     /// Gives Home back to LG. `temporary`: taken back when another app opens.
     pub fn release(&mut self, temporary: bool, reason: &str, notice: &str) {
         let system = self.system;
@@ -1117,6 +1209,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         // Restoring LG's Home kills our Home launcher: that is not a crash.
         let running = self.launcher_pids();
         self.dismissed.extend(running);
+        self.restart = None;
         if let Ok(Some(config)) = home::load(system)
             && let Err(e) = self.home().restore(&config)
         {
