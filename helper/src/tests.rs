@@ -168,6 +168,12 @@ impl Fixture {
             ],
         )
     }
+    /// A restart: no process of the boot before is left.
+    fn unspawn_all(&self) {
+        for pid in 1000..self.next_pid.get() {
+            let _ = fs::remove_dir_all(self.p(&format!("/proc/{pid}")));
+        }
+    }
     fn alive(&self, pid: u32) -> bool {
         self.p(&format!("/proc/{pid}")).exists()
     }
@@ -1748,6 +1754,160 @@ fn boot_attempts_stay_counted_until_splendid_as_home_runs_healthily() {
     }
     s.tick(&[]);
     assert_eq!(safety::read_u32(&f, safety::BOOT_ATTEMPTS), 0);
+}
+
+/// A boot as the hook hands it over: counted (`attempts` includes it), the TV off or on.
+fn counted_boot<'a>(f: &'a Fixture, attempts: u32, power: &str) -> Supervisor<'a, Fixture> {
+    f.unspawn_all();
+    *f.power.borrow_mut() = power.into();
+    *f.front.borrow_mut() = String::new();
+    safety::write_u32(f, safety::BOOT_ATTEMPTS, attempts).unwrap();
+    let mut s = supervisor(f);
+    s.boot(true);
+    assert!(Home::new(f).mounted());
+    s
+}
+
+/// Ticks once a second for `seconds`, with `pid` beating when given.
+fn tick_for(f: &Fixture, s: &mut Supervisor<'_, Fixture>, seconds: u32, pid: Option<u32>) {
+    for _ in 0..seconds {
+        if let Some(pid) = pid {
+            f.beat(pid, "0.1.0");
+        }
+        assert_eq!(s.tick(&[]), Next::Continue);
+        f.advance(1_000);
+    }
+}
+
+fn attempts(f: &Fixture) -> u32 {
+    safety::read_u32(f, safety::BOOT_ATTEMPTS)
+}
+
+#[test]
+fn restarts_with_the_tv_off_are_no_failed_starts() {
+    let f = Fixture::new();
+    enabled(&f);
+    // A day off, restarting every six hours: the hook counts each, none is left in the count.
+    for _ in 0..4 {
+        let counted = attempts(&f) + 1;
+        assert!(counted <= safety::BOOT_LIMIT, "safe mode at the next boot");
+        let mut s = counted_boot(&f, counted, "Active Standby");
+        // A TV that restarts again at once is a boot loop, off or not.
+        tick_for(&f, &mut s, 119, None);
+        assert_eq!(attempts(&f), counted);
+        tick_for(&f, &mut s, 300, None);
+        assert_eq!(attempts(&f), counted - 1);
+        f.unmount(home::TARGET);
+    }
+    let log = system::text(&f, safety::LOG).unwrap();
+    assert_eq!(log.matches("not counted as a failed start").count(), 4);
+}
+
+#[test]
+fn a_restart_with_the_tv_off_keeps_earlier_failed_starts() {
+    let f = Fixture::new();
+    enabled(&f);
+    // One failed start before this boot: it is not forgiven by a night off.
+    let mut s = counted_boot(&f, 2, "Active Standby");
+    tick_for(&f, &mut s, 300, None);
+    assert_eq!(attempts(&f), 1);
+}
+
+#[test]
+fn a_boot_counts_again_once_the_tv_is_on_and_splendid_starts() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = counted_boot(&f, 1, "Active Standby");
+    tick_for(&f, &mut s, 600, None);
+    assert_eq!(attempts(&f), 0);
+    // Switched on: the launcher starts but never beats (a black screen). Counted within seconds.
+    *f.power.borrow_mut() = "Active".into();
+    *f.front.borrow_mut() = HOME.into();
+    let pid = f.launcher();
+    tick_for(&f, &mut s, 6, None);
+    assert_eq!(attempts(&f), 1);
+    // Switched off again, it stays counted: that start did fail.
+    *f.power.borrow_mut() = "Active Standby".into();
+    *f.front.borrow_mut() = String::new();
+    tick_for(&f, &mut s, 600, None);
+    assert_eq!(attempts(&f), 1);
+    // A healthy run still clears it.
+    *f.power.borrow_mut() = "Active".into();
+    tick_for(&f, &mut s, 40, Some(pid));
+    assert_eq!(attempts(&f), 0);
+}
+
+#[test]
+fn a_failed_start_right_after_the_boot_stays_counted_once_the_tv_is_off() {
+    let f = Fixture::new();
+    enabled(&f);
+    // On for a minute with a launcher that never beats, then switched off.
+    let mut s = counted_boot(&f, 1, "Active");
+    f.launcher();
+    tick_for(&f, &mut s, 60, None);
+    *f.power.borrow_mut() = "Active Standby".into();
+    tick_for(&f, &mut s, 600, None);
+    assert_eq!(attempts(&f), 1);
+}
+
+#[test]
+fn a_boot_counts_again_when_home_stays_empty_with_the_tv_on() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = counted_boot(&f, 1, "Active Standby");
+    tick_for(&f, &mut s, 300, None);
+    assert_eq!(attempts(&f), 0);
+    // Switched on to an input: Home was never asked for.
+    *f.power.borrow_mut() = "Active".into();
+    *f.front.borrow_mut() = "com.webos.app.hdmi1".into();
+    tick_for(&f, &mut s, 60, None);
+    assert_eq!(attempts(&f), 0);
+    // Home asked for and no launcher comes: a start that failed.
+    *f.front.borrow_mut() = HOME.into();
+    tick_for(&f, &mut s, 31, None);
+    assert_eq!(attempts(&f), 1);
+}
+
+#[test]
+fn a_launcher_that_waits_behind_a_switched_off_screen_is_not_a_failed_start() {
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = counted_boot(&f, 1, "Active Standby");
+    // Started while the TV is off, it draws nothing and does not beat.
+    let pid = f.launcher();
+    tick_for(&f, &mut s, 300, None);
+    assert_eq!(attempts(&f), 0);
+    // The TV comes on and it still does not beat: counted within seconds.
+    *f.power.borrow_mut() = "Active".into();
+    tick_for(&f, &mut s, 6, None);
+    assert_eq!(attempts(&f), 1);
+    tick_for(&f, &mut s, 40, Some(pid));
+    assert_eq!(attempts(&f), 0);
+}
+
+#[test]
+fn a_boot_stays_counted_unless_the_tv_says_it_is_off() {
+    // On, dimmed, or being switched on: the boot stays counted until Splendid ran healthily.
+    for state in ["Active", "Screen Off", "Screen Saver"] {
+        let f = Fixture::new();
+        enabled(&f);
+        let mut s = counted_boot(&f, 1, state);
+        tick_for(&f, &mut s, 300, None);
+        assert_eq!(attempts(&f), 1, "{state}");
+    }
+    let f = Fixture::new();
+    enabled(&f);
+    let mut s = counted_boot(&f, 1, "Active Standby");
+    f.advance(120_000);
+    for reply in [
+        Ok(json!({"returnValue": true, "state": "Active Standby", "processing": "Screen On"})),
+        Ok(json!({"returnValue": false})),
+        Err("timed out".into()),
+    ] {
+        f.reply("getPowerState", reply);
+        tick_for(&f, &mut s, 30, None);
+        assert_eq!(attempts(&f), 1);
+    }
 }
 
 #[test]

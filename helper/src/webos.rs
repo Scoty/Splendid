@@ -1,4 +1,4 @@
-//! One piece of LG behaviour a Home replacement has to answer, found by native-tv's research
+//! LG behaviour a Home replacement has to answer. The first was found by native-tv's research
 //! (github.com/ihtisham1211/native-tv, `docs/development/tv-research.md`) and GlassHouse's:
 //!
 //! - **The preload manager** launches `com.webos.app.home` when memory runs low. During playback
@@ -7,6 +7,8 @@
 //!   setting is not saved: the preload manager forgets it when it restarts and at the next
 //!   switch-on, so it is sent again every minute. Some TVs refuse it (a C5 on webOS 11.2), and a
 //!   C2 on webOS 9.2 never answers.
+//! - **Standby** with Always Ready on is a running TV with the screen off, which LG's
+//!   `alwaysready` service restarts every 6 hours (see `Supervisor::weigh_boot`).
 use crate::{
     home::HOME,
     system::{self, System},
@@ -47,4 +49,20 @@ pub fn preload_home(system: &impl System, enabled: bool) -> Preload {
         ),
         Err(error) => Preload::Silent(error),
     }
+}
+
+/// Whether the TV is off and staying off, as tvpower tells it: `Active Standby` with nothing in
+/// progress (`processing` names the step while the TV switches on or off). A step in progress, no
+/// answer and any other state (`Screen Off`, `Screen Saver`) count as on.
+pub fn tv_off(system: &impl System) -> bool {
+    system::luna(
+        system,
+        "com.webos.service.tvpower",
+        "power/getPowerState",
+        &json!({}),
+    )
+    .is_ok_and(|reply| {
+        reply["state"] == "Active Standby"
+            && reply["processing"].as_str().unwrap_or_default().is_empty()
+    })
 }

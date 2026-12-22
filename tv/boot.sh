@@ -11,7 +11,9 @@
 #
 # Escape hatches handled here, none of which need SSH:
 #   - a file named SPLENDID_SAFE on any USB stick: LG Home for this boot;
-#   - two boots in a row without a confirmed healthy start: safe mode;
+#   - two boots in a row without a confirmed healthy start: safe mode (a boot
+#     that left the TV off, as when it restarts itself in standby, is taken
+#     out of the count again by the supervisor);
 #   - the Homebrew Channel's own failsafe skips every hook after a boot that
 #     died during them.
 #
@@ -112,7 +114,8 @@ if [ "$TAKEOVER" = 1 ]; then
       '{"sourceId":"uk.scoty.splendid","message":"Splendid is paused after repeated failed starts. LG Home is active."}' >/dev/null
     TAKEOVER=0
   else
-    # Reset to 0 by the supervisor once it has been up two minutes and Splendid ran healthily.
+    # Reset to 0 by the supervisor once it has been up two minutes and Splendid ran healthily;
+    # this boot is taken out again if the TV is still off by then.
     echo $((attempts + 1)) >"$S/boot-attempts.new" && mv -f "$S/boot-attempts.new" "$S/boot-attempts"
     sync
   fi
