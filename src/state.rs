@@ -2663,7 +2663,7 @@ impl State {
                         .unwrap_or(0),
                 ),
                 SettingsLevel::UiResolution => Target::UiResolutionPick(
-                    crate::model::UiResolution::ALL
+                    crate::model::UiResolution::OFFERED
                         .iter()
                         .position(|&r| r == self.preferences.ui_resolution)
                         .unwrap_or(0),
@@ -3789,7 +3789,9 @@ impl State {
                 let next = match direction {
                     Direction::Up if i == 0 => Target::SettingsBack,
                     Direction::Up => Target::UiResolutionPick(i - 1),
-                    Direction::Down => Target::UiResolutionPick((i + 1).min(3)),
+                    Direction::Down => Target::UiResolutionPick(
+                        (i + 1).min(crate::model::UiResolution::OFFERED.len() - 1),
+                    ),
                     Direction::Left => Target::SettingsBack,
                     Direction::Right => return self.activate(),
                 };
@@ -4727,7 +4729,7 @@ impl State {
         }
         match self.focus.clone() {
             Target::UiResolutionOpen => {
-                let index = crate::model::UiResolution::ALL
+                let index = crate::model::UiResolution::OFFERED
                     .iter()
                     .position(|&r| r == self.preferences.ui_resolution)
                     .unwrap_or(0);
@@ -5208,7 +5210,7 @@ impl State {
                 return vec![];
             }
             Target::UiResolutionPick(index) => {
-                if let Some(&choice) = crate::model::UiResolution::ALL.get(index) {
+                if let Some(&choice) = crate::model::UiResolution::OFFERED.get(index) {
                     self.preferences.ui_resolution = choice;
                     return vec![Effect::Save];
                 }

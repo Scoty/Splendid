@@ -512,7 +512,7 @@ mod tests {
         );
         assert_eq!(
             count("appearance.ui_resolution"),
-            crate::model::UiResolution::ALL.len()
+            crate::model::UiResolution::OFFERED.len()
         );
         assert_eq!(
             count("appearance.accent"),
@@ -559,6 +559,13 @@ mod tests {
         set(&mut state, size, &json!(152)).unwrap();
         assert_eq!(state.preferences.heading_size_pct, 150);
         assert!(set(&mut state, size, &json!("big")).is_err());
+
+        // A page that still offers 1440p gets 1080p.
+        let resolution = settings::find("appearance.ui_resolution").unwrap();
+        set(&mut state, resolution, &json!("4k")).unwrap();
+        set(&mut state, resolution, &json!("1440p")).unwrap();
+        assert_eq!(value(&state, resolution), "1080p");
+        assert_eq!(label(&state, resolution), "1080p");
 
         let addon = settings::find("addons.crypto").unwrap();
         assert_eq!(

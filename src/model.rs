@@ -224,7 +224,9 @@ pub enum UiResolution {
     Hd,
 }
 impl UiResolution {
-    pub const ALL: [Self; 4] = [Self::Auto, Self::Uhd, Self::Qhd, Self::Hd];
+    /// The choices Settings offers. 1440p is only Auto's step between 4K and 1080p: a start with
+    /// it chosen by hand draws at 1920x1080 on the TV, exactly like 1080p.
+    pub const OFFERED: [Self; 3] = [Self::Auto, Self::Uhd, Self::Hd];
     pub const fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
@@ -650,7 +652,7 @@ impl Default for Preferences {
             ui_sounds: true,
             screensaver_minutes: 2,
             saver: Saver::default(),
-            ui_resolution: UiResolution::Qhd,
+            ui_resolution: UiResolution::Hd,
             auto_ui_cap: UiResolution::Uhd,
 
             greeting_style: GreetingStyle::Classic,
@@ -788,6 +790,14 @@ impl Preferences {
             if self.input_names.get(id).is_some_and(|saved| saved == name) {
                 self.input_names.remove(id);
             }
+        }
+    }
+
+    /// Earlier builds offered 1440p, which starts at the same 1920x1080 on the TV as 1080p: a
+    /// saved choice of it is 1080p. Auto's own step (`auto_ui_cap`) stays as saved.
+    pub fn drop_old_ui_resolution(&mut self) {
+        if self.ui_resolution == UiResolution::Qhd {
+            self.ui_resolution = UiResolution::Hd;
         }
     }
 

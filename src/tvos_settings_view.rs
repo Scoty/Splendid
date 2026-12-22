@@ -1108,7 +1108,7 @@ fn ui_resolution_gallery(out: &mut Scene, state: &State, assets: &Assets) {
         MAX_HEIGHT,
     );
     out.settings_sidebar_range = start..out.draw.len();
-    for (i, choice) in UiResolution::ALL.iter().copied().enumerate() {
+    for (i, choice) in UiResolution::OFFERED.iter().copied().enumerate() {
         let target = Target::UiResolutionPick(i);
         let current = if choice == UiResolution::Auto {
             state.preferences.ui_resolution_value()

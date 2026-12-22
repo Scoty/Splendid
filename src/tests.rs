@@ -3644,7 +3644,10 @@ fn upgraded_2240_preserves_original_approved_palette() {
 #[test]
 fn ui_resolution_modes_are_bounded_and_persisted() {
     use crate::model::{Preferences, UiResolution};
-    assert_eq!(UiResolution::ALL.len(), 4);
+    assert_eq!(
+        UiResolution::OFFERED,
+        [UiResolution::Auto, UiResolution::Uhd, UiResolution::Hd]
+    );
     assert_eq!(UiResolution::Auto.pixels(), crate::raster::Size::UHD);
     assert_eq!(
         UiResolution::Qhd.pixels(),
@@ -3655,11 +3658,15 @@ fn ui_resolution_modes_are_bounded_and_persisted() {
     assert_eq!(UiResolution::Qhd.lower(), UiResolution::Hd);
     assert_eq!(UiResolution::Hd.lower(), UiResolution::Hd);
     let mut prefs = Preferences::default();
-    assert_eq!(prefs.ui_resolution, UiResolution::Qhd);
+    assert_eq!(prefs.ui_resolution, UiResolution::Hd);
+    assert_eq!(prefs.auto_ui_cap, UiResolution::Uhd);
+    assert_eq!(prefs.resolved_ui_size(), crate::raster::Size::HD);
+    // Auto still steps down through 1440p.
     prefs.ui_resolution = UiResolution::Auto;
     assert_eq!(prefs.ui_resolution_value(), "Auto · 4K");
     prefs.auto_ui_cap = UiResolution::Qhd;
     assert_eq!(prefs.ui_resolution_value(), "Auto · 1440p");
+    assert_eq!(prefs.resolved_ui_size(), UiResolution::Qhd.pixels());
     prefs.ui_resolution = UiResolution::Hd;
     assert_eq!(prefs.resolved_ui_size(), crate::raster::Size::HD);
     let encoded = serde_json::to_string(&prefs).unwrap();
@@ -3667,7 +3674,64 @@ fn ui_resolution_modes_are_bounded_and_persisted() {
     assert_eq!(restored.ui_resolution, UiResolution::Hd);
     assert_eq!(restored.auto_ui_cap, UiResolution::Qhd);
     let legacy: Preferences = serde_json::from_str("{}").unwrap();
-    assert_eq!(legacy.resolved_ui_size(), UiResolution::Qhd.pixels());
+    assert_eq!(legacy.resolved_ui_size(), crate::raster::Size::HD);
+}
+
+#[test]
+fn a_saved_1440p_choice_becomes_1080p_and_autos_step_stays() {
+    use crate::model::UiResolution;
+    let directory =
+        std::env::temp_dir().join(format!("splendid-ui-resolution-{}", std::process::id()));
+    let path = directory.join("preferences.json");
+    std::fs::create_dir_all(&directory).unwrap();
+    let write = |choice: &str, broken: bool| {
+        let mut saved = serde_json::to_value(Preferences::default()).unwrap();
+        saved["ui_resolution"] = json!(choice);
+        saved["auto_ui_cap"] = json!("1440p");
+        if broken {
+            saved["heading_font"] = json!("a-font-from-a-newer-build");
+        }
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        bytes
+    };
+    let file =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+
+    // Chosen by hand in an older build, in a file this build reads whole or only in part.
+    for broken in [false, true] {
+        let bytes = write("1440p", broken);
+        let (mut preferences, note) = storage::load_or_recover(&path);
+        assert_eq!(note.is_some(), broken);
+        assert_eq!(preferences.ui_resolution, UiResolution::Hd);
+        assert_eq!(preferences.ui_resolution_value(), "1080p");
+        assert_eq!(preferences.resolved_ui_size(), crate::raster::Size::HD);
+        assert_eq!(preferences.auto_ui_cap, UiResolution::Qhd);
+        // Reading writes nothing; the next save, for whatever reason, says 1080p.
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        preferences.show_seconds = !preferences.show_seconds;
+        storage::save(&path, &preferences).unwrap();
+        assert_eq!(file()["ui_resolution"], json!("1080p"));
+        assert_eq!(file()["auto_ui_cap"], json!("1440p"));
+        let (again, _) = storage::load_or_recover(&path);
+        assert_eq!(again.ui_resolution, UiResolution::Hd);
+        assert_eq!(again.auto_ui_cap, UiResolution::Qhd);
+    }
+
+    // Auto that had stepped down to 1440p, and 4K, stay as they were.
+    for (choice, value, size) in [
+        ("auto", "Auto · 1440p", UiResolution::Qhd.pixels()),
+        ("4k", "4K", crate::raster::Size::UHD),
+    ] {
+        write(choice, false);
+        let preferences = storage::load(&path).unwrap();
+        assert_eq!(preferences.ui_resolution_value(), value);
+        assert_eq!(preferences.resolved_ui_size(), size);
+        storage::save(&path, &preferences).unwrap();
+        assert_eq!(file()["ui_resolution"], json!(choice));
+        assert_eq!(file()["auto_ui_cap"], json!("1440p"));
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -3698,17 +3762,24 @@ fn ui_resolution_selection_back_restores_appearance_and_remote_navigation() {
             .iter()
             .filter(|c| matches!(c.target, Target::UiResolutionPick(_)))
             .count(),
-        4
+        3
     );
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::UiResolutionPick(1));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::UiResolutionPick(2));
+    // Down stops on the last choice.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::UiResolutionPick(2));
     assert_eq!(state.activate(), vec![Effect::Save]);
-    assert_eq!(state.preferences.ui_resolution, UiResolution::Qhd);
+    assert_eq!(state.preferences.ui_resolution, UiResolution::Hd);
     state.back();
     assert_eq!(state.settings_level, SettingsLevel::Section);
     assert_eq!(state.focus, Target::UiResolutionOpen);
+    // Opened again, the list starts on the choice made.
+    state.activate();
+    assert_eq!(state.focus, Target::UiResolutionPick(2));
+    state.back();
     state.back();
     assert_eq!(state.settings_level, SettingsLevel::Root);
     assert_eq!(state.focus, Target::Sidebar(APPEARANCE_SECTION));
