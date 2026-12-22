@@ -669,6 +669,18 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
             },
         );
     }
+    // With a photo on Home, how to get to the videos; else what the clips' ticks do.
+    let help = if state.preferences.background == "video" {
+        [
+            "Choose whole sources, single categories or individual clips.",
+            "Only selected clips play.",
+        ]
+    } else {
+        [
+            "Home shows a photo now.",
+            "Pick a clip in Videos, or set Type to Video, to play videos.",
+        ]
+    };
     let help_y = list_cell(6).y;
     out.shape(
         Rect::new(RIGHT + S24, help_y, WIDTH - S48, 120.),
@@ -676,14 +688,14 @@ fn wallpaper(out: &mut Scene, state: &State, assets: &Assets) {
         c(0xffffff, 0.07),
     );
     out.text(
-        "Choose whole sources, single categories or individual clips.",
+        help[0],
         Rect::new(RIGHT + S48, help_y + S16, WIDTH - S48 - S48, 40.),
         text(25., 500, 0.),
         c(0xffffff, 0.74),
         false,
     );
     out.text(
-        "Only selected clips play.",
+        help[1],
         Rect::new(RIGHT + S48, help_y + S64, WIDTH - S48 - S48, 40.),
         text(25., 500, 0.),
         c(0xffffff, 0.74),
@@ -2921,6 +2933,23 @@ fn category(out: &mut Scene, state: &State, assets: &Assets, group: usize) {
         ),
         text(29., 500, 0.),
         WHITE,
+        false,
+    );
+    // What OK does here: it changes with the wallpaper's type.
+    out.text(
+        if state.preferences.background == "video" {
+            "OK adds or removes a clip. Hold OK plays it now."
+        } else {
+            "OK plays a clip as your wallpaper."
+        },
+        Rect::new(
+            LEFT + S24 + BACK_SIZE + S16 + 340.,
+            TOP + S24 + (BACK_SIZE - 38.) / 2.,
+            1000.,
+            38.,
+        ),
+        text(25., 500, 0.),
+        c(0xffffff, 0.70),
         false,
     );
     // A 56px Select All control with vertically and horizontally centred copy.

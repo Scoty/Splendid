@@ -872,6 +872,80 @@ fn choosing_a_photo_makes_it_the_wallpaper_even_from_video() {
 }
 
 #[test]
+fn picking_a_clip_turns_a_photo_wallpaper_into_that_video() {
+    use crate::state::SettingsLevel;
+    let mut state = ready();
+    state.preferences.background = "forest".into();
+    let clip = crate::video_catalog::groups(0)[0].2[1];
+    let id = crate::video_catalog::all()[clip].id.clone();
+    let shows = |state: &State, hint: &str| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|d| matches!(d, crate::renderer::Draw::Text(t, ..) if t == hint))
+    };
+    state.open(2);
+    state.focus = Target::Sidebar(1);
+    state.activate();
+    assert!(shows(&state, "Home shows a photo now."));
+    state.focus = Target::WallpaperMenu(2);
+    state.activate();
+    state.focus = Target::VideoGroup(0);
+    state.activate();
+    assert_eq!(state.settings_level, SettingsLevel::WallpaperCategory(0));
+    assert!(shows(&state, "OK plays a clip as your wallpaper."));
+    // A clip taken out of the rotation before plays all the same, and is back in it.
+    state.preferences.video_excluded.insert(id.clone());
+    state.focus = Target::VideoPick(clip);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.effective_background(), "video");
+    assert_eq!(state.preferences.video_index, clip);
+    assert!(!state.preferences.video_excluded.contains(&id));
+    // From then on OK chooses which clips play, as the page says.
+    assert!(shows(
+        &state,
+        "OK adds or removes a clip. Hold OK plays it now."
+    ));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.video_excluded.contains(&id));
+    assert_eq!(state.effective_background(), "video");
+    // Type › Photo goes back to the photo there was.
+    state.focus = Target::WallpaperTab(0);
+    state.activate();
+    assert_eq!(state.effective_background(), "forest");
+}
+
+#[test]
+fn play_next_clip_starts_the_videos_over_a_photo() {
+    let mut state = ready();
+    state.preferences.background = "forest".into();
+    let before = state.preferences.video_index;
+    state.open(2);
+    state.section = 1;
+    state.settings_level = crate::state::SettingsLevel::Section;
+    state.focus = Target::VideoNext;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.effective_background(), "video");
+    assert_ne!(state.preferences.video_index, before);
+    assert!(state.notice.is_none());
+}
+
+#[test]
+fn choosing_video_says_when_video_wallpapers_are_off() {
+    let mut state = ready();
+    let video = crate::addons::Addon::VideoWallpaper.id();
+    state.preferences.addons.insert(video.into(), false);
+    state.open(2);
+    state.focus = Target::WallpaperTab(1);
+    state.activate();
+    assert_ne!(state.effective_background(), "video");
+    assert_eq!(
+        state.notice.as_ref().map(|(text, _)| text.as_str()),
+        Some("Video wallpapers are off in Settings › System › Add-ons")
+    );
+}
+
+#[test]
 fn photo_preview_follows_focus() {
     use crate::state::SettingsLevel;
     let mut state = ready();
@@ -2050,6 +2124,9 @@ fn video_gallery_filters_selection_and_hold_are_independent() {
         crate::state::SettingsLevel::WallpaperCategory(0)
     );
     assert_eq!(state.focus, Target::VideoPick(index));
+    // While videos play, OK takes the clip out of the rotation and leaves the wallpaper alone.
+    state.preferences.background = "video".into();
+    let playing = state.preferences.video_index;
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert!(
         state
@@ -2057,7 +2134,9 @@ fn video_gallery_filters_selection_and_hold_are_independent() {
             .video_excluded
             .contains(&crate::video_catalog::all()[index].id)
     );
-    assert_ne!(state.preferences.background, "video");
+    assert_eq!(state.preferences.video_index, playing);
+    // Hold plays it now, over a photo too.
+    state.preferences.background = "forest".into();
     assert_eq!(state.hold(), vec![Effect::Save]);
     assert_eq!(state.preferences.background, "video");
     assert_eq!(state.preferences.video_index, index);
@@ -3140,6 +3219,8 @@ fn video_sources_and_categories_have_distinct_pointer_hitboxes() {
     assert!(state.activate().is_empty());
     assert_eq!(state.settings_level, SettingsLevel::WallpaperCategory(0));
     let clip = crate::video_catalog::groups(0)[0].2[0];
+    // With the video wallpaper on, OK chooses the clips that play.
+    state.preferences.background = "video".into();
     state.focus = Target::VideoPick(clip);
     let before_clip = state
         .preferences
