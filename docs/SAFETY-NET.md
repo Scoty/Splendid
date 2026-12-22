@@ -129,6 +129,11 @@ registers itself (`src/lifecycle.rs`). A v2 key would make SAM close an unregist
   - Press Home 5 times within 3 s: LG's Home and safe mode, until you resume.
 - **Requests** from the launcher's settings and from `splendidctl`, through
   `/var/run/splendid/inbox/request`: `lg-home`, `stock`, `resume`, `restart`, `rollback`.
+  `restart` with Home in front waits until the old launcher is gone before it opens Home: asked
+  while it is still closing (4 s on a G5), SAM takes the launch for a relaunch of the process that
+  is about to end, and nothing starts. A launcher still there after 8 s is killed (not counted as a
+  crash), and Home is opened up to three times, 3 s apart, until a new launcher appears. Another
+  app that came to the front, or a TV switched off meanwhile, ends the wait.
 - **Status.** `status.json` and `telemetry.json` every 5 s for the launcher's settings, the TV
   status widget and the remote server's agent.
 
