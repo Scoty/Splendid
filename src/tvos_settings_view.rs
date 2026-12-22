@@ -1110,7 +1110,9 @@ fn ui_resolution_gallery(out: &mut Scene, state: &State, assets: &Assets) {
     out.settings_sidebar_range = start..out.draw.len();
     for (i, choice) in UiResolution::OFFERED.iter().copied().enumerate() {
         let target = Target::UiResolutionPick(i);
-        let current = if choice == UiResolution::Auto {
+        let checked = state.preferences.ui_resolution == choice;
+        // Auto names the step it is on only while it is the choice.
+        let name = if checked && choice == UiResolution::Auto {
             state.preferences.ui_resolution_value()
         } else {
             choice.label().into()
@@ -1122,11 +1124,11 @@ fn ui_resolution_gallery(out: &mut Scene, state: &State, assets: &Assets) {
             target,
             list_cell(i),
             CellContent {
-                name: &current,
+                name: &name,
                 value: None,
                 desc: None,
                 chevron: false,
-                checked: state.preferences.ui_resolution == choice,
+                checked,
                 partial: false,
             },
         );

@@ -3786,6 +3786,60 @@ fn ui_resolution_selection_back_restores_appearance_and_remote_navigation() {
 }
 
 #[test]
+fn ui_resolution_list_names_the_auto_row() {
+    use crate::model::UiResolution;
+    use crate::renderer::Draw;
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    state.open_settings();
+    state.focus = Target::UiResolutionOpen;
+    state.activate();
+    for (chosen, step, auto_row, now) in [
+        (UiResolution::Hd, UiResolution::Uhd, "Auto", "Now 1080p"),
+        (UiResolution::Uhd, UiResolution::Qhd, "Auto", "Now 4K"),
+        (
+            UiResolution::Auto,
+            UiResolution::Uhd,
+            "Auto · 4K",
+            "Now Auto · 4K",
+        ),
+        (
+            UiResolution::Auto,
+            UiResolution::Qhd,
+            "Auto · 1440p",
+            "Now Auto · 1440p",
+        ),
+    ] {
+        state.preferences.ui_resolution = chosen;
+        state.preferences.auto_ui_cap = step;
+        let list = scene(&state);
+        // Each row's texts: its name, then the check mark on the choice made.
+        let rows: Vec<Vec<&str>> = list
+            .controls
+            .iter()
+            .filter(|c| matches!(c.target, Target::UiResolutionPick(_)))
+            .map(|c| {
+                list.draw
+                    .iter()
+                    .filter_map(|d| match d {
+                        Draw::Text(text, rect, ..) if c.rect.contains(rect.x, rect.y) => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect();
+        let names: Vec<&str> = rows.iter().map(|row| row[0]).collect();
+        assert_eq!(names, [auto_row, "4K (3840×2160)", "1080p (1920×1080)"]);
+        for (row, choice) in rows.iter().zip(UiResolution::OFFERED) {
+            assert_eq!(row.contains(&"✓"), choice == chosen, "{row:?}");
+        }
+        assert!(texts(&state).iter().any(|text| text == now), "{now}");
+    }
+}
+
+#[test]
 fn nunito_heading_and_body_are_independent_and_live() {
     use crate::typography::{HeadingFont, TextFont};
     let mut state = ready();
