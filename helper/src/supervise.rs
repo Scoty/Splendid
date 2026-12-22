@@ -7,6 +7,8 @@
 //! - after SAM relaunched Home (the Home key, switching the TV on), asks the launcher again to
 //!   show its window while it stays hidden, and starts it again if it never shows;
 //! - confirms a build after 90 s of healthy heartbeats and keeps it as last-known-good;
+//! - clears the boot hook's count of unconfirmed boots once Splendid ran healthily, and leaves a
+//!   boot that kept the TV off out of it (the TV restarts itself in standby);
 //! - honours the launcher's "open LG Home" request and the Home-key gestures;
 //! - takes Home back after a temporary escape, once another app is opened;
 //! - ends a copy of Splendid opened as an app before it became Home, once it is not in front;
@@ -72,6 +74,12 @@ pub const LAUNCHER_NICE: i32 = -10;
 const BOOT_RETRY_MS: u64 = 30_000;
 /// Tries after the boot's three, before LG's Home is left for the rest of the boot.
 const BOOT_RETRIES: u32 = 4;
+/// A boot has to last this long before the boot hook's count of it is cleared or set aside.
+const BOOT_SURVIVED_MS: u64 = 120_000;
+/// Until a boot is settled (`weigh_boot`), whether the TV is off is asked this often …
+const BOOT_LOOK_MS: u64 = 30_000;
+/// … and this often once a launcher runs.
+const BOOT_LOOK_LAUNCHER_MS: u64 = 5_000;
 
 /// The program this process runs, read through `/proc/self/exe`: a link the kernel keeps to it
 /// even once its file was replaced. `system::read` never follows a link, so it can't read it.
@@ -103,6 +111,13 @@ pub struct Supervisor<'a, S: System> {
     started_at: u64,
     last_tick: Option<u64>,
     boot_reset: bool,
+    /// The count of unconfirmed boots as the boot hook left it, this boot included, until this
+    /// boot is settled (see `weigh_boot`).
+    boot_counted: Option<u32>,
+    /// This boot is out of that count for now: the TV is off and Home was not needed yet.
+    boot_set_aside: bool,
+    /// When `weigh_boot` last asked whether the TV is off (uptime ms).
+    boot_looked: Option<u64>,
     /// This tick's look at what every process runs (`system::executables`), taken by the first
     /// look-up and shared by the rest: the launchers are looked for up to five times a tick, and
     /// each look reads all of `/proc`. Taken again after the tick acted on launchers.
@@ -199,6 +214,9 @@ impl<'a, S: System> Supervisor<'a, S> {
             started_at: now,
             last_tick: None,
             boot_reset: false,
+            boot_counted: None,
+            boot_set_aside: false,
+            boot_looked: None,
             seen: OnceCell::new(),
             known: vec![],
             users: vec![],
@@ -289,6 +307,9 @@ impl<'a, S: System> Supervisor<'a, S> {
             );
             return;
         }
+        // The boot hook has just counted this boot.
+        self.boot_counted =
+            Some(safety::read_u32(system, safety::BOOT_ATTEMPTS)).filter(|counted| *counted > 0);
         let Ok(Some(config)) = home::load(system) else {
             safety::log(system, "boot: no takeover configuration");
             return;
@@ -383,6 +404,58 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
     }
 
+    /// Whether this boot belongs in the boot hook's count of boots without a healthy start. An LG
+    /// TV that is off restarts itself and stays off: with Always Ready on, LG's `alwaysready`
+    /// service does it every 6 hours (`ARRebootTimer`, seen on a C4 on webOS 11.2; a G5 keeps the
+    /// same rhythm). Nothing starts Home then, so no launcher can beat, and half a day off put a
+    /// healthy Splendid in safe mode. Such a boot says nothing about Splendid. Once it has lasted two minutes and the TV is off, the count goes back to
+    /// what it was before it: earlier failed starts stay in it.
+    ///
+    /// The boot counts again once the TV is on and Home is needed: a launcher runs, or nothing or
+    /// Home is in front with no launcher. Once a launcher was seen with the TV on, only a healthy
+    /// run clears the count. A TV that does not say whether it is off counts as on.
+    fn weigh_boot(&mut self, now: u64) {
+        let Some(counted) = self.boot_counted else {
+            return;
+        };
+        let launcher = !self.known.is_empty();
+        let every = if launcher {
+            BOOT_LOOK_LAUNCHER_MS
+        } else {
+            BOOT_LOOK_MS
+        };
+        if self
+            .boot_looked
+            .is_some_and(|at| now.saturating_sub(at) < every)
+        {
+            return;
+        }
+        self.boot_looked = Some(now);
+        let system = self.system;
+        if webos::tv_off(system) {
+            if !self.boot_set_aside && now.saturating_sub(self.started_at) >= BOOT_SURVIVED_MS {
+                self.boot_set_aside = true;
+                let _ = safety::write_u32(system, safety::BOOT_ATTEMPTS, counted - 1);
+                safety::log(
+                    system,
+                    "boot: the TV is off, Home was not needed: not counted as a failed start",
+                );
+            }
+            return;
+        }
+        let needed = launcher || {
+            let front = self.home().foreground().unwrap_or_default();
+            front.is_empty() || front == HOME
+        };
+        if self.boot_set_aside && needed {
+            self.boot_set_aside = false;
+            let _ = safety::write_u32(system, safety::BOOT_ATTEMPTS, counted);
+        }
+        if launcher {
+            self.boot_counted = None;
+        }
+    }
+
     pub fn tick(&mut self, gestures: &[Gesture]) -> Next {
         let system = self.system;
         let now = system.uptime_ms();
@@ -419,13 +492,14 @@ impl<'a, S: System> Supervisor<'a, S> {
         // once the TV has been up two minutes and Splendid, if it is Home, has beaten healthily
         // for half a minute (or LG Home is in use, so nothing of ours runs at boot).
         if !self.boot_reset
-            && now.saturating_sub(self.started_at) >= 120_000
+            && now.saturating_sub(self.started_at) >= BOOT_SURVIVED_MS
             && (self
                 .healthy_since
                 .is_some_and(|since| now.saturating_sub(since) >= 30_000)
                 || !self.home().mounted())
         {
             self.boot_reset = true;
+            self.boot_counted = None;
             let _ = safety::write_u32(system, safety::BOOT_ATTEMPTS, 0);
         }
 
@@ -455,6 +529,7 @@ impl<'a, S: System> Supervisor<'a, S> {
         }
 
         self.track_starts(now);
+        self.weigh_boot(now);
         if safety::crash_loop(&self.starts, now) {
             self.escalate();
             self.look_again();
