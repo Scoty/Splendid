@@ -186,8 +186,7 @@ pub struct Supervisor<'a, S: System> {
     /// `splendid-helper youtube` while the YouTube app is in front.
     youtube: Option<Child>,
     youtube_next: u64,
-    /// When YouTube left the front (its listener stops a minute later).
-    youtube_away: Option<u64>,
+    youtube_follow: crate::youtube::Follow,
     /// `splendid-helper package sync` after an update.
     packages: Option<Child>,
     /// SAM's registration of the launcher running as Home, made on its behalf: (launcher pid,
@@ -274,7 +273,7 @@ impl<'a, S: System> Supervisor<'a, S> {
             relaunch_watch: None,
             restart: None,
             youtube_next: 0,
-            youtube_away: None,
+            youtube_follow: Default::default(),
             packages: None,
             preload_next: 0,
             preload_off: false,
@@ -1402,13 +1401,21 @@ impl<'a, S: System> Supervisor<'a, S> {
             && let Ok(Some(status)) = child.try_wait()
         {
             self.youtube = None;
-            // It gave up (no network, no screen): try again in a minute.
-            self.youtube_next = now + 60_000;
-            safety::log(system, &format!("youtube: the follower stopped ({status})"));
+            if status.code() == Some(crate::youtube::DISCONNECTED) {
+                self.youtube_follow.disconnected();
+                safety::log(
+                    system,
+                    "youtube: disconnected on the TV, not followed until it is opened again",
+                );
+            } else {
+                // It gave up (no network, no screen): try again in a minute.
+                self.youtube_next = now + 60_000;
+                safety::log(system, &format!("youtube: the follower stopped ({status})"));
+            }
         }
-        if front == crate::youtube::APP {
-            self.youtube_away = None;
-            if self.youtube.is_none() && now >= self.youtube_next && crate::ON_TV {
+        use crate::youtube::Act;
+        match self.youtube_follow.step(front == crate::youtube::APP, now) {
+            Act::Run if self.youtube.is_none() && now >= self.youtube_next && crate::ON_TV => {
                 let program = format!("{}/{HELPER}", safety::BIN);
                 match Command::new(&program)
                     .arg("youtube")
@@ -1428,11 +1435,8 @@ impl<'a, S: System> Supervisor<'a, S> {
                     }
                 }
             }
-        } else if self.youtube.is_some() {
-            let away = *self.youtube_away.get_or_insert(now);
-            if now.saturating_sub(away) >= 60_000 {
-                self.stop_youtube();
-            }
+            Act::Stop => self.stop_youtube(),
+            Act::Run | Act::Leave => {}
         }
         Some(front)
     }
@@ -1695,7 +1699,7 @@ impl<'a, S: System> Supervisor<'a, S> {
     }
 
     fn stop_youtube(&mut self) {
-        self.youtube_away = None;
+        self.youtube_follow = Default::default();
         if let Some(mut child) = self.youtube.take() {
             let _ = child.kill();
             let _ = child.wait();

@@ -5465,6 +5465,89 @@ fn the_youtube_screen_is_read_from_a_dial_server_that_wants_an_origin() {
     );
 }
 
+/// A YouTube lounge that links a remote, then says the TV's screen disconnected, with `data`.
+fn lounge_that_disconnects(data: &str) -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let replies = [
+        r#"[[0,["c","SID-1","",8]],[1,["S","GS-1"]]]"#.to_owned(),
+        format!(r#"[[2,["loungeScreenDisconnected"{data}]]]"#),
+    ];
+    std::thread::spawn(move || {
+        for events in replies {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+            }
+            let _ = reader.read_exact(&mut vec![0; length]);
+            let body = format!("{}\n{events}", events.len());
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    format!("http://{address}")
+}
+
+#[test]
+fn disconnect_in_youtube_ends_the_link_for_good() {
+    use crate::youtube::{End, Recorder, Videos, listen};
+    let f = Fixture::new();
+    let end = |data: &str| {
+        let mut recorder = Recorder::new(Videos::default());
+        let lounge = lounge_that_disconnects(data);
+        listen(&f, &mut recorder, &lounge, "token", "device")
+    };
+    assert_eq!(
+        end(r#",{"reason":"disconnectedByUserScreenInitiated"}"#),
+        Ok(End::Disconnected)
+    );
+    // Any other reason, or none, is a link that dropped: made again.
+    assert_eq!(
+        end(r#",{"reason":"other"}"#),
+        Ok(End::Dropped("other".into()))
+    );
+    assert_eq!(end(""), Ok(End::Dropped("none".into())));
+}
+
+#[test]
+fn youtube_is_followed_again_only_once_it_was_closed_after_disconnect() {
+    use crate::youtube::{Act, Follow};
+    let mut follow = Follow::default();
+    assert_eq!(follow.step(true, 0), Act::Run);
+    // A look at Home keeps the link; a minute away ends it.
+    assert_eq!(follow.step(false, 5_000), Act::Leave);
+    assert_eq!(follow.step(true, 60_000), Act::Run);
+    assert_eq!(follow.step(false, 65_000), Act::Leave);
+    assert_eq!(follow.step(false, 125_000), Act::Stop);
+    // Disconnect: not linked again while YouTube is open, nor after a look at Home…
+    assert_eq!(follow.step(true, 130_000), Act::Run);
+    follow.disconnected();
+    assert_eq!(follow.step(true, 135_000), Act::Leave);
+    assert_eq!(follow.step(false, 140_000), Act::Leave);
+    assert_eq!(follow.step(true, 195_000), Act::Leave);
+    assert_eq!(follow.step(true, 900_000), Act::Leave);
+    // …but the next time it is opened.
+    assert_eq!(follow.step(false, 905_000), Act::Leave);
+    assert_eq!(follow.step(false, 965_000), Act::Stop);
+    assert_eq!(follow.step(true, 970_000), Act::Run);
+}
+
 /// A store app as LG installs it: its folder, package record and services.
 fn store_app(f: &Fixture, root: &str, id: &str, title: &str, version: &str, services: &[&str]) {
     f.put_json(
