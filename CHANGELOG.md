@@ -1,5 +1,113 @@
 # splendid
 
+## 0.4.0
+
+Settings sorted by what they are for, a quieter Splendid while nobody uses the remote, and fixes for
+problems found on two TVs.
+
+Tried on a TV (a G5) as test builds: the drawing and idle changes, and a TV's own restart while it is
+off no longer counting as a failed start. Not tried on a TV yet: YouTube Shorts after Disconnect,
+picking a video as the wallpaper, Restart launcher and the UI resolution choices. They pass
+Splendid's tests, and a TV is the last check.
+
+### When you update
+
+- **Settings have moved.** Every setting keeps its value, only its place changed (see below).
+- **YouTube Shorts:** if you turned Continue watching off to watch Shorts, you can turn it on again:
+  Settings › Media › Continue watching › On Home. Press Disconnect once when YouTube asks.
+- **Splendid server:** pull the new image and recreate the container (`docker compose pull` then
+  `docker compose up -d`, or redeploy the stack with its images pulled), so its Settings tab lists
+  the pages as the TV does. In Home Assistant, some settings then show under their new page's name
+  ("Home screen: …" instead of "General: …"); the TV's own controls keep their names.
+
+### Settings
+
+- The first list is Home screen, Wallpaper, Appearance, Media, Inputs, Smart Home, TV and System,
+  with what is used most at the top.
+  - **Home screen** (was General): clock, greeting, widgets, app names and the remote's battery.
+    Widgets open from here.
+  - **Media**: Stacks, Continue watching and Playback, which were spread over the first list and
+    System.
+  - **TV**: Picture and sound, Power, Game, Remote buttons, Ambient light, Screen time, Privacy and
+    Screen care. The long TV controls page is gone: its rows are on the page they belong to. LG's
+    screen saver is with Splendid's in Appearance › Screensaver, LG's ads and tips are on Privacy,
+    Record watch time is on Screen time.
+  - **System**: Language, Add-ons, Splendid as Home, Apps (the apps in memory and Keep apps
+    ready) and TV status, then under Advanced: Refresh apps & inputs, Service menu, Run setup
+    again and Quit app.
+  - **Splendid as Home** now holds what the TV opens at power on (it was in System) and Block TV
+    updates (it was on TV controls). Open LG Home now works when Splendid runs as an app as well,
+    in place of System's Original LG Home row.
+  - **Wallpaper** has Play Videos Full Screen; **Appearance** keeps Reduced motion beside
+    Navigation sounds.
+- Home screen and TV have their own pictures in Settings, and a page shows its section's picture.
+- The server page's Settings tab lists its pages under the same sections, in the TV's order.
+- The 1440p choice is gone from Settings › Appearance › UI resolution, because the TV drew it exactly
+  like 1080p. A TV set to it keeps the same picture and now shows 1080p as its choice. New installs
+  start at 1080p. Auto and 4K work as before.
+- The first row of the UI resolution list now says Auto. Before, it repeated the current choice unless
+  Auto was chosen.
+
+### Home and apps
+
+- YouTube Shorts play after you press Disconnect in YouTube's "Disconnect device" message. Splendid
+  follows YouTube for Continue watching as a linked phone would, and linked again right away. It now
+  stays away until the next time you open YouTube; videos played until then are not added to the row.
+- Continue watching shows only while its app is selected on Home (or you are in the row itself).
+  Moving up to the top bar or the widgets takes it away; back on the app it returns. Its title no
+  longer names the app ("· YouTube"): the app is the one selected right above it.
+- The Apps page sorts apps into Streaming, Music and Gaming instead of leaving most under
+  Utilities. Game streaming, cloud gaming and game launchers (GeForce NOW, Xbox, Boosteroid,
+  Moonlight, LG Gaming Portal) and games named "… Games", "… Puzzle" and the like are under Gaming;
+  Litefin, Stremio, IPTV players and apps named "… TV", "… Video", "… Play" are under Streaming;
+  radio, karaoke and music apps (TIDAL, "YouTube Music") are under Music. An app the TV hands the
+  game controller to is a game, and an app whose name says nothing is placed by its maker's name,
+  then its description.
+
+### Wallpaper
+
+- Picking a video in Settings › Wallpaper › Videos makes it the wallpaper when Home shows a photo,
+  as picking a photo always did, and Play Next Clip starts the videos too. Before, both only changed
+  the list of clips that play, and Home kept its photo until Type was set to Video. The page says
+  what OK does: with a photo on Home it plays the clip, and once videos play it adds or removes
+  clips from the rotation (hold OK plays one now). If video wallpapers are switched off under
+  Add-ons, or paused by a safe start, Splendid says so instead of keeping the photo without a word.
+
+### The safety net
+
+- Splendid is no longer paused when the TV stays off for half a day. A TV that is off restarts itself
+  every few hours, and the safety net took three such restarts in a row for failed starts and went
+  back to LG's Home. Starts that fail while the TV is on still count.
+- Splendid comes back after "Restart launcher" on the server's page (or `splendidctl restart`) when
+  the old copy takes a few seconds to close. Home was opened too early then, and the TV was left with
+  an empty screen.
+
+### Speed and idle use
+
+- The weather sky on Home (and on the weather page) moves for a minute after the last key, then
+  rests until the next one and carries on from where it stopped. A Home left on screen no longer
+  redraws the whole picture 30 times a second for it: on a G5 that was about a tenth of a core all
+  day.
+- When LG's own screen saver (or the screen switched off) comes over Splendid, Splendid stops
+  drawing under it: its own screen saver ends, the video wallpaper and the Settings pictures stop,
+  and Home is back as it was when LG's saver goes. On a G5, Splendid under LG's saver went from
+  about 8 % of one core to about 1 %.
+- Home asks the TV which inputs carry a picture every 4 seconds only while it is in use. After a
+  minute without a key it asks every 30 seconds, and not at all under LG's or Splendid's screen
+  saver or when no HDMI input is set to Auto.
+- The safety net looks for Splendid's launchers once a second by what each process runs, instead of
+  reading every process's command line up to five times a second. On a TV with a few hundred
+  processes that was most of the helper's 1-2 % of a core.
+- Home Assistant changes reach the screen only while something shows them (its tab, Settings, an
+  open camera or entity, Home with a Smart Home widget), and then at most once a second. A busy
+  house (power meters, sensors) no longer redraws the screen several times a second behind Apps or
+  another app. Home looks up which cameras to take snapshots of once a second while something shows
+  them, and not at all while hidden.
+- Letters, icons and app logos are drawn with outlines only as detailed as the size they appear at,
+  and Home's picture and the shade over it are drawn in one go. They look the same: at most single
+  pixels along some edges change by a shade. On a G5, a frame of Home with the weather takes about
+  11.6 ms instead of 12.2 ms.
+
 ## 0.3.0
 
 Fixes for the problems found using Splendid on two TVs. None of them has been tried on a TV yet:
