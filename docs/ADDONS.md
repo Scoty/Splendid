@@ -40,7 +40,9 @@ How it works (`src/addons.rs`):
   stopped; older Litefin versions ignore it and open the title's page. YouTube's come from the
   TV's own YouTube app, which the root helper follows the way a linked phone does (YouTube's
   "lounge", found through DIAL on the TV, no Google account); videos only this TV saw drop out
-  after 30 days.
+  after 30 days. YouTube plays no Short while a phone is linked and asks to disconnect it: after
+  Disconnect the helper stays away, and notes no videos, until YouTube has been out of the front
+  for a minute and is opened again.
   Netflix, Prime Video, Disney+, Max, SkyShowtime, Apple TV, GeForce NOW and other apps share
   nothing, so they get no row. With the add-on off the helper records nothing
   (`inbox/played-off`).

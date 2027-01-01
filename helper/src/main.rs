@@ -282,7 +282,12 @@ fn run() -> Result<Option<Value>> {
                         _ => Err("Usage: package list | install ID | remove ID | sync".into()),
                     }
                 }
-                "youtube" => splendid_helper::youtube::run(&system).map(|_| None),
+                "youtube" => splendid_helper::youtube::run(&system).map(|disconnected| {
+                    if disconnected {
+                        std::process::exit(splendid_helper::youtube::DISCONNECTED);
+                    }
+                    None
+                }),
                 "remote" => match arg(1) {
                     Some("set") => {
                         let (url, token, key) = (

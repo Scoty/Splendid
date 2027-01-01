@@ -4,7 +4,9 @@
 //! the link itself; no Google account is used.
 //!
 //! The TV's YouTube screen is found through DIAL on this TV (as casting apps do) or, failing
-//! that, from a "Link with TV code" the user types in Splendid's settings. Written from the
+//! that, from a "Link with TV code" the user types in Splendid's settings. YouTube plays no Short
+//! while a remote is linked and offers to disconnect it; Disconnect there keeps this away until
+//! YouTube is opened again ([`Follow`]). Written from the
 //! lounge protocol as documented by open-source remotes (pyytlounge, iSponsorBlockTV); no code
 //! from them is used.
 use crate::Result;
@@ -30,6 +32,13 @@ const NAME: &str = "Splendid";
 const KEEP: usize = 50;
 /// While a video plays, its position is saved at most this often.
 const SAVE_EVERY: Duration = Duration::from_secs(60);
+/// What the lounge gives as the reason when Disconnect was pressed on the TV.
+const BY_USER: &str = "disconnectedByUserScreenInitiated";
+/// The follower's exit status after that.
+pub const DISCONNECTED: i32 = 10;
+/// YouTube counts as closed once it has been out of the front this long (ms): a look at Home and
+/// back is the same visit.
+const AWAY: u64 = 60_000;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Video {
@@ -410,19 +419,85 @@ fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(text[start..end].trim())
 }
 
-enum End {
+/// What the supervisor does about the follower.
+#[derive(Debug, PartialEq)]
+pub enum Act {
+    /// Have it running.
+    Run,
+    /// Leave it as it is.
+    Leave,
+    /// End it.
+    Stop,
+}
+
+/// When YouTube is followed: while it is in front and until it has been away for a minute, but
+/// not again after Disconnect was pressed in it, until it has been away that long too.
+#[derive(Debug, Default)]
+pub struct Follow {
+    away: Option<u64>,
+    disconnected: bool,
+}
+
+impl Follow {
+    /// Disconnect was pressed in YouTube.
+    pub fn disconnected(&mut self) {
+        self.disconnected = true;
+    }
+
+    /// `front`: YouTube is in front at `now` (ms).
+    pub fn step(&mut self, front: bool, now: u64) -> Act {
+        if front {
+            self.away = None;
+            return if self.disconnected {
+                Act::Leave
+            } else {
+                Act::Run
+            };
+        }
+        if now.saturating_sub(*self.away.get_or_insert(now)) < AWAY {
+            return Act::Leave;
+        }
+        self.disconnected = false;
+        Act::Stop
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum End {
     /// The session ended; connect again.
     Session,
     /// The lounge token expired; get a new one.
     Token,
+    /// The screen went away, for this reason; start over.
+    Dropped(String),
+    /// Disconnect was pressed on the TV; stay away.
+    Disconnected,
+}
+
+/// How a `loungeScreenDisconnected` event ends the session. Its reason is sometimes missing; only
+/// the one for Disconnect keeps the follower away.
+fn disconnect(event: &Value) -> End {
+    let reason = event[1][1]["reason"].as_str().unwrap_or("none");
+    if reason == BY_USER {
+        return End::Disconnected;
+    }
+    // A word of YouTube's, for the log.
+    let word = reason.chars().filter(char::is_ascii_alphabetic).take(64);
+    End::Dropped(word.collect())
 }
 
 /// Connect as a remote, then poll for events until the session ends.
-fn listen(system: &impl System, recorder: &mut Recorder, token: &str, device: &str) -> Result<End> {
+pub(crate) fn listen(
+    system: &impl System,
+    recorder: &mut Recorder,
+    lounge: &str,
+    token: &str,
+    device: &str,
+) -> Result<End> {
     let short = agent(Duration::from_secs(30));
     let mut response = short
         .post(&format!(
-            "{LOUNGE}/bc/bind?RID=1&VER=8&CVER=1&auth_failure_option=send_error"
+            "{lounge}/bc/bind?RID=1&VER=8&CVER=1&auth_failure_option=send_error"
         ))
         .send_form([
             ("app", "web"),
@@ -461,7 +536,7 @@ fn listen(system: &impl System, recorder: &mut Recorder, token: &str, device: &s
     let long = agent(Duration::from_secs(90));
     loop {
         let response = long
-            .get(&format!("{LOUNGE}/bc/bind"))
+            .get(&format!("{lounge}/bc/bind"))
             .query("name", NAME)
             .query("loungeIdToken", token)
             .query("SID", &sid)
@@ -499,7 +574,7 @@ fn listen(system: &impl System, recorder: &mut Recorder, token: &str, device: &s
                 recorder.event(&mut session, &event, system.now_s());
                 if kind == "loungeScreenDisconnected" {
                     recorder.save(system, true);
-                    return Ok(End::Token);
+                    return Ok(disconnect(&event));
                 }
             }
             recorder.save(system, false);
@@ -527,13 +602,15 @@ pub fn without_queries(text: &str) -> String {
     out
 }
 
-/// The child process the supervisor starts while YouTube is in front; it stops it again.
-pub fn run(system: &impl System) -> Result<()> {
+/// The child process the supervisor starts while YouTube is in front; it stops it again. Returns
+/// by itself when Disconnect was pressed in YouTube (`true`) or the supervisor is gone.
+pub fn run(system: &impl System) -> Result<bool> {
     system::root(system)?;
     let mut recorder = Recorder::new(load(system));
     let device = crate::agent::random_hex(16);
     let http = agent(Duration::from_secs(20));
     let mut backoff = Duration::from_secs(5);
+    let mut dropped = false;
     // Problems go to the supervisor's log, each once while it lasts (this runs again and again
     // while YouTube is open).
     let mut last: Option<String> = None;
@@ -549,7 +626,7 @@ pub fn run(system: &impl System) -> Result<()> {
         #[cfg(unix)]
         if unsafe { libc::getppid() } == 1 {
             recorder.save(system, true);
-            return Ok(());
+            return Ok(false);
         }
         if system::exists(system, CODE) {
             let code =
@@ -581,17 +658,27 @@ pub fn run(system: &impl System) -> Result<()> {
             .and_then(|screen| lounge_token(&http, &screen))
             .and_then(|token| {
                 note("youtube: following this TV's YouTube app".into());
-                let mut end = listen(system, &mut recorder, &token, &device)?;
-                while matches!(end, End::Session) {
+                let mut end = listen(system, &mut recorder, LOUNGE, &token, &device)?;
+                while end == End::Session {
                     std::thread::sleep(Duration::from_secs(2));
-                    end = listen(system, &mut recorder, &token, &device)?;
+                    end = listen(system, &mut recorder, LOUNGE, &token, &device)?;
                 }
-                Ok(())
+                Ok(end)
             });
         recorder.save(system, true);
         match outcome {
+            Ok(End::Disconnected) => return Ok(true),
             // Token expired or the screen went away: start over at once.
-            Ok(()) => backoff = Duration::from_secs(5),
+            Ok(end) => {
+                // Said once: if Disconnect ever gives another reason, the log shows which.
+                if let End::Dropped(reason) = end
+                    && !dropped
+                {
+                    dropped = true;
+                    note(format!("youtube: the TV ended the link (reason: {reason})"));
+                }
+                backoff = Duration::from_secs(5);
+            }
             Err(e) => {
                 note(format!("youtube: {e}"));
                 // Looking for the screen asks only this TV: soon again, so a first video is not
